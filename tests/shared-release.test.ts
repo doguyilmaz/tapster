@@ -84,6 +84,7 @@ test("the work limit takes whole releases, so a shared release is not cut in two
   expect(firstReleases(mixed, shared.packages, 50)).toEqual(singles.slice(0, 49));
   expect(firstReleases([a, ...singles.slice(0, 3), b], shared.packages, 2)).toEqual([a, b]);
   expect(firstReleases([singles[0]!, a, b], shared.packages, 2)).toEqual([singles[0]!]);
+  expect(firstReleases([a, b, singles[0]!], shared.packages, 1)).toEqual([singles[0]!]);
 });
 
 test("a package waits until every package of its release is ready", () => {

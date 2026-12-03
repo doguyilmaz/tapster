@@ -124,7 +124,10 @@ export function firstReleases(items: WorkItem[], packages: PackageConfig[], max:
   const taken = new Set<string>();
   let count = 0;
   for (const [k, n] of sizes) {
-    if (count > 0 && count + n > max) break;
+    if (count + n > max) {
+      if (count === 0) continue;
+      break;
+    }
     taken.add(k);
     count += n;
   }
