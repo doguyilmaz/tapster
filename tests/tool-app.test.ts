@@ -9,7 +9,7 @@ import { type TarEntry, readTarGz, writeTarGz } from "../src/archive";
 import { signApp, stapleApp, toolBundle } from "../src/appsign";
 import { parseChecksums, sha256 } from "../src/checksums";
 import { signTool, toolSteps } from "../src/action/sign";
-import { type CliPackage, parseConfig } from "../src/config";
+import { type CliPackage, bundleOwners, parseConfig } from "../src/config";
 import { writeTree } from "../src/extract";
 import { parsePlist } from "../src/plist";
 
@@ -156,7 +156,7 @@ test("a tool's binaries and app are signed, verified, notarized together and the
   const steps = Object.fromEntries(Object.keys(toolSteps).map((k) => [k, log(k)])) as unknown as typeof toolSteps;
   const kc = { path: "", identity: "-", teamId: "TEAM000001", close: async () => {} };
   const item = { package: "ebb", tag: "v1.2.0", releaseId: 1, resume: false, before: [], checksums: [], status: "fetched" as const, archives: [{ asset: ARCHIVE, platform: "darwin-universal" as const, dir: "/w/a", binaries: ["ebb"], app: "ebb.app" }] };
-  await signTool(kc, { p8Path: "/k.p8", keyId: "K", issuer: "I" }, "TEAM000001", ebb, item, steps);
+  await signTool(kc, { p8Path: "/k.p8", keyId: "K", issuer: "I" }, "TEAM000001", ebb, item, bundleOwners(cfg.packages), steps);
   const root = join(process.env.RUNNER_TEMP, "tapster/ebb/v1.2.0/notary");
   expect(calls).toEqual([
     "signFile /w/a/ebb",
@@ -192,7 +192,7 @@ test.skipIf(process.platform !== "darwin")("the signed app goes back into the ar
   const dir = mkdtempSync(join(tmpdir(), "tool-"));
   const unpacked = await unpackTool(ebb, cfg.packages, ARCHIVE, original, dir, agree);
   const app = join(dir, "ebb.app");
-  const signed = await signApp({ path: "", identity: "-", teamId: "", close: async () => {} }, app, toolBundle({ ...ebb.app!, entitlements: ["com.apple.security.cs.allow-jit"] }), "TEAM000001");
+  const signed = await signApp({ path: "", identity: "-", teamId: "", close: async () => {} }, app, toolBundle({ ...ebb.app!, entitlements: ["com.apple.security.cs.allow-jit"] }), "TEAM000001", bundleOwners(cfg.packages));
   expect(signed.identifiers).toEqual(["com.o.ebb"]);
   expect(sh(["/usr/bin/codesign", "-dv", app])).toContain("Identifier=com.o.ebb");
   expect(sh(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", app])).toContain("com.apple.security.cs.allow-jit");

@@ -46,7 +46,7 @@ test("a name listed twice fails both entries", () => {
   expect(invalid.map((i) => i.name)).toEqual(["same", "same"]);
 });
 
-test("apps with overlapping bundle ids fail together", () => {
+test("apps with the same bundle id fail together, and one id may nest under another", () => {
   const app = (name: string, id: string) => `  - name: ${name}
     repo: o/${name}
     kind: app
@@ -56,9 +56,19 @@ test("apps with overlapping bundle ids fail together", () => {
       darwin-arm64: "${name}-{version}.app.tar.gz"
     dmg: { name: "${name}-{version}.dmg" }
 `;
-  const { config, invalid } = parseHub(head + app("one", "com.o.One") + app("two", "com.o.One.Two") + cli("free"), "o");
+  const { config, invalid } = parseHub(head + app("one", "com.o.One") + app("two", "com.o.one") + cli("free"), "o");
   expect(config.packages.map((p) => p.name)).toEqual(["free"]);
   expect(invalid.map((i) => i.name).sort()).toEqual(["one", "two"]);
+  expect(invalid[0]!.reason).toMatch(/same bundle id/);
+  const nested = parseHub(head + app("one", "com.o.One") + app("two", "com.o.One.Two"), "o");
+  expect(nested.invalid).toEqual([]);
+  expect(nested.config.packages.map((p) => p.name)).toEqual(["one", "two"]);
+  const code = (path: string, id: string) => `    code:\n      ${path}: { identifier: ${id} }\n`;
+  const taken = parseHub(head + app("one", "com.o.One") + code("Contents/MacOS/Helper", "com.o.One.Two.Helper") + app("two", "com.o.One.Two"), "o");
+  expect(taken.config.packages.map((p) => p.name)).toEqual(["two"]);
+  expect(taken.invalid[0]!.reason).toBe("one: Contents/MacOS/Helper would be signed as com.o.One.Two.Helper, inside the bundle id com.o.One.Two of two");
+  const own = parseHub(head + app("one", "com.o.One") + code("Contents/MacOS/Helper", "com.o.One.One") + app("two", "com.o.One.Two") + code("Contents/MacOS/Helper", "com.o.One.Two.Helper"), "o");
+  expect(own.invalid).toEqual([]);
 });
 
 test.each([

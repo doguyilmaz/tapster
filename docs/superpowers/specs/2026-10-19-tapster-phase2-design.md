@@ -162,7 +162,10 @@ When fetching, the hub checks the following and stops the item on any mismatch:
 - `binaries`, `completions`, `scoop` and `entitlements` do not apply to apps and are errors.
 
 **Across packages** `parseConfig` refuses:
-- two packages whose `bundle_id`s are equal or where one followed by `.` starts the other, compared without case;
+- two packages with the same `bundle_id`, compared without case (one may nest under another, such as `com.o.A` and
+  `com.o.A.Usage`); instead, code of one package may not be signed with an identifier equal to or inside another
+  package's `bundle_id` unless that bundle id also holds the package's own (checked for `code` identifiers here and for
+  default identifiers and nested `CFBundleIdentifier`s when the app is checked and signed);
 - a CLI binary name equal to an app's `bundle_id` or starting with one followed by `.`;
 - the same CLI binary name in two packages (already enforced in phase 1), including `cask.binaries` of apps.
 

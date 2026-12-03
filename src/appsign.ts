@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type CodeItem, findCode } from "./bundle";
-import type { AppPackage, ToolApp } from "./config";
+import type { AppPackage, Owner, ToolApp } from "./config";
 import { type Entitlements, entitlementsFor, parseEntitlements, renderEntitlements } from "./entitlements";
 import { TapsterError } from "./errors";
 import { identifierFor } from "./identity";
@@ -27,12 +27,12 @@ export const toolBundle = (app: ToolApp): Bundle => ({
   code: app.entitlements.length ? { ".": { entitlements: Object.fromEntries(app.entitlements.map((k) => [k, true])) } } : {},
 });
 
-export function checkPlan(items: CodeItem[], pkg: Bundle): string[] {
+export function checkPlan(items: CodeItem[], pkg: Bundle, owners: Owner[]): string[] {
   const paths = new Set(items.map((i) => i.path));
   for (const path of Object.keys(pkg.code)) {
     if (!paths.has(path)) throw new TapsterError(`code in tapster.yml names ${path}, which the app does not contain`, "Fix the path under code.");
   }
-  const ids = items.map((i) => identifierFor(i, pkg));
+  const ids = items.map((i) => identifierFor(i, pkg, owners));
   const seen = new Set<string>();
   for (const id of ids) {
     if (seen.has(id.toLowerCase())) throw new TapsterError(`two pieces of code in the app would be signed as ${id}`, "Rename one of them or set its identifier under code.");
@@ -41,9 +41,9 @@ export function checkPlan(items: CodeItem[], pkg: Bundle): string[] {
   return ids;
 }
 
-export async function signApp(kc: Keychain, appDir: string, pkg: Bundle, team: string): Promise<SignedApp> {
+export async function signApp(kc: Keychain, appDir: string, pkg: Bundle, team: string, owners: Owner[]): Promise<SignedApp> {
   const items = findCode(appDir);
-  const planned = checkPlan(items, pkg);
+  const planned = checkPlan(items, pkg, owners);
   const dir = await mkdtemp(join(process.env.RUNNER_TEMP ?? tmpdir(), "ent-"));
   const identifiers: string[] = [];
   const dropped: string[] = [];

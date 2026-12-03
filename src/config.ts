@@ -202,15 +202,10 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
       mark(a.i, new TapsterError(`${a.p.name} and ${b.p.name} both ship a binary named ${a.id}`, "Signed tools are identified by name, so each name may belong to one package."));
     }
   }
-  const overlaps = (x: string, y: string) => {
-    const a = x.toLowerCase();
-    const b = y.toLowerCase();
-    return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
-  };
-  const bundles = pkgs.flatMap(([i, p]) => (isApp(p) ? [{ i, name: p.name, id: p.bundle_id }] : p.app ? [{ i, name: p.name, id: p.app.bundle_id }] : []));
+  const bundles = pkgs.flatMap(([i, p]) => bundleOwners([p]).map((o) => ({ i, ...o })));
   for (const a of bundles) {
     for (const b of bundles) {
-      if (a.i !== b.i && overlaps(a.id, b.id)) mark(a.i, new TapsterError(`${a.name} and ${b.name} have overlapping bundle ids`, "Each app needs its own bundle id, not one inside another."));
+      if (a.i !== b.i && a.id.toLowerCase() === b.id.toLowerCase()) mark(a.i, new TapsterError(`${a.name} and ${b.name} have the same bundle id`, "Each app needs its own bundle id."));
     }
     for (const bin of binaries) {
       const id = bin.id.toLowerCase();
@@ -220,8 +215,28 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
       mark(bin.i, e);
     }
   }
+  for (const [i, p] of pkgs) {
+    if (!isApp(p)) continue;
+    for (const [path, c] of Object.entries(p.code)) {
+      const other = c.identifier && claimant(c.identifier, p.bundle_id, bundles);
+      if (other) mark(i, foreignIdentifier(p.name, path, c.identifier!, other));
+    }
+  }
   return found;
 }
+
+export type Owner = { name: string; id: string };
+export const bundleOwners = (all: PackageConfig[]): Owner[] =>
+  all.flatMap((p) => (isApp(p) ? [{ name: p.name, id: p.bundle_id }] : p.app ? [{ name: p.name, id: p.app.bundle_id }] : []));
+const inside = (id: string, ns: string) => {
+  const a = id.toLowerCase();
+  const b = ns.toLowerCase();
+  return a === b || a.startsWith(`${b}.`);
+};
+// The package whose bundle id holds `id` more closely than `own` does: code of the package `own` must not carry that identity.
+export const claimant = (id: string, own: string, owners: Owner[]): Owner | undefined => owners.find((o) => inside(id, o.id) && !inside(own, o.id));
+export const foreignIdentifier = (name: string, path: string, id: string, other: Owner) =>
+  new TapsterError(`${name}: ${path} would be signed as ${id}, inside the bundle id ${other.id} of ${other.name}`, `Use an identifier outside ${other.id}.`);
 
 export function parseHub(text: string, hubOwner: string): { config: HubConfig; invalid: InvalidPackage[] } {
   let raw: unknown;

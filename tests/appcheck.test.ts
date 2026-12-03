@@ -121,6 +121,25 @@ test("a flat resource bundle without an identifier passes", async () => {
   expect((await appFacts(app(good, extra), pkg, cfg.packages, "v1.3.1", agree)).version).toBe("1.3.1");
 });
 
+test("a nested bundle may not claim an identifier inside another package's bundle id", async () => {
+  const usage = parseConfig(`version: 1
+tap: o/tap
+packages:
+  - name: usage
+    repo: o/usage
+    kind: app
+    app: Usage.app
+    bundle_id: com.o.HafifPix.Usage
+    assets: { darwin-arm64: "U-{version}.app.tar.gz" }
+    dmg: { name: "U-{version}.dmg" }
+`, "o").packages;
+  const all = [...cfg.packages, ...usage];
+  const nested = (id: string) => ({ "Contents/Helpers/H.app/Contents/Info.plist": plist({ CFBundleIdentifier: id }) });
+  expect((await appFacts(app(good, nested("com.o.HafifPix.H")), pkg, all, "v1.3.1", agree)).version).toBe("1.3.1");
+  await expect(appFacts(app(good, nested("com.o.HafifPix.Usage")), pkg, all, "v1.3.1", agree)).rejects.toThrow(/inside the bundle id com.o.HafifPix.Usage of usage/);
+  await expect(appFacts(app(good, nested("com.o.HafifPix.Usage.helper")), pkg, all, "v1.3.1", agree)).rejects.toThrow(/of usage/);
+});
+
 test("a macOS minimum without a Homebrew symbol is refused", async () => {
   expect((await appFacts(app({ ...good, LSMinimumSystemVersion: "26.0" }), pkg, cfg.packages, "v1.3.1", agree)).macos).toBe("tahoe");
   await expect(appFacts(app({ ...good, LSMinimumSystemVersion: "10.15" }), pkg, cfg.packages, "v1.3.1", agree)).rejects.toThrow(/LSMinimumSystemVersion/);

@@ -54,7 +54,8 @@ test("identities cannot overlap across packages", () => {
     dmg: { name: "Other-{version}.dmg" }
 `;
   expect(() => parseConfig(second("com.o.HafifPix"), "o")).toThrow(TapsterError);
-  expect(() => parseConfig(second("com.o.HafifPix.Sub"), "o")).toThrow(TapsterError);
+  expect(() => parseConfig(second("com.o.HafifPix.Sub"), "o")).not.toThrow();
+  expect(() => parseConfig(second("com.o.HafifPix.Helper"), "o")).toThrow(/Helper would be signed as com.o.HafifPix.Helper, inside the bundle id com.o.HafifPix.Helper of other/);
   expect(() => parseConfig(second("com.o.HafifPixel"), "o")).not.toThrow();
   const cli = `${app}  - name: tool
     repo: o/tool
@@ -81,17 +82,17 @@ test("the app itself can take entitlements under code '.'", () => {
   expect(p.code["."]!.entitlements).toEqual({ "com.apple.security.network.client": true });
 });
 
-test("bundle ids overlap without regard to case, and app commands are named once", () => {
+test("bundle ids are compared without regard to case, and app commands are named once", () => {
   const second = `${app}  - name: other
     repo: o/other
     kind: app
     app: Other.app
-    bundle_id: COM.O.HAFIFPIX.sub
+    bundle_id: COM.O.HAFIFPIX
     assets:
       darwin-arm64: "Other-{version}.app.tar.gz"
     dmg: { name: "Other-{version}.dmg" }
 `;
-  expect(() => parseConfig(second, "o")).toThrow(/overlapping bundle ids/);
+  expect(() => parseConfig(second, "o")).toThrow(/same bundle id/);
   const cli = `${app}  - name: tool
     repo: o/tool
     binaries: [hafif]

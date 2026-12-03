@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, stat
 import { basename, dirname, join, relative, sep } from "node:path";
 import { type TarEntry, isMachO } from "./archive";
 import type { ChecksumLine } from "./checksums";
-import { type AppPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, versionOf } from "./config";
+import { type AppPackage, type PackageConfig, type Platform, type ToolApp, assetName, bundleOwners, claimant, isApp, versionOf } from "./config";
 import { TapsterError } from "./errors";
 import { bundleIdAllowed } from "./identity";
 import { type PlistValue, parsePlist } from "./plist";
@@ -191,6 +191,7 @@ export async function checkToolApp(appDir: string, app: ToolApp, all: PackageCon
 
 async function checkContents(appDir: string, infoPath: string, bundleId: string, links: string[], field: string, all: PackageConfig[], { read, rel }: Reader): Promise<void> {
   const appNames = new Set(all.flatMap((p) => (isApp(p) ? [p.app] : p.app ? [p.app.name] : [])).map((a) => a.replace(/\.app$/i, "").toLowerCase()));
+  const owners = bundleOwners(all);
   const lower = (p: string) => basename(p).toLowerCase();
   for (const { path, kind } of walk(appDir)) {
     const name = lower(path);
@@ -211,6 +212,8 @@ async function checkContents(appDir: string, infoPath: string, bundleId: string,
     const nested = await read(path);
     const id = nested.CFBundleIdentifier;
     if (id !== undefined && (typeof id !== "string" || !bundleIdAllowed(ownerRel, id, { bundle_id: bundleId }))) throw refuse(`${ownerRel} claims the identifier ${String(id)}, outside ${bundleId}`);
+    const other = typeof id === "string" ? claimant(id, bundleId, owners) : undefined;
+    if (other) throw refuse(`${ownerRel} claims the identifier ${id}, inside the bundle id ${other.id} of ${other.name}`);
     for (const k of ["SUFeedURL", "SUPublicEDKey", ...FORBIDDEN]) if (k in nested) throw refuse(`${ownerRel} carries its own ${k}`);
     for (const k of ["CFBundleName", "CFBundleDisplayName"]) {
       const v = nested[k];
