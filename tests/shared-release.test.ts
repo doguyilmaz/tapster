@@ -8,7 +8,7 @@ import { carryCheck } from "../src/appcheck";
 import { writeTarGz } from "../src/archive";
 import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
 import { type AppPackage, type HubConfig, type InvalidPackage, parseConfig, parseHub, sharedName } from "../src/config";
-import { noteIn, withNote } from "../src/draftnote";
+import { noteIn, noteOutcome, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
@@ -105,6 +105,20 @@ test("notes of packages that share a draft do not erase each other", () => {
   expect(cleared).toBe(one);
   expect(withNote(cleared, null, "aims-usage")).toBe("notes");
   expect(withNote(withNote("notes", "x"), null, "aims")).toBe(withNote("notes", "x"));
+});
+
+test("failed notes of two packages on one draft are announced once, not again on every run", () => {
+  const now = Date.parse("2026-12-04T00:00:00Z");
+  const note = (reason: string) => ({ kind: "invalid" as const, reason, since: null });
+  const first = noteOutcome(note("aims reason"), "notes", now, "aims");
+  const second = noteOutcome(note("usage reason"), first.body, now, "aims-usage");
+  expect([first.result, second.result]).toEqual(["failed", "failed"]);
+  const body = second.body!;
+  const again = [noteOutcome(note("aims reason"), body, now, "aims"), noteOutcome(note("usage reason"), body, now, "aims-usage")];
+  expect(again.map((o) => [o.result, o.body])).toEqual([["known", null], ["known", null]]);
+  const changed = noteOutcome(note("aims other"), body, now, "aims");
+  expect(changed.result).toBe("failed");
+  expect(changed.body!.indexOf("aims-usage: usage reason")).toBeLessThan(changed.body!.indexOf("aims: aims other"));
 });
 
 const digest = (data: Buffer) => `sha256:${sha256(data)}`;

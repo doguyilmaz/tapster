@@ -13,11 +13,15 @@ export function noteIn(body: string | null | undefined): string | null {
 }
 
 export function withNote(body: string | null | undefined, reason: string | null, label?: string): string {
-  const rest = (body ?? "").replace(blockOf(label), "");
-  if (reason === null) return rest;
+  const text = body ?? "";
+  if (reason === null) return text.replace(blockOf(label), "");
   const safe = reason.replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;").replace(/[\r\n]+/g, " ");
   const [open, close] = marks(label);
-  return `${open}\n${noteText(label ? `${label}: ${safe}` : safe)}\n${close}\n\n${rest}`;
+  const block = `${open}\n${noteText(label ? `${label}: ${safe}` : safe)}\n${close}\n\n`;
+  // A block already there is replaced where it stands, so the blocks of packages sharing a draft keep their order between runs.
+  let placed = false;
+  const next = text.replace(blockOf(label), () => (placed ? "" : ((placed = true), block)));
+  return placed ? next : `${block}${text}`;
 }
 
 // A release's created_at is the date of its tag or commit, which can be days old; the last upload says when the draft was worked on.
