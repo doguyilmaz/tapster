@@ -5,7 +5,7 @@ import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
 import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, invalidSibling, invalidSiblingDetail, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
-import { GitHub, type Release } from "../github";
+import { type Asset, GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
 import { type Note, type WorkItem, firstReleases, holdShared, planPackage } from "../plan";
 import { noteOutcome, waitingSince, withNote } from "../draftnote";
@@ -181,6 +181,40 @@ export function hubPin(flow: string): { version: string; sha: string } | null {
   return pin ? { version: pin[2]!, sha: pin[1]! } : null;
 }
 
+// Which planned drafts of a package go to work. The rest wait for an invalid entry of the same repository or get a note.
+// attest lists the files that have no attestation yet; it is null where attestations are not checked.
+export async function judgeItems(
+  pkg: PackageConfig,
+  ctx: Pick<Context, "config" | "invalid">,
+  planned: WorkItem[],
+  releases: Release[],
+  attest: ((assets: Asset[]) => Promise<string[]>) | null,
+): Promise<{ items: WorkItem[]; notes: Note[] }> {
+  const items: WorkItem[] = [];
+  const notes: Note[] = [];
+  const broken = invalidSibling(pkg, ctx.invalid);
+  for (const item of planned) {
+    if (broken) {
+      record({ item: pkg.name, result: "waiting", detail: invalidSiblingDetail(pkg, broken, item.tag) });
+      continue;
+    }
+    const release = releases.find((r) => r.id === item.releaseId)!;
+    const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
+    if (twice) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: twice.reason, since: waitingSince(release) });
+      continue;
+    }
+    const others = siblingNames(pkg, ctx.config.packages, versionOf(item.tag));
+    const missing = attest && !item.resume ? await attest(release.assets.filter((a) => !others.has(a.name) && !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name)))) : [];
+    if (missing.length) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "waiting", reason: `no attestation yet for ${missing.join(", ")}`, since: waitingSince(release) });
+      continue;
+    }
+    items.push(item);
+  }
+  return { items, notes };
+}
+
 export async function check(ctx: Context, token: string): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
@@ -214,28 +248,12 @@ export async function check(ctx: Context, token: string): Promise<void> {
         tagExists: (tag) => tagExists(gh, pkg.repo, tag),
       });
       if (repo.private) privateRepos.add(pkg.name);
-      const notes: Note[] = [...plan.notes];
-      const broken = invalidSibling(pkg, ctx.invalid);
-      for (const item of plan.items) {
-        if (broken) {
-          record({ item: pkg.name, result: "waiting", detail: invalidSiblingDetail(pkg, broken, item.tag) });
-          continue;
-        }
-        const release = releases.find((r) => r.id === item.releaseId)!;
-        const judged = pkg.attestation === "auto" && !repo.private && !item.resume;
-        const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
-        if (twice) {
-          notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: twice.reason, since: waitingSince(release) });
-          continue;
-        }
-        const others = siblingNames(pkg, ctx.config.packages, versionOf(item.tag));
-        const attested = judged ? release.assets.filter((a) => !others.has(a.name) && !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name))) : [];
-        const missing = judged ? await missingAttestations(pkg.repo, attested, tok.token) : [];
-        if (missing.length) {
-          notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "waiting", reason: `no attestation yet for ${missing.join(", ")}`, since: waitingSince(release) });
-          continue;
-        }
+      const attest = pkg.attestation === "auto" && !repo.private ? (assets: Asset[]) => missingAttestations(pkg.repo, assets, tok!.token) : null;
+      const judged = await judgeItems(pkg, ctx, plan.items, releases, attest);
+      const notes: Note[] = [...plan.notes, ...judged.notes];
+      for (const item of judged.items) {
         items.push(item);
+        const release = releases.find((r) => r.id === item.releaseId)!;
         if (!item.resume) await writeNote(gh, pkg.repo, release, withNote(release.body, null, label));
       }
       for (const n of notes) {

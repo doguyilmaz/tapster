@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { judgeItems } from "../src/action/check";
 import { ownAssets } from "../src/action/fetch";
 import { publishMode } from "../src/action/publish";
 import { recoverPublishing } from "../src/action/render";
@@ -363,4 +364,42 @@ test("render counts a publishing release as published only if it holds exactly t
   const extra = await recoverPublishing(gh as unknown as GitHub, alone.packages, state);
   expect(extra.packages.aims?.[0]?.status).toBe("publishing");
   expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 skipped"]);
+});
+
+const work = (pkg: string, tag = "v0.8.0", resume = false) => ({ package: pkg, tag, releaseId: 7, resume });
+
+test("check holds the releases of a repository that an invalid entry also lists", async () => {
+  const broken = parseHub(hubYaml(AIMS, USAGE.replace("dmg: {", "dmg: { volume: 7,")), "o");
+  const out = await judgeItems(broken.config.packages[0]!, broken, [work("aims")], [draft(false).release()], null);
+  expect(out).toEqual({ items: [], notes: [] });
+  expect(rowsForTests().map((r) => [r.item, r.result, r.detail])).toEqual([["aims", "waiting", "v0.8.0: o/aims is also listed by aims-usage, which is invalid, so its releases wait until that entry is fixed"]]);
+});
+
+test("check refuses a shared release where two packages name one file at its version", async () => {
+  const fixed = `  - name: aims-extra\n    repo: o/aims\n    binaries: [extra]\n    assets: { linux-amd64: "aims_2.0.0_linux_amd64.tar.gz" }\n`;
+  const config = parseConfig(hubYaml(AIMS, fixed), "o");
+  const gh = draft(false);
+  gh.tag = "v2.0.0";
+  const ctx = { config, invalid: [] };
+  const out = await judgeItems(config.packages[0]!, ctx, [work("aims", "v2.0.0")], [gh.release()], null);
+  expect(out.items).toEqual([]);
+  expect(out.notes.map((n) => [n.kind, n.reason])).toEqual([["invalid", "aims and aims-extra share o/aims and both name aims_2.0.0_linux_amd64.tar.gz on its release 2.0.0"]]);
+  gh.tag = "v1.0.0";
+  expect((await judgeItems(config.packages[0]!, ctx, [work("aims", "v1.0.0")], [gh.release()], null)).items).toHaveLength(1);
+});
+
+test("check asks for the attestations of a package's own files, not of the files of the packages it shares a release with", async () => {
+  const release = draft(true).release();
+  const asked: string[][] = [];
+  const attest = async (assets: Asset[]) => {
+    asked.push(assets.map((a) => a.name));
+    return assets.some((a) => a.name === CLI_LINUX) ? [CLI_LINUX] : [];
+  };
+  const ctx = { config: shared, invalid: [] };
+  const cli = await judgeItems(shared.packages[0]!, ctx, [work("aims")], [release], attest);
+  const app = await judgeItems(shared.packages[1]!, ctx, [work("aims-usage")], [release], attest);
+  expect(asked).toEqual([[CLI_DARWIN, CLI_LINUX, "checksums.txt"], [APP_ARCHIVE, "checksums.txt"]]);
+  expect(cli.items).toEqual([]);
+  expect(cli.notes.map((n) => [n.kind, n.reason])).toEqual([["waiting", `no attestation yet for ${CLI_LINUX}`]]);
+  expect(app).toEqual({ items: [work("aims-usage")], notes: [] });
 });
