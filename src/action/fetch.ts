@@ -17,12 +17,12 @@ import { type InstallationToken, attestationToken, installationToken } from "../
 import { type DarwinArchive, type Fetched, type Manifest, saveManifest, workdir } from "../workdir";
 import { type Context, parseWork } from "./context";
 
-async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Buffer, dir: string, created: string): Promise<Fetched["app"]> {
+async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Buffer, dir: string, created: string, readPlist: ReadPlist): Promise<Fetched["app"]> {
   const entries = readTarGz(archive);
   checkArchiveRoot(entries, pkg);
   await writeTree(entries, join(dir, "app"));
   const appDir = join(dir, "app", pkg.app);
-  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, systemPlist, reservedOwners(ctx.invalid));
+  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, readPlist, reservedOwners(ctx.invalid));
   return { dir: appDir, facts, created, identifiers: [], dmg: null, feed: null };
 }
 
@@ -99,6 +99,16 @@ export function ownAssets<T extends { name: string }>(assets: T[], pkg: PackageC
   return assets.filter((a) => !others.has(a.name));
 }
 
+// Unpacks the checked files of a package in dir and checks the code they hold; the bundle ids of invalid entries stay reserved.
+export async function unpackFetched(ctx: Context, pkg: PackageConfig, tag: string, dir: string, created: string, readPlist: ReadPlist = systemPlist): Promise<Pick<Fetched, "app" | "archives">> {
+  const version = versionOf(tag);
+  if (isApp(pkg)) {
+    const name = assetName(pkg, Object.keys(pkg.assets)[0] as Platform, version)!;
+    return { app: await unpackApp(ctx, pkg, tag, await readFile(join(dir, "assets", name)), dir, created, readPlist), archives: [] };
+  }
+  return { archives: await unpackArchives(pkg, ctx.config.packages, version, dir, readPlist, reservedOwners(ctx.invalid)) };
+}
+
 export async function fetchMode(ctx: Context): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
@@ -145,10 +155,7 @@ export async function fetchMode(ctx: Context): Promise<void> {
             warn(`${pkg.name} ${item.tag}: ${a.name} has no attestation; ${pkg.repo} is private, so this is allowed`);
           }
         }
-        if (isApp(pkg)) {
-          const name = assetName(pkg, Object.keys(pkg.assets)[0] as Platform, version)!;
-          fetched.app = await unpackApp(ctx, pkg, item.tag, await readFile(join(dir, "assets", name)), dir, release.created_at);
-        } else fetched.archives = await unpackArchives(pkg, ctx.config.packages, version, dir, systemPlist, reservedOwners(ctx.invalid));
+        Object.assign(fetched, await unpackFetched(ctx, pkg, item.tag, dir, release.created_at));
       }
       manifest.items.push(fetched);
     } catch (e) {

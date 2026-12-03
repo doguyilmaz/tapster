@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { unpackArchives, unpackTool } from "../src/action/fetch";
+import { unpackArchives, unpackFetched, unpackTool } from "../src/action/fetch";
 import { repackTool, toolOutputs } from "../src/action/publish";
 import { checkToolApp } from "../src/appcheck";
 import { type TarEntry, readTarGz, writeTarGz } from "../src/archive";
@@ -227,4 +227,26 @@ test("stapling gives up after its tries and says what stapler printed", async ()
   const err = await stapleApp("/w/a/ebb.app", exec, async () => {}).catch((e) => e);
   expect(String(err.message)).toMatch(/ebb\.app/);
   expect(err.fix).toMatch(/CloudKit query failed/);
+});
+
+test("fetch keeps the bundle ids of invalid entries reserved, in apps and in the apps of tools", async () => {
+  const battistics = cfg.packages[1]!;
+  const helper = (app: string, id: string) => file(`${app}/Contents/Helpers/H.app/Contents/Info.plist`, plist({ CFBundleIdentifier: id, CFBundleExecutable: "H" }));
+  const appInfo = { CFBundleIdentifier: "com.o.Battistics", CFBundleExecutable: "Battistics", CFBundleName: "Battistics", CFBundleShortVersionString: "1.2.0", CFBundleVersion: "1.2.0", LSMinimumSystemVersion: "14.0" };
+  const appArchive = writeTarGz([file("Battistics.app/Contents/Info.plist", plist(appInfo)), file("Battistics.app/Contents/MacOS/Battistics", MACHO, 0o755), helper("Battistics.app", "com.o.Battistics.Usage.helper")], 0);
+  const toolArchive = tree({}, [helper("ebb.app", "com.o.ebb.Usage.helper")]);
+  const fetched = (name: string, data: Buffer) => {
+    const dir = mkdtempSync(join(tmpdir(), "fetched-"));
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "assets", name), data);
+    return dir;
+  };
+  const ctx = { hub: "o/homebrew-tap", owner: "o", config: cfg, invalid: [], workspace: "/tmp" };
+  const usage = { name: "usage", repo: "o/usage", reason: "r", fix: "f", bundleIds: ["com.o.Battistics.Usage", "com.o.ebb.Usage"] };
+  const unpack = (invalid: (typeof usage)[], pkg: (typeof cfg.packages)[number], name: string, data: Buffer) =>
+    unpackFetched({ ...ctx, invalid }, pkg, "v1.2.0", fetched(name, data), "2026-12-01T00:00:00Z", agree);
+  expect((await unpack([], ebb, ARCHIVE, toolArchive)).archives).toHaveLength(1);
+  expect((await unpack([], battistics, "Battistics-1.2.0.app.tar.gz", appArchive)).app?.facts.version).toBe("1.2.0");
+  await expect(unpack([usage], ebb, ARCHIVE, toolArchive)).rejects.toThrow(/com.o.ebb.Usage of usage/);
+  await expect(unpack([usage], battistics, "Battistics-1.2.0.app.tar.gz", appArchive)).rejects.toThrow(/com.o.Battistics.Usage of usage/);
 });

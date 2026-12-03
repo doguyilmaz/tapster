@@ -379,3 +379,28 @@ test("seal fails only the DMGs of a certificate it cannot open", async () => {
   ]);
   expect(findings().map((f) => [f.item, f.reason])).toEqual([["hubapp v1.0.0", "MACOS_SIGN_P12 is not set"]]);
 });
+
+test("signing keeps the bundle ids of invalid entries reserved, for apps and for the apps of tools", async () => {
+  setEnv(HUB);
+  const usage = { name: "usage", repo: "o/usage", reason: "r", fix: "f", bundleIds: ["com.o.H.Usage"] };
+  const owners: Record<string, string[]> = {};
+  const capture = (pkg: string) => async (_kc: Keychain, _dir: string, _bundle: unknown, _team: string, given: { id: string }[]) => {
+    owners[pkg] = given.map((o) => o.id);
+    return { items: [], identifiers: [], dropped: [] };
+  };
+  const withApp = parseConfig(
+    `version: 1
+tap: o/tap
+packages:
+  - { name: hubapp, repo: o/hubapp, kind: app, app: H.app, bundle_id: com.o.H, assets: { darwin-arm64: "H-{version}.tar.gz" }, dmg: { name: "H-{version}.dmg" } }
+  - { name: apptool, repo: o/apptool, binaries: [apptool], assets: { darwin-arm64: "t_{version}.tar.gz" }, app: { name: T.app, bundle_id: com.o.T } }
+`,
+    "o",
+  );
+  const toolItem = { ...tool("apptool"), archives: [{ ...tool("apptool").archives[0]!, app: "T.app" }] };
+  await saveManifest({ items: [{ ...app("hubapp"), status: "fetched" }, toolItem] });
+  const tools = { ...fakeTools(), signApp: capture("apptool"), verifyApp: async () => {}, stapleApp: async () => {} };
+  await signMode({ ...ctx, config: withApp, invalid: [usage] }, { open, tools, apps: { signApp: capture("hubapp"), verifyApp: async () => {} } });
+  expect(await statuses()).toEqual([["hubapp", "signed"], ["apptool", "signed"]]);
+  expect(owners).toEqual({ hubapp: ["com.o.H", "com.o.T", "com.o.H.Usage"], apptool: ["com.o.H", "com.o.T", "com.o.H.Usage"] });
+});
