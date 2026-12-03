@@ -5,7 +5,7 @@ import { appAsset, dmgName } from "../appcheck";
 import { readTarGz, writeTarGz } from "../archive";
 import { type ChecksumLine, sha256, writeChecksums } from "../checksums";
 import { readTree } from "../extract";
-import { type AppPackage, type PackageConfig, isApp, siblings, versionOf } from "../config";
+import { type AppPackage, type PackageConfig, invalidSibling, invalidSiblingDetail, isApp, siblings, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub } from "../github";
 import { commitToHub, readHubFile } from "../hubcommit";
@@ -152,6 +152,11 @@ export async function publishMode(ctx: Context, deps: PublishDeps = {}): Promise
     releases.set(key, [...(releases.get(key) ?? []), { item, pkg }]);
   }
   for (const group of releases.values()) {
+    const broken = invalidSibling(group[0]!.pkg, ctx.invalid);
+    if (broken) {
+      for (const { item, pkg } of group) record({ item: `${item.package} ${item.tag}`, result: "waiting", detail: invalidSiblingDetail(pkg, broken, item.tag) });
+      continue;
+    }
     const missing = siblings(group[0]!.pkg, ctx.config.packages).filter((s) => !group.some((w) => w.pkg.name === s.name));
     if (missing.length) {
       const detail = `the release is shared with ${missing.map((s) => s.name).join(", ")}, which did not finish; it stays a draft`;

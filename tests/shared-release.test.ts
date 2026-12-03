@@ -7,7 +7,7 @@ import { publishMode } from "../src/action/publish";
 import { carryCheck } from "../src/appcheck";
 import { writeTarGz } from "../src/archive";
 import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
-import { type AppPackage, type HubConfig, parseConfig, parseHub, sharedName } from "../src/config";
+import { type AppPackage, type HubConfig, type InvalidPackage, parseConfig, parseHub, sharedName } from "../src/config";
 import { noteIn, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
@@ -206,11 +206,11 @@ async function manifest(gh: FakeGitHub, appStatus: Fetched["status"] | null): Pr
   await saveManifest({ items });
 }
 
-async function publish(config: HubConfig, gh: FakeGitHub): Promise<void> {
+async function publish(config: HubConfig, gh: FakeGitHub, invalid: InvalidPackage[] = []): Promise<void> {
   process.env.TAPSTER_APP_ID = "12345";
   process.env.TAPSTER_APP_PRIVATE_KEY = "test-app-private-key";
   process.env.GITHUB_TOKEN = "test-hub-token";
-  const ctx = { hub: "o/homebrew-tap", owner: "o", config, invalid: [], workspace: "/tmp" };
+  const ctx = { hub: "o/homebrew-tap", owner: "o", config, invalid, workspace: "/tmp" };
   await publishMode(ctx, { token: async () => ({ token: "test-install-token", revoke: async () => {} }), github: () => gh as unknown as GitHub });
 }
 
@@ -271,4 +271,18 @@ test("a package alone in its repository publishes as before", async () => {
   const sums = gh.byName("checksums.txt")!;
   expect(parseChecksums(sums.toString("utf8")).map((l) => l.name)).toEqual([CLI_DARWIN, CLI_LINUX]);
   expect(parseState(gh.state).packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
+});
+
+test("an invalid entry for the same repository keeps its releases drafts", async () => {
+  const broken = parseHub(hubYaml(AIMS, USAGE.replace("dmg: {", "dmg: { volume: 7,")), "o");
+  expect(broken.config.packages.map((p) => p.name)).toEqual(["aims"]);
+  expect(broken.invalid.map((i) => i.name)).toEqual(["aims-usage"]);
+  const gh = draft(false);
+  await manifest(gh, null);
+  await publish(broken.config, gh, broken.invalid);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 waiting"]);
+  expect(rowsForTests()[0]!.detail).toBe("v0.8.0: o/aims is also listed by aims-usage, which is invalid, so its releases wait until that entry is fixed");
+  expect(gh.log).toEqual([]);
+  expect(gh.commits).toEqual([]);
+  expect(gh.draft).toBe(true);
 });

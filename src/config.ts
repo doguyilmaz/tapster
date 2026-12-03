@@ -167,6 +167,10 @@ export const sharedNameError = (p: PackageConfig, all: PackageConfig[], version:
 };
 
 export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string };
+// An entry tapster.yml lists for p's repository but could not read: it may share p's releases, so they wait until it is fixed.
+export const invalidSibling = (p: PackageConfig, invalid: InvalidPackage[]) => invalid.find((i) => i.repo?.toLowerCase() === p.repo.toLowerCase());
+export const invalidSiblingDetail = (p: PackageConfig, i: InvalidPackage, tag: string) =>
+  `${tag}: ${p.repo} is also listed by ${i.name}, which is invalid, so its releases wait until that entry is fixed`;
 
 const issueText = (issues: z.core.$ZodIssue[]) => issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
 

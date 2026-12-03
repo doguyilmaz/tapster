@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
-import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
+import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, invalidSibling, invalidSiblingDetail, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
 import { GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
 import { type Note, type WorkItem, holdShared, planPackage } from "../plan";
@@ -215,7 +215,12 @@ export async function check(ctx: Context, token: string): Promise<void> {
       });
       if (repo.private) privateRepos.add(pkg.name);
       const notes: Note[] = [...plan.notes];
+      const broken = invalidSibling(pkg, ctx.invalid);
       for (const item of plan.items) {
+        if (broken) {
+          record({ item: pkg.name, result: "waiting", detail: invalidSiblingDetail(pkg, broken, item.tag) });
+          continue;
+        }
         const release = releases.find((r) => r.id === item.releaseId)!;
         const judged = pkg.attestation === "auto" && !repo.private && !item.resume;
         const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
