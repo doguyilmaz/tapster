@@ -491,3 +491,28 @@ test("check resumes a draft only for the tag tapster began publishing it for", a
   expect(out.notes.map((n) => [n.kind, n.reason])).toEqual([["invalid", "the draft was retagged from v0.8.0 to v0.9.0 after tapster began publishing it; delete the draft and release again"]]);
   expect((await judgeItems(alone.packages[0]!, ctx, [work("aims", "v0.9.0")], [moved], state, null)).items).toHaveLength(1);
 });
+
+test("a package added to a repository while one of its releases is half-published does not throw the staged files away", async () => {
+  const EXTRA = "extra_0.8.0_linux_amd64.tar.gz";
+  const initial = { [CLI_DARWIN]: unsignedTar, [CLI_LINUX]: linuxTar, [EXTRA]: Buffer.from("extra") };
+  const sums = Buffer.from(writeChecksums(Object.entries(initial).map(([name, data]) => ({ name, sha256: sha256(data) }))));
+  const gh = new FakeGitHub({ ...initial, "checksums.txt": sums });
+  await manifest(gh, null);
+  gh.failAt = `rename ${CLI_DARWIN}`;
+  await publish(alone, gh);
+  const staged = sha256(gh.byName("tapster-staging--checksums.txt")!);
+  resetReportForTests();
+  gh.failAt = null;
+  gh.log = [];
+  const grown = parseConfig(hubYaml(AIMS, `  - name: aims-extra\n    repo: o/aims\n    binaries: [extra]\n    assets: { linux-amd64: "extra_{version}_linux_amd64.tar.gz" }\n`), "o");
+  const m = await loadManifest();
+  m.items = [{ ...m.items[0]!, resume: true }, { ...m.items[0]!, package: "aims-extra", archives: [], resume: true }];
+  await saveManifest(m);
+  await publish(grown, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 published", "aims-extra v0.8.0 published"]);
+  expect(gh.log.some((l) => l.startsWith("delete tapster-staging--"))).toBe(false);
+  expect(sha256(gh.byName("checksums.txt")!)).toBe(staged);
+  expect(gh.assets.map((a) => a.name).sort()).toEqual([CLI_DARWIN, CLI_LINUX, "checksums.txt", EXTRA]);
+  const state = parseState(gh.state);
+  expect([state.packages.aims?.[0], state.packages["aims-extra"]?.[0]]).toEqual([0, 1].map(() => ({ tag: "v0.8.0", releaseId: 7, checksums: staged, status: "published" })));
+});

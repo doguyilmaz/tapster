@@ -99,7 +99,8 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
       const moved = retagged(recordedEntry(state, pkg.name, releaseId), release.tag_name);
       if (moved) throw moved;
     }
-    const recorded = new Set(group.map(({ pkg }) => recordedChecksums(state, pkg.name, releaseId)));
+    // A package added to the repository while the release was half-published has no record; the one its siblings recorded holds for all.
+    const recorded = new Set(group.flatMap(({ pkg }) => recordedChecksums(state, pkg.name, releaseId) ?? []));
     expected = recorded.size === 1 ? [...recorded][0] : undefined;
     for (const { pkg } of group) if (isApp(pkg)) apps.set(pkg.name, recordedApp(state, pkg.name, releaseId));
     await resumeSwap(gh, repo, release, expected, group.flatMap(({ pkg }) => (isApp(pkg) ? [appAsset(pkg, versionOf(tag))] : [])));
