@@ -12,7 +12,7 @@ import { commitToHub, readHubFile } from "../hubcommit";
 import { readSecret, requireVar } from "../mask";
 import { type Outgoing, assertFinal, assertPublished, makeLatest, resumeSwap, sameAssets, stageAndSwap, waitDownloadable } from "../publish";
 import { failure, info, record, warn } from "../report";
-import { STATE_PATH, type State, type StateEntry, parseState, recordedChecksums, serializeState, upsert } from "../state";
+import { STATE_PATH, type State, type StateEntry, parseState, recordedChecksums, recordedEntry, retagged, serializeState, upsert } from "../state";
 import { type InstallationToken, installationToken } from "../token";
 import { type DarwinArchive, type Fetched, loadManifest, workdir } from "../workdir";
 import type { Context } from "./context";
@@ -95,6 +95,10 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
   }
   if (first.resume) {
     const state = parseState(await readHubFile(hubGh, hub, STATE_PATH, "main"));
+    for (const { pkg } of group) {
+      const moved = retagged(recordedEntry(state, pkg.name, releaseId), release.tag_name);
+      if (moved) throw moved;
+    }
     const recorded = new Set(group.map(({ pkg }) => recordedChecksums(state, pkg.name, releaseId)));
     expected = recorded.size === 1 ? [...recorded][0] : undefined;
     for (const { pkg } of group) if (isApp(pkg)) apps.set(pkg.name, recordedApp(state, pkg.name, releaseId));

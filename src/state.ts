@@ -55,5 +55,14 @@ export function serializeState(s: State): string {
 }
 
 export function recordedChecksums(s: State, pkg: string, releaseId: number): string | undefined {
-  return s.packages[pkg]?.find((e) => e.releaseId === releaseId && e.status === "publishing")?.checksums;
+  return recordedEntry(s, pkg, releaseId)?.checksums;
+}
+
+export const recordedEntry = (s: State, pkg: string, releaseId: number): StateEntry | undefined =>
+  s.packages[pkg]?.find((e) => e.releaseId === releaseId && e.status === "publishing");
+
+// tapster resumes a draft only for the tag it began publishing it for, so files built for one tag never go out under another.
+export function retagged(entry: StateEntry | undefined, tag: string): TapsterError | null {
+  if (!entry || entry.tag === tag) return null;
+  return new TapsterError(`the draft was retagged from ${entry.tag} to ${tag} after tapster began publishing it`, "Delete the draft and release again; tapster does not publish files built for another tag.");
 }

@@ -12,7 +12,7 @@ import { noteOutcome, waitingSince, withNote } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
 import { GitHubError, TapsterError } from "../errors";
-import { STATE_PATH, type State, parseState, recordedChecksums } from "../state";
+import { STATE_PATH, type State, parseState, recordedChecksums, recordedEntry, retagged } from "../state";
 import { type InstallationToken, installationRepos, installationToken } from "../token";
 import type { Context } from "./context";
 import { renderNeeded } from "./render";
@@ -188,6 +188,7 @@ export async function judgeItems(
   ctx: Pick<Context, "config" | "invalid">,
   planned: WorkItem[],
   releases: Release[],
+  state: State,
   attest: ((assets: Asset[]) => Promise<string[]>) | null,
 ): Promise<{ items: WorkItem[]; notes: Note[] }> {
   const items: WorkItem[] = [];
@@ -199,6 +200,11 @@ export async function judgeItems(
       continue;
     }
     const release = releases.find((r) => r.id === item.releaseId)!;
+    const moved = item.resume ? retagged(recordedEntry(state, pkg.name, item.releaseId), release.tag_name) : null;
+    if (moved) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: `${moved.reason}; delete the draft and release again`, since: waitingSince(release) });
+      continue;
+    }
     const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
     if (twice) {
       notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: twice.reason, since: waitingSince(release) });
@@ -249,7 +255,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       });
       if (repo.private) privateRepos.add(pkg.name);
       const attest = pkg.attestation === "auto" && !repo.private ? (assets: Asset[]) => missingAttestations(pkg.repo, assets, tok!.token) : null;
-      const judged = await judgeItems(pkg, ctx, plan.items, releases, attest);
+      const judged = await judgeItems(pkg, ctx, plan.items, releases, state, attest);
       const notes: Note[] = [...plan.notes, ...judged.notes];
       for (const item of judged.items) {
         items.push(item);

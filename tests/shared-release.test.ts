@@ -373,7 +373,7 @@ const work = (pkg: string, tag = "v0.8.0", resume = false) => ({ package: pkg, t
 
 test("check holds the releases of a repository that an invalid entry also lists", async () => {
   const broken = parseHub(hubYaml(AIMS, USAGE.replace("dmg: {", "dmg: { volume: 7,")), "o");
-  const out = await judgeItems(broken.config.packages[0]!, broken, [work("aims")], [draft(false).release()], null);
+  const out = await judgeItems(broken.config.packages[0]!, broken, [work("aims")], [draft(false).release()], emptyState(), null);
   expect(out).toEqual({ items: [], notes: [] });
   expect(rowsForTests().map((r) => [r.item, r.result, r.detail])).toEqual([["aims", "waiting", "v0.8.0: o/aims is also listed by aims-usage, which is invalid, so its releases wait until that entry is fixed"]]);
 });
@@ -384,11 +384,11 @@ test("check refuses a shared release where two packages name one file at its ver
   const gh = draft(false);
   gh.tag = "v2.0.0";
   const ctx = { config, invalid: [] };
-  const out = await judgeItems(config.packages[0]!, ctx, [work("aims", "v2.0.0")], [gh.release()], null);
+  const out = await judgeItems(config.packages[0]!, ctx, [work("aims", "v2.0.0")], [gh.release()], emptyState(), null);
   expect(out.items).toEqual([]);
   expect(out.notes.map((n) => [n.kind, n.reason])).toEqual([["invalid", "aims and aims-extra share o/aims and both name aims_2.0.0_linux_amd64.tar.gz on its release 2.0.0"]]);
   gh.tag = "v1.0.0";
-  expect((await judgeItems(config.packages[0]!, ctx, [work("aims", "v1.0.0")], [gh.release()], null)).items).toHaveLength(1);
+  expect((await judgeItems(config.packages[0]!, ctx, [work("aims", "v1.0.0")], [gh.release()], emptyState(), null)).items).toHaveLength(1);
 });
 
 test("check asks for the attestations of a package's own files, not of the files of the packages it shares a release with", async () => {
@@ -399,17 +399,20 @@ test("check asks for the attestations of a package's own files, not of the files
     return assets.some((a) => a.name === CLI_LINUX) ? [CLI_LINUX] : [];
   };
   const ctx = { config: shared, invalid: [] };
-  const cli = await judgeItems(shared.packages[0]!, ctx, [work("aims")], [release], attest);
-  const app = await judgeItems(shared.packages[1]!, ctx, [work("aims-usage")], [release], attest);
+  const cli = await judgeItems(shared.packages[0]!, ctx, [work("aims")], [release], emptyState(), attest);
+  const app = await judgeItems(shared.packages[1]!, ctx, [work("aims-usage")], [release], emptyState(), attest);
   expect(asked).toEqual([[CLI_DARWIN, CLI_LINUX, "checksums.txt"], [APP_ARCHIVE, "checksums.txt"]]);
   expect(cli.items).toEqual([]);
   expect(cli.notes.map((n) => [n.kind, n.reason])).toEqual([["waiting", `no attestation yet for ${CLI_LINUX}`]]);
   expect(app).toEqual({ items: [work("aims-usage")], notes: [] });
 });
 
-async function resuming(packages: string[]): Promise<void> {
+async function resuming(packages: string[], tag?: string): Promise<void> {
   const m = await loadManifest();
-  for (const i of m.items) if (packages.includes(i.package)) i.resume = true;
+  for (const i of m.items) {
+    if (packages.includes(i.package)) i.resume = true;
+    if (tag) i.tag = tag;
+  }
   await saveManifest(m);
 }
 
@@ -449,4 +452,42 @@ test("a shared release resumes after a partial swap and publishes exactly the fi
   expect(holdsExactly(gh.release(), sums)).toBe(true);
   const state = parseState(gh.state);
   expect([state.packages.aims?.[0]?.status, state.packages["aims-usage"]?.[0]?.status]).toEqual(["published", "published"]);
+});
+
+test.each([
+  ["a shared release", true],
+  ["a release of one package", false],
+])("%s retagged after tapster began publishing it is refused, not resumed", async (_, withApp) => {
+  const gh = draft(withApp);
+  const config = withApp ? shared : alone;
+  const names = withApp ? ["aims", "aims-usage"] : ["aims"];
+  await manifest(gh, withApp ? "sparkled" : null);
+  gh.failAt = `rename ${CLI_DARWIN}`;
+  await publish(config, gh);
+  const assets = gh.release().assets;
+  const state = gh.state;
+  resetReportForTests();
+  gh.failAt = null;
+  gh.log = [];
+  gh.tag = "v0.9.0";
+  await resuming(names, "v0.9.0");
+  await publish(config, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(names.map((n) => `${n} v0.9.0 failed`));
+  expect(rowsForTests()[0]!.detail).toContain("the draft was retagged from v0.8.0 to v0.9.0 after tapster began publishing it");
+  expect(gh.log).toEqual([]);
+  expect(gh.release().assets).toEqual(assets);
+  expect(gh.state).toBe(state);
+  expect(gh.draft).toBe(true);
+});
+
+test("check resumes a draft only for the tag tapster began publishing it for", async () => {
+  const release = draft(false).release();
+  const state = upsert(emptyState(), "aims", { tag: "v0.8.0", releaseId: 7, checksums: "a".repeat(64), status: "publishing" });
+  const ctx = { config: alone, invalid: [] };
+  expect((await judgeItems(alone.packages[0]!, ctx, [work("aims", "v0.8.0", true)], [release], state, null)).items).toEqual([work("aims", "v0.8.0", true)]);
+  const moved = { ...release, tag_name: "v0.9.0" };
+  const out = await judgeItems(alone.packages[0]!, ctx, [work("aims", "v0.9.0", true)], [moved], state, null);
+  expect(out.items).toEqual([]);
+  expect(out.notes.map((n) => [n.kind, n.reason])).toEqual([["invalid", "the draft was retagged from v0.8.0 to v0.9.0 after tapster began publishing it; delete the draft and release again"]]);
+  expect((await judgeItems(alone.packages[0]!, ctx, [work("aims", "v0.9.0")], [moved], state, null)).items).toHaveLength(1);
 });
