@@ -10,7 +10,7 @@ import { TapsterError } from "../errors";
 import { GitHub } from "../github";
 import { commitToHub, readHubFile } from "../hubcommit";
 import { readSecret, requireVar } from "../mask";
-import { type Outgoing, assertFinal, assertRecorded, makeLatest, resumeSwap, sameAssets, stageAndSwap, waitDownloadable } from "../publish";
+import { type Outgoing, assertFinal, assertPublished, makeLatest, resumeSwap, sameAssets, stageAndSwap, waitDownloadable } from "../publish";
 import { failure, info, record, warn } from "../report";
 import { STATE_PATH, type State, type StateEntry, parseState, recordedChecksums, serializeState, upsert } from "../state";
 import { type InstallationToken, installationToken } from "../token";
@@ -132,9 +132,7 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
   const published = await gh.getRelease(repo, releaseId);
   if ((await gh.getRepo(repo)).private) warn(`${group.map((w) => w.pkg.name).join(", ")}: ${repo} is private, so its files cannot be downloaded by Homebrew users`);
   else await waitDownloadable(published.assets.map((a) => a.browser_download_url));
-  const sumsAsset = published.assets.find((a) => a.name === "checksums.txt")!;
-  const publishedSums = await gh.downloadAsset(repo, sumsAsset.id);
-  assertRecorded(publishedSums, expected!);
+  await assertPublished(gh, repo, await gh.getRelease(repo, releaseId), expected!);
   await recordState(hubGh, hub, group.map(({ pkg }) => [pkg.name, entry(pkg.name, "published")]));
   return signed;
 }

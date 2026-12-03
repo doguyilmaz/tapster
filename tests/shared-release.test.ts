@@ -114,6 +114,7 @@ class FakeGitHub {
   assets: Asset[] = [];
   draft = true;
   tag = "v0.8.0";
+  onPublish: (() => void) | null = null;
   log: string[] = [];
   commits: string[] = [];
   state: string | null = null;
@@ -123,7 +124,7 @@ class FakeGitHub {
   constructor(initial: Record<string, Buffer>) {
     for (const [name, data] of Object.entries(initial)) this.add(name, data);
   }
-  private add(name: string, data: Buffer): Asset {
+  add(name: string, data: Buffer): Asset {
     const id = this.next++;
     const asset: Asset = { id, name, size: data.length, state: "uploaded", digest: digest(data), browser_download_url: `https://dl/${name}` };
     this.files.set(id, data);
@@ -158,6 +159,7 @@ class FakeGitHub {
   updateRelease = async (_repo: string, _id: number, _tag: string, patch: { draft?: boolean }) => {
     this.log.push(`update draft=${patch.draft}`);
     if (patch.draft === false) this.draft = false;
+    this.onPublish?.();
     return this.release();
   };
   json = async (method: string, url: string, body?: { message?: string; tree?: { content: string }[] }) => {
@@ -230,7 +232,10 @@ beforeEach(() => {
   process.env.RUNNER_TEMP = mkdtempSync(join(tmpdir(), "rt-"));
   resetReportForTests();
 });
-afterEach(() => resetMaskForTests());
+afterEach(() => {
+  resetMaskForTests();
+  resetReportForTests();
+});
 
 test("two packages on one draft both publish, and the release is published once, after both", async () => {
   const gh = draft(true);
@@ -314,4 +319,19 @@ test.each([
   expect(gh.commits).toEqual([]);
   expect(gh.draft).toBe(true);
   expect(gh.release().assets).toEqual(before);
+});
+
+test.each([
+  ["a shared release", true],
+  ["a release of one package", false],
+])("a file attached while %s is published is a failure, not recorded as published", async (_, withApp) => {
+  const gh = draft(withApp);
+  await manifest(gh, withApp ? "sparkled" : null);
+  gh.onPublish = () => gh.add("extra.zip", Buffer.from("late"));
+  await publish(withApp ? shared : alone, gh);
+  const rows = rowsForTests();
+  expect(rows.map((r) => `${r.item} ${r.result}`)).toEqual(withApp ? ["aims v0.8.0 failed", "aims-usage v0.8.0 failed"] : ["aims v0.8.0 failed"]);
+  expect(rows[0]!.detail).toContain("holds files other than those tapster checked");
+  expect(gh.commits.some((c) => c.includes("published"))).toBe(false);
+  expect(parseState(gh.state).packages.aims?.[0]?.status).toBe("publishing");
 });
