@@ -1,0 +1,262 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ownAssets } from "../src/action/fetch";
+import { publishMode } from "../src/action/publish";
+import { carryCheck } from "../src/appcheck";
+import { writeTarGz } from "../src/archive";
+import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
+import { type AppPackage, type HubConfig, parseConfig, parseHub } from "../src/config";
+import { noteIn, withNote } from "../src/draftnote";
+import { GitHubError } from "../src/errors";
+import type { Asset, GitHub, Release } from "../src/github";
+import { resetMaskForTests } from "../src/mask";
+import { holdShared } from "../src/plan";
+import { resetReportForTests, rowsForTests } from "../src/report";
+import { parseState } from "../src/state";
+import { type Fetched, saveManifest, workdir } from "../src/workdir";
+
+const AIMS = `  - name: aims
+    repo: o/aims
+    binaries: [aims]
+    assets:
+      darwin-arm64: "aims_{version}_darwin_arm64.tar.gz"
+      linux-amd64: "aims_{version}_linux_amd64.tar.gz"
+`;
+const USAGE = `  - name: aims-usage
+    repo: o/aims
+    kind: app
+    app: Aims Usage.app
+    bundle_id: com.o.aims.usage
+    assets: { darwin-universal: "Aims-Usage-{version}-universal.tar.gz" }
+    dmg: { name: "Aims-Usage-{version}.dmg" }
+    sparkle: { key: main, public_key: "${"A".repeat(43)}=" }
+`;
+const hubYaml = (...pkgs: string[]) => `version: 1\ntap: o/tap\npackages:\n${pkgs.join("")}`;
+const shared = parseConfig(hubYaml(AIMS, USAGE), "o");
+const alone = parseConfig(hubYaml(AIMS), "o");
+
+const CLI_DARWIN = "aims_0.8.0_darwin_arm64.tar.gz";
+const CLI_LINUX = "aims_0.8.0_linux_amd64.tar.gz";
+const APP_ARCHIVE = "Aims-Usage-0.8.0-universal.tar.gz";
+
+test("packages of one repository may share its releases, but not a file name", () => {
+  expect(shared.packages.map((p) => p.name)).toEqual(["aims", "aims-usage"]);
+  const twin = `  - name: aims-extra\n    repo: o/AIMS\n    binaries: [extra]\n    assets: { linux-amd64: "aims_{version}_linux_amd64.tar.gz" }\n`;
+  const { invalid } = parseHub(hubYaml(AIMS, twin), "o");
+  expect(invalid.map((i) => i.reason)).toEqual([
+    "aims and aims-extra share o/aims and both name aims_1.0.0_linux_amd64.tar.gz on its releases",
+    "aims-extra and aims share o/AIMS and both name aims_1.0.0_linux_amd64.tar.gz on its releases",
+  ]);
+});
+
+test("each package checks only its own files; a file no package claims is still refused", () => {
+  const [cli, app] = shared.packages as [HubConfig["packages"][number], AppPackage];
+  const names = [CLI_DARWIN, CLI_LINUX, APP_ARCHIVE, "checksums.txt"].map((name) => ({ name }));
+  expect(ownAssets(names, cli, shared.packages, "0.8.0").map((a) => a.name)).toEqual([CLI_DARWIN, CLI_LINUX, "checksums.txt"]);
+  expect(ownAssets(names, app, shared.packages, "0.8.0").map((a) => a.name)).toEqual([APP_ARCHIVE, "checksums.txt"]);
+  expect(() => carryCheck(ownAssets(names, app, shared.packages, "0.8.0"), [], app, "0.8.0")).not.toThrow();
+  const extra = [...names, { name: "extra.zip" }];
+  expect(ownAssets(extra, cli, shared.packages, "0.8.0").map((a) => a.name)).toContain("extra.zip");
+  expect(() => carryCheck(ownAssets(extra, app, shared.packages, "0.8.0"), [], app, "0.8.0")).toThrow(/extra\.zip/);
+  expect(ownAssets(names, alone.packages[0]!, alone.packages, "0.8.0")).toEqual(names);
+});
+
+test("a package waits until every package of its release is ready", () => {
+  const a = { package: "aims", tag: "v0.8.0", releaseId: 7, resume: false };
+  const b = { ...a, package: "aims-usage" };
+  expect(holdShared([a], shared.packages)).toEqual({ items: [], held: [{ item: a, missing: ["aims-usage"] }] });
+  expect(holdShared([a, b], shared.packages)).toEqual({ items: [a, b], held: [] });
+  expect(holdShared([a, { ...b, releaseId: 8 }], shared.packages).held).toHaveLength(2);
+  expect(holdShared([a], alone.packages)).toEqual({ items: [a], held: [] });
+});
+
+test("notes of packages that share a draft do not erase each other", () => {
+  const one = withNote("notes", "aims-usage reason", "aims-usage");
+  const both = withNote(one, "aims reason", "aims");
+  expect(both).toContain("aims-usage: aims-usage reason");
+  expect(both).toContain("aims: aims reason");
+  expect(noteIn(both)).toBe("tapster will not publish this draft: aims: aims reason");
+  const cleared = withNote(both, null, "aims");
+  expect(cleared).toBe(one);
+  expect(withNote(cleared, null, "aims-usage")).toBe("notes");
+  expect(withNote(withNote("notes", "x"), null, "aims")).toBe(withNote("notes", "x"));
+});
+
+const digest = (data: Buffer) => `sha256:${sha256(data)}`;
+
+class FakeGitHub {
+  files = new Map<number, Buffer>();
+  assets: Asset[] = [];
+  draft = true;
+  log: string[] = [];
+  commits: string[] = [];
+  state: string | null = null;
+  private next = 100;
+  private pending: string | null = null;
+
+  constructor(initial: Record<string, Buffer>) {
+    for (const [name, data] of Object.entries(initial)) this.add(name, data);
+  }
+  private add(name: string, data: Buffer): Asset {
+    const id = this.next++;
+    const asset: Asset = { id, name, size: data.length, state: "uploaded", digest: digest(data), browser_download_url: `https://dl/${name}` };
+    this.files.set(id, data);
+    this.assets.push(asset);
+    return asset;
+  }
+  release(): Release {
+    return { id: 7, tag_name: "v0.8.0", draft: this.draft, prerelease: false, created_at: "2026-12-01T00:00:00Z", published_at: null, upload_url: "u{?name}", assets: this.assets.map((a) => ({ ...a })) };
+  }
+  byName(name: string): Buffer | undefined {
+    const a = this.assets.find((x) => x.name === name);
+    return a ? this.files.get(a.id) : undefined;
+  }
+  getRelease = async () => this.release();
+  listReleases = async () => [this.release()];
+  getRepo = async () => ({ id: 1, private: true, description: null, html_url: "https://github.com/o/aims", default_branch: "main" });
+  downloadAsset = async (_repo: string, id: number) => this.files.get(id)!;
+  uploadAsset = async (_r: Release, name: string, data: Uint8Array) => {
+    this.log.push(`upload ${name}`);
+    return this.add(name, Buffer.from(data));
+  };
+  deleteAsset = async (_repo: string, id: number) => {
+    this.log.push(`delete ${this.assets.find((a) => a.id === id)!.name}`);
+    this.assets = this.assets.filter((a) => a.id !== id);
+  };
+  renameAsset = async (_repo: string, id: number, name: string) => {
+    this.log.push(`rename ${name}`);
+    const a = this.assets.find((x) => x.id === id)!;
+    a.name = name;
+    return a;
+  };
+  updateRelease = async (_repo: string, _id: number, _tag: string, patch: { draft?: boolean }) => {
+    this.log.push(`update draft=${patch.draft}`);
+    if (patch.draft === false) this.draft = false;
+    return this.release();
+  };
+  json = async (method: string, url: string, body?: { message?: string; tree?: { content: string }[] }) => {
+    if (url.includes("/contents/")) {
+      if (this.state === null) throw new GitHubError("not found", "", 404);
+      return { content: Buffer.from(this.state).toString("base64") };
+    }
+    if (url.includes("/git/ref/heads/main")) return { object: { sha: "head" } };
+    if (url.includes("/git/commits/")) return { tree: { sha: "tree" } };
+    if (url.endsWith("/git/trees")) {
+      this.pending = body!.tree![0]!.content;
+      return { sha: "t" };
+    }
+    if (url.endsWith("/git/commits")) {
+      this.commits.push(body!.message!);
+      return { sha: "c" };
+    }
+    if (method === "PATCH" && url.includes("/git/refs/heads/main")) {
+      this.state = this.pending;
+      return {};
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  };
+}
+
+const unsignedTar = writeTarGz([{ name: "aims", type: "file", mode: 0o755, data: Buffer.from("unsigned") }], 0);
+const linuxTar = writeTarGz([{ name: "aims", type: "file", mode: 0o755, data: Buffer.from("linux") }], 0);
+const appTar = Buffer.from("app archive");
+const dmg = Buffer.from("signed dmg");
+const feed = Buffer.from("<rss/>");
+
+function draft(withApp: boolean) {
+  const initial: Record<string, Buffer> = { [CLI_DARWIN]: unsignedTar, [CLI_LINUX]: linuxTar, ...(withApp ? { [APP_ARCHIVE]: appTar } : {}) };
+  const sums = Buffer.from(writeChecksums(Object.entries(initial).map(([name, data]) => ({ name, sha256: sha256(data) }))));
+  return new FakeGitHub({ ...initial, "checksums.txt": sums });
+}
+
+async function manifest(gh: FakeGitHub, appStatus: Fetched["status"] | null): Promise<void> {
+  const before = gh.release().assets;
+  const checksums = parseChecksums(gh.byName("checksums.txt")!.toString("utf8"));
+  const dir = join(workdir(), "aims", "v0.8.0");
+  mkdirSync(join(dir, "assets"), { recursive: true });
+  writeFileSync(join(dir, "assets", CLI_DARWIN), unsignedTar);
+  const bin = join(dir, "bin", CLI_DARWIN);
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "aims"), "signed");
+  const cli: Fetched = { package: "aims", tag: "v0.8.0", releaseId: 7, resume: false, before, checksums, archives: [{ asset: CLI_DARWIN, platform: "darwin-arm64", dir: bin, binaries: ["aims"] }], status: "signed" };
+  const items = [cli];
+  if (appStatus) {
+    const out = join(workdir(), "aims-usage", "v0.8.0");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "Aims-Usage-0.8.0.dmg"), dmg);
+    writeFileSync(join(out, "appcast.xml"), feed);
+    const facts = { version: "0.8.0", build: "80", minimumSystemVersion: "14.0", macos: "sonoma", publicKey: null };
+    const app = { dir: out, facts, created: "2026-12-01T00:00:00Z", identifiers: ["com.o.aims.usage"], dmg: join(out, "Aims-Usage-0.8.0.dmg"), feed: join(out, "appcast.xml") };
+    items.push({ package: "aims-usage", tag: "v0.8.0", releaseId: 7, resume: false, before, checksums, archives: [], app, status: appStatus });
+  }
+  await saveManifest({ items });
+}
+
+async function publish(config: HubConfig, gh: FakeGitHub): Promise<void> {
+  process.env.TAPSTER_APP_ID = "12345";
+  process.env.TAPSTER_APP_PRIVATE_KEY = "test-app-private-key";
+  process.env.GITHUB_TOKEN = "test-hub-token";
+  const ctx = { hub: "o/homebrew-tap", owner: "o", config, invalid: [], workspace: "/tmp" };
+  await publishMode(ctx, { token: async () => ({ token: "test-install-token", revoke: async () => {} }), github: () => gh as unknown as GitHub });
+}
+
+beforeEach(() => {
+  process.env.RUNNER_TEMP = mkdtempSync(join(tmpdir(), "rt-"));
+  resetReportForTests();
+});
+afterEach(() => resetMaskForTests());
+
+test("two packages on one draft both publish, and the release is published once, after both", async () => {
+  const gh = draft(true);
+  await manifest(gh, "sparkled");
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 published", "aims-usage v0.8.0 published"]);
+  expect(gh.log.filter((l) => l.startsWith("update"))).toEqual(["update draft=false"]);
+  expect(gh.log.at(-1)).toBe("update draft=false");
+  expect(gh.draft).toBe(false);
+  expect(gh.assets.map((a) => a.name).sort()).toEqual(["Aims-Usage-0.8.0.dmg", CLI_DARWIN, CLI_LINUX, "appcast.xml", "checksums.txt"]);
+  const sums = gh.byName("checksums.txt")!;
+  const lines = parseChecksums(sums.toString("utf8"));
+  expect(lines.map((l) => l.name)).toEqual(["Aims-Usage-0.8.0.dmg", CLI_DARWIN, CLI_LINUX, "appcast.xml"]);
+  for (const l of lines) expect(sha256(gh.byName(l.name)!)).toBe(l.sha256);
+  expect(sha256(gh.byName(CLI_DARWIN)!)).not.toBe(sha256(unsignedTar));
+  expect(gh.commits).toEqual(["aims v0.8.0 publishing, aims-usage v0.8.0 publishing", "aims v0.8.0 published, aims-usage v0.8.0 published"]);
+  const state = parseState(gh.state);
+  expect(state.packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
+  expect(state.packages["aims-usage"]).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published", app: { macos: "sonoma", identifiers: ["com.o.aims.usage"] } }]);
+});
+
+test("one package failing leaves the shared release a draft, untouched", async () => {
+  const gh = draft(true);
+  const before = gh.release().assets;
+  await manifest(gh, "failed");
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 waiting"]);
+  expect(rowsForTests()[0]!.detail).toContain("aims-usage");
+  expect(gh.log).toEqual([]);
+  expect(gh.commits).toEqual([]);
+  expect(gh.draft).toBe(true);
+  expect(gh.release().assets).toEqual(before);
+});
+
+test("a package alone in its repository publishes as before", async () => {
+  const gh = draft(false);
+  await manifest(gh, null);
+  await publish(alone, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 published"]);
+  expect(gh.log).toEqual([
+    `upload tapster-staging--${CLI_DARWIN}`,
+    "upload tapster-staging--checksums.txt",
+    `delete ${CLI_DARWIN}`,
+    `rename ${CLI_DARWIN}`,
+    "delete checksums.txt",
+    "rename checksums.txt",
+    "update draft=false",
+  ]);
+  expect(gh.commits).toEqual(["aims v0.8.0 publishing", "aims v0.8.0 published"]);
+  const sums = gh.byName("checksums.txt")!;
+  expect(parseChecksums(sums.toString("utf8")).map((l) => l.name)).toEqual([CLI_DARWIN, CLI_LINUX]);
+  expect(parseState(gh.state).packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
+});
