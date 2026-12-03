@@ -7,9 +7,21 @@ const blockOf = (label?: string) => {
 
 export const noteText = (reason: string) => `> **tapster will not publish this draft:** ${reason}`;
 
+// Every block, labelled or not; group 1 is the label and group 2 the text.
+const anyBlock = () => /<!-- tapster(?: ([a-z0-9-]+))? -->([\s\S]*?)<!-- \/tapster(?: \1)? -->\n*/g;
+const NOTE_PREFIX = "tapster will not publish this draft: ";
+
+// The notes of every block, the packages sharing a draft each with their own, as one line.
 export function noteIn(body: string | null | undefined): string | null {
-  const block = /<!-- tapster(?: [a-z0-9-]+)? -->\s*([\s\S]*?)<!-- \/tapster(?: [a-z0-9-]+)? -->/.exec(body ?? "")?.[1];
-  return block ? block.replace(/^>\s*/, "").replace(/\*\*/g, "").trim() : null;
+  const texts = [...(body ?? "").matchAll(anyBlock())].map((m) => m[2]!.trim().replace(/^>\s*/, "").replace(/\*\*/g, "").trim()).filter(Boolean);
+  if (texts.length === 0) return null;
+  return [texts[0]!, ...texts.slice(1).map((t) => (t.startsWith(NOTE_PREFIX) ? t.slice(NOTE_PREFIX.length) : t))].join("; ");
+}
+
+// Clears a package's note and the stale blocks beside it: only the notes of the other packages of its repository stay.
+// On a draft of one package that removes every block, labelled ones left from when the repository had more.
+export function clearNotes(body: string | null | undefined, siblings: string[]): string {
+  return (body ?? "").replace(anyBlock(), (block, label: string | undefined) => (label !== undefined && siblings.includes(label) ? block : ""));
 }
 
 export function withNote(body: string | null | undefined, reason: string | null, label?: string): string {

@@ -8,7 +8,7 @@ import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfi
 import { type Asset, GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
 import { type Note, type WorkItem, firstReleases, holdShared, planPackage } from "../plan";
-import { noteOutcome, waitingSince, withNote } from "../draftnote";
+import { clearNotes, noteOutcome, waitingSince } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
 import { GitHubError, TapsterError } from "../errors";
@@ -260,7 +260,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       for (const item of judged.items) {
         items.push(item);
         const release = releases.find((r) => r.id === item.releaseId)!;
-        if (!item.resume) await writeNote(gh, pkg.repo, release, withNote(release.body, null, label));
+        if (!item.resume) await writeNote(gh, pkg.repo, release, clearNotes(release.body, siblings(pkg, ctx.config.packages).map((p) => p.name)));
       }
       for (const n of notes) {
         const release = releases.find((r) => r.id === n.releaseId);

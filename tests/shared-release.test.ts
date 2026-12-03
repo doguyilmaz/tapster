@@ -10,7 +10,7 @@ import { carryCheck } from "../src/appcheck";
 import { writeTarGz } from "../src/archive";
 import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
 import { type AppPackage, type HubConfig, type InvalidPackage, parseConfig, parseHub, sharedName } from "../src/config";
-import { noteIn, noteOutcome, withNote } from "../src/draftnote";
+import { clearNotes, noteIn, noteOutcome, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
@@ -104,7 +104,7 @@ test("notes of packages that share a draft do not erase each other", () => {
   const both = withNote(one, "aims reason", "aims");
   expect(both).toContain("aims-usage: aims-usage reason");
   expect(both).toContain("aims: aims reason");
-  expect(noteIn(both)).toBe("tapster will not publish this draft: aims: aims reason");
+  expect(noteIn(both)).toBe("tapster will not publish this draft: aims: aims reason; aims-usage: aims-usage reason");
   const cleared = withNote(both, null, "aims");
   expect(cleared).toBe(one);
   expect(withNote(cleared, null, "aims-usage")).toBe("notes");
@@ -515,4 +515,16 @@ test("a package added to a repository while one of its releases is half-publishe
   expect(gh.assets.map((a) => a.name).sort()).toEqual([CLI_DARWIN, CLI_LINUX, "checksums.txt", EXTRA]);
   const state = parseState(gh.state);
   expect([state.packages.aims?.[0], state.packages["aims-extra"]?.[0]]).toEqual([0, 1].map(() => ({ tag: "v0.8.0", releaseId: 7, checksums: staged, status: "published" })));
+});
+
+test("clearing a package's note clears stale notes with it, and the notes of all packages are read", () => {
+  const usage = withNote("notes", "usage reason", "aims-usage");
+  const stale = withNote(withNote(withNote(usage, "aims reason", "aims"), "old reason", "aims-old"), "unlabelled reason");
+  expect(noteIn(stale)).toBe("tapster will not publish this draft: unlabelled reason; aims-old: old reason; aims: aims reason; aims-usage: usage reason");
+  expect(clearNotes(stale, ["aims-usage"])).toBe(usage);
+  expect(clearNotes(stale, [])).toBe("notes");
+  expect(clearNotes(withNote("notes", "x"), [])).toBe("notes");
+  expect(noteIn(usage)).toBe("tapster will not publish this draft: aims-usage: usage reason");
+  expect(noteIn(withNote("notes", "x"))).toBe("tapster will not publish this draft: x");
+  expect(noteIn("notes")).toBeNull();
 });
