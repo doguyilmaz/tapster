@@ -1,5 +1,5 @@
 import type { ChecksumLine } from "./checksums";
-import { type PackageConfig, type Platform, assetName, isApp, parseTag, versionOf } from "./config";
+import { type PackageConfig, type Platform, assetName, isApp, parseTag, siblings, versionOf } from "./config";
 import { waitingSince } from "./draftnote";
 import { TapsterError } from "./errors";
 import type { Account, Release } from "./github";
@@ -101,4 +101,17 @@ export async function planPackage(pkg: PackageConfig, releases: Release[], opts:
     items.push({ package: pkg.name, tag, releaseId: r.id, resume: status.kind === "resume" });
   }
   return { items, notes };
+}
+
+// Packages of one repository share a release, which is published once all of them have finished it; until all are ready, none starts.
+export function holdShared(items: WorkItem[], packages: PackageConfig[]): { items: WorkItem[]; held: { item: WorkItem; missing: string[] }[] } {
+  const out: WorkItem[] = [];
+  const held: { item: WorkItem; missing: string[] }[] = [];
+  for (const item of items) {
+    const pkg = packages.find((p) => p.name === item.package);
+    const missing = pkg ? siblings(pkg, packages).filter((s) => !items.some((i) => i.package === s.name && i.releaseId === item.releaseId)).map((s) => s.name) : [];
+    if (missing.length) held.push({ item, missing });
+    else out.push(item);
+  }
+  return { items: out, held };
 }

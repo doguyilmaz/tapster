@@ -1,19 +1,23 @@
-const OPEN = "<!-- tapster -->";
-const CLOSE = "<!-- /tapster -->";
-const BLOCK = /<!-- tapster -->[\s\S]*?<!-- \/tapster -->\n*/g;
+// A package that shares its repository's releases with other packages labels its block, so one package's note never erases another's.
+const marks = (label?: string) => (label ? [`<!-- tapster ${label} -->`, `<!-- /tapster ${label} -->`] : ["<!-- tapster -->", "<!-- /tapster -->"]);
+const blockOf = (label?: string) => {
+  const [open, close] = marks(label);
+  return new RegExp(`${open}[\\s\\S]*?${close}\\n*`, "g");
+};
 
 export const noteText = (reason: string) => `> **tapster will not publish this draft:** ${reason}`;
 
 export function noteIn(body: string | null | undefined): string | null {
-  const block = new RegExp(`${OPEN}\\s*([\\s\\S]*?)${CLOSE}`).exec(body ?? "")?.[1];
+  const block = /<!-- tapster(?: [a-z0-9-]+)? -->\s*([\s\S]*?)<!-- \/tapster(?: [a-z0-9-]+)? -->/.exec(body ?? "")?.[1];
   return block ? block.replace(/^>\s*/, "").replace(/\*\*/g, "").trim() : null;
 }
 
-export function withNote(body: string | null | undefined, reason: string | null): string {
-  const rest = (body ?? "").replace(BLOCK, "");
+export function withNote(body: string | null | undefined, reason: string | null, label?: string): string {
+  const rest = (body ?? "").replace(blockOf(label), "");
   if (reason === null) return rest;
   const safe = reason.replaceAll("<!--", "&lt;!--").replaceAll("-->", "--&gt;").replace(/[\r\n]+/g, " ");
-  return `${OPEN}\n${noteText(safe)}\n${CLOSE}\n\n${rest}`;
+  const [open, close] = marks(label);
+  return `${open}\n${noteText(label ? `${label}: ${safe}` : safe)}\n${close}\n\n${rest}`;
 }
 
 // A release's created_at is the date of its tag or commit, which can be days old; the last upload says when the draft was worked on.
@@ -32,10 +36,11 @@ export function noteOutcome(
   note: { kind: "waiting" | "invalid"; reason: string; since: string | null },
   body: string | null | undefined,
   now: number,
+  label?: string,
 ): { result: "waiting" | "failed" | "known"; body: string | null; reason: string } {
   const failed = judge(note, now) === "failed";
   const reason = failed && note.kind === "waiting" ? `${note.reason} for more than an hour` : note.reason;
-  const next = withNote(body, failed ? reason : null);
+  const next = withNote(body, failed ? reason : null, label);
   const changed = next !== (body ?? "");
   if (!failed) return { result: "waiting", body: changed ? next : null, reason };
   return changed ? { result: "failed", body: next, reason } : { result: "known", body: null, reason };

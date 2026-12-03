@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
-import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag } from "../config";
+import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag, siblingNames, siblings, versionOf } from "../config";
 import { GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
-import { type Note, type WorkItem, planPackage } from "../plan";
+import { type Note, type WorkItem, holdShared, planPackage } from "../plan";
 import { noteOutcome, waitingSince, withNote } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
@@ -194,7 +194,8 @@ export async function check(ctx: Context, token: string): Promise<void> {
   await hubGate(ctx, appId, pem);
   reportInvalid(ctx.invalid, only);
   for (const pkg of ctx.config.packages) {
-    if (only && pkg.name !== only) continue;
+    const label = siblings(pkg, ctx.config.packages).length ? pkg.name : undefined;
+    if (only && pkg.name !== only && !siblings(pkg, ctx.config.packages).some((s) => s.name === only)) continue;
     let tok: InstallationToken | undefined;
     try {
       tok = await installationToken(appId, pem, pkg.repo, { contents: "write", attestations: "read" });
@@ -217,18 +218,19 @@ export async function check(ctx: Context, token: string): Promise<void> {
       for (const item of plan.items) {
         const release = releases.find((r) => r.id === item.releaseId)!;
         const judged = pkg.attestation === "auto" && !repo.private && !item.resume;
-        const attested = judged ? release.assets.filter((a) => !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name))) : [];
+        const others = siblingNames(pkg, ctx.config.packages, versionOf(item.tag));
+        const attested = judged ? release.assets.filter((a) => !others.has(a.name) && !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name))) : [];
         const missing = judged ? await missingAttestations(pkg.repo, attested, tok.token) : [];
         if (missing.length) {
           notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "waiting", reason: `no attestation yet for ${missing.join(", ")}`, since: waitingSince(release) });
           continue;
         }
         items.push(item);
-        if (!item.resume) await writeNote(gh, pkg.repo, release, withNote(release.body, null));
+        if (!item.resume) await writeNote(gh, pkg.repo, release, withNote(release.body, null, label));
       }
       for (const n of notes) {
         const release = releases.find((r) => r.id === n.releaseId);
-        const out = noteOutcome(n, release?.body, Date.now());
+        const out = noteOutcome(n, release?.body, Date.now(), label);
         if (release && out.body !== null) await writeNote(gh, pkg.repo, release, out.body);
         reportNote(pkg.name, n.tag, out);
       }
@@ -249,8 +251,10 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const gate = appleGate(items, ctx.config.packages, varsOf(null), Date.now(), certificates);
   for (const f of gate.failed) failure(f.name, f.error);
   for (const w of gate.warnings) concern("hub", w.reason, w.fix);
-  const work = gate.items.slice(0, 50);
-  if (gate.items.length > 50) record({ item: "hub", result: "waiting", detail: `${gate.items.length - 50} more drafts wait for the next run` });
+  const shared = holdShared(gate.items, ctx.config.packages);
+  for (const h of shared.held) record({ item: h.item.package, result: "waiting", detail: `${h.item.tag}: the release is shared with ${h.missing.join(", ")}, which is not ready yet` });
+  const work = shared.items.slice(0, 50);
+  if (shared.items.length > 50) record({ item: "hub", result: "waiting", detail: `${shared.items.length - 50} more drafts wait for the next run` });
   core.setOutput("work", JSON.stringify(work));
   core.setOutput("macos", String(needsMacos(work, ctx.config.packages)));
   core.setOutput("render", String(work.length > 0 || (await renderNeeded(ctx, privateRepos))));
