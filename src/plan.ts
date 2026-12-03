@@ -115,3 +115,18 @@ export function holdShared(items: WorkItem[], packages: PackageConfig[]): { item
   }
   return { items: out, held };
 }
+
+// The work of the first releases that fit in `max` items; the packages of one release stay together, so a shared release is never cut in two.
+export function firstReleases(items: WorkItem[], packages: PackageConfig[], max: number): WorkItem[] {
+  const key = (i: WorkItem) => `${packages.find((p) => p.name === i.package)?.repo.toLowerCase() ?? i.package} ${i.releaseId}`;
+  const sizes = new Map<string, number>();
+  for (const i of items) sizes.set(key(i), (sizes.get(key(i)) ?? 0) + 1);
+  const taken = new Set<string>();
+  let count = 0;
+  for (const [k, n] of sizes) {
+    if (count > 0 && count + n > max) break;
+    taken.add(k);
+    count += n;
+  }
+  return items.filter((i) => taken.has(key(i)));
+}

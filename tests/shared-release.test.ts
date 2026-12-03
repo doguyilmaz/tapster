@@ -12,7 +12,7 @@ import { noteIn, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
-import { holdShared } from "../src/plan";
+import { firstReleases, holdShared } from "../src/plan";
 import { resetReportForTests, rowsForTests } from "../src/report";
 import { parseState } from "../src/state";
 import { type Fetched, saveManifest, workdir } from "../src/workdir";
@@ -73,6 +73,17 @@ test("a file two packages name only at the release's version is refused, not lef
   expect(() => ownAssets(names, cli, config.packages, "2.0.0")).toThrow(/aims and aims-extra share o\/aims and both name aims_2.0.0_linux_amd64.tar.gz/);
   expect(() => ownAssets(names, extra, config.packages, "2.0.0")).toThrow(/aims-extra and aims/);
   expect(ownAssets(names, cli, config.packages, "1.0.0").map((a) => a.name)).toEqual(names.map((a) => a.name).filter((n) => !n.includes("linux")));
+});
+
+test("the work limit takes whole releases, so a shared release is not cut in two", () => {
+  const a = { package: "aims", tag: "v0.8.0", releaseId: 7, resume: false };
+  const b = { ...a, package: "aims-usage" };
+  const singles = Array.from({ length: 60 }, (_, i) => ({ package: `p${i}`, tag: "v1.0.0", releaseId: i, resume: false }));
+  expect(firstReleases(singles, shared.packages, 50)).toEqual(singles.slice(0, 50));
+  const mixed = [...singles.slice(0, 49), a, singles[49]!, b];
+  expect(firstReleases(mixed, shared.packages, 50)).toEqual(singles.slice(0, 49));
+  expect(firstReleases([a, ...singles.slice(0, 3), b], shared.packages, 2)).toEqual([a, b]);
+  expect(firstReleases([singles[0]!, a, b], shared.packages, 2)).toEqual([singles[0]!]);
 });
 
 test("a package waits until every package of its release is ready", () => {
