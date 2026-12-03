@@ -15,9 +15,10 @@ import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
 import { firstReleases, holdShared } from "../src/plan";
+import { holdsExactly } from "../src/publish";
 import { resetReportForTests, rowsForTests } from "../src/report";
 import { emptyState, parseState, upsert } from "../src/state";
-import { type Fetched, saveManifest, workdir } from "../src/workdir";
+import { type Fetched, loadManifest, saveManifest, workdir } from "../src/workdir";
 
 const AIMS = `  - name: aims
     repo: o/aims
@@ -132,6 +133,7 @@ class FakeGitHub {
   draft = true;
   tag = "v0.8.0";
   onPublish: (() => void) | null = null;
+  failAt: string | null = null;
   log: string[] = [];
   commits: string[] = [];
   state: string | null = null;
@@ -169,6 +171,7 @@ class FakeGitHub {
   };
   renameAsset = async (_repo: string, id: number, name: string) => {
     this.log.push(`rename ${name}`);
+    if (this.failAt === `rename ${name}`) throw new Error("the connection dropped");
     const a = this.assets.find((x) => x.id === id)!;
     a.name = name;
     return a;
@@ -402,4 +405,48 @@ test("check asks for the attestations of a package's own files, not of the files
   expect(cli.items).toEqual([]);
   expect(cli.notes.map((n) => [n.kind, n.reason])).toEqual([["waiting", `no attestation yet for ${CLI_LINUX}`]]);
   expect(app).toEqual({ items: [work("aims-usage")], notes: [] });
+});
+
+async function resuming(packages: string[]): Promise<void> {
+  const m = await loadManifest();
+  for (const i of m.items) if (packages.includes(i.package)) i.resume = true;
+  await saveManifest(m);
+}
+
+test("a shared release is not published when its packages disagree on whether tapster began publishing it", async () => {
+  const gh = draft(true);
+  const before = gh.release().assets;
+  await manifest(gh, "sparkled");
+  await resuming(["aims-usage"]);
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 failed", "aims-usage v0.8.0 failed"]);
+  expect(rowsForTests()[0]!.detail).toContain("disagree on whether tapster began publishing it");
+  expect(gh.log).toEqual([]);
+  expect(gh.commits).toEqual([]);
+  expect(gh.release().assets).toEqual(before);
+});
+
+test("a shared release resumes after a partial swap and publishes exactly the files tapster recorded", async () => {
+  const gh = draft(true);
+  await manifest(gh, "sparkled");
+  gh.failAt = `rename ${CLI_DARWIN}`;
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 failed", "aims-usage v0.8.0 failed"]);
+  expect(gh.assets.some((a) => a.name === APP_ARCHIVE)).toBe(true);
+  const staged = sha256(gh.byName("tapster-staging--checksums.txt")!);
+  expect(parseState(gh.state).packages.aims?.[0]).toMatchObject({ checksums: staged, status: "publishing" });
+  resetReportForTests();
+  gh.failAt = null;
+  gh.log = [];
+  await resuming(["aims", "aims-usage"]);
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 published", "aims-usage v0.8.0 published"]);
+  expect(gh.log.some((l) => l.startsWith("upload"))).toBe(false);
+  expect(gh.draft).toBe(false);
+  expect(gh.assets.map((a) => a.name).sort()).toEqual(["Aims-Usage-0.8.0.dmg", CLI_DARWIN, CLI_LINUX, "appcast.xml", "checksums.txt"]);
+  const sums = gh.byName("checksums.txt")!;
+  expect(sha256(sums)).toBe(staged);
+  expect(holdsExactly(gh.release(), sums)).toBe(true);
+  const state = parseState(gh.state);
+  expect([state.packages.aims?.[0]?.status, state.packages["aims-usage"]?.[0]?.status]).toEqual(["published", "published"]);
 });
