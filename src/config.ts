@@ -144,6 +144,15 @@ export const linked = (p: PackageConfig) => (isApp(p) ? (p.cask.binaries ?? []) 
 export const macosCode = (p: PackageConfig) => isApp(p) || Object.keys(p.assets).some((k) => k.startsWith("darwin"));
 export type HubConfig = Omit<z.infer<typeof hub>, "packages"> & { packages: PackageConfig[] };
 
+// Packages of one repository share its releases; on a release each package reads and writes only these files besides checksums.txt.
+export function releaseNames(p: PackageConfig, version: string): string[] {
+  const names = Object.values(p.assets).map((n) => n.replaceAll("{version}", version));
+  if (!isApp(p)) return names;
+  return [...names, p.dmg.name.replaceAll("{version}", version), ...(p.sparkle ? [p.sparkle.feed] : []), ...Object.keys(p.carry)];
+}
+export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
+export const siblingNames = (p: PackageConfig, all: PackageConfig[], version: string) => new Set(siblings(p, all).flatMap((q) => releaseNames(q, version)));
+
 export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string };
 
 const issueText = (issues: z.core.$ZodIssue[]) => issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
@@ -194,6 +203,11 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
   for (const [i, p] of pkgs) {
     const twins = pkgs.filter(([j, q]) => j !== i && q.name === p.name);
     if (twins.length) mark(i, new TapsterError(`package ${p.name} is listed twice`, "Keep one entry per package."));
+    for (const [j, q] of pkgs) {
+      if (j === i || q.name === p.name || q.repo.toLowerCase() !== p.repo.toLowerCase()) continue;
+      const shared = releaseNames(p, "1.0.0").find((n) => releaseNames(q, "1.0.0").includes(n));
+      if (shared) mark(i, new TapsterError(`${p.name} and ${q.name} share ${p.repo} and both name ${shared} on its releases`, "Give each package of one repository its own release files."));
+    }
   }
   const binaries = pkgs.flatMap(([i, p]) => linked(p).map((id) => ({ i, p, id })));
   for (const a of binaries) {
