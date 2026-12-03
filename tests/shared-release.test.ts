@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownAssets } from "../src/action/fetch";
 import { publishMode } from "../src/action/publish";
+import { recoverPublishing } from "../src/action/render";
 import { carryCheck } from "../src/appcheck";
 import { writeTarGz } from "../src/archive";
 import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
@@ -14,7 +15,7 @@ import type { Asset, GitHub, Release } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
 import { firstReleases, holdShared } from "../src/plan";
 import { resetReportForTests, rowsForTests } from "../src/report";
-import { parseState } from "../src/state";
+import { emptyState, parseState, upsert } from "../src/state";
 import { type Fetched, saveManifest, workdir } from "../src/workdir";
 
 const AIMS = `  - name: aims
@@ -349,4 +350,17 @@ test.each([
   expect(rows[0]!.detail).toContain("holds files other than those tapster checked");
   expect(gh.commits.some((c) => c.includes("published"))).toBe(false);
   expect(parseState(gh.state).packages.aims?.[0]?.status).toBe("publishing");
+});
+
+test("render counts a publishing release as published only if it holds exactly the recorded files", async () => {
+  const gh = draft(false);
+  gh.draft = false;
+  const sums = sha256(gh.byName("checksums.txt")!);
+  const state = upsert(emptyState(), "aims", { tag: "v0.8.0", releaseId: 7, checksums: sums, status: "publishing" });
+  const exact = await recoverPublishing(gh as unknown as GitHub, alone.packages, state);
+  expect(exact.packages.aims?.[0]?.status).toBe("published");
+  gh.add("extra.zip", Buffer.from("late"));
+  const extra = await recoverPublishing(gh as unknown as GitHub, alone.packages, state);
+  expect(extra.packages.aims?.[0]?.status).toBe("publishing");
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 skipped"]);
 });
