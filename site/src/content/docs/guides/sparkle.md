@@ -35,6 +35,10 @@ In the app's `Info.plist`:
 The app must embed Sparkle 2.9.0 or newer. Apps are released from tags like `v1.2.3`. Prereleases are not published,
 because the feed would never offer them.
 
+An app may share its repository with other packages in `tapster.yml`, such as a command line tool. Each release then
+needs the files of all of them; until it has them, it waits and then fails with a note on the draft. No prerelease of
+that repository is published, not even the tool's.
+
 ## 1. The Sparkle key
 
 Every app signs its updates with a Sparkle key. tapster calls each key by a **label**: the project's name in lowercase
