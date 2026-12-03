@@ -7,7 +7,7 @@ import { publishMode } from "../src/action/publish";
 import { carryCheck } from "../src/appcheck";
 import { writeTarGz } from "../src/archive";
 import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
-import { type AppPackage, type HubConfig, parseConfig, parseHub } from "../src/config";
+import { type AppPackage, type HubConfig, parseConfig, parseHub, sharedName } from "../src/config";
 import { noteIn, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
 import type { Asset, GitHub, Release } from "../src/github";
@@ -61,6 +61,18 @@ test("each package checks only its own files; a file no package claims is still 
   expect(ownAssets(extra, cli, shared.packages, "0.8.0").map((a) => a.name)).toContain("extra.zip");
   expect(() => carryCheck(ownAssets(extra, app, shared.packages, "0.8.0"), [], app, "0.8.0")).toThrow(/extra\.zip/);
   expect(ownAssets(names, alone.packages[0]!, alone.packages, "0.8.0")).toEqual(names);
+});
+
+test("a file two packages name only at the release's version is refused, not left unchecked", () => {
+  const fixed = `  - name: aims-extra\n    repo: o/aims\n    binaries: [extra]\n    assets: { linux-amd64: "aims_2.0.0_linux_amd64.tar.gz" }\n`;
+  const config = parseConfig(hubYaml(AIMS, fixed), "o");
+  const [cli, extra] = config.packages as [HubConfig["packages"][number], HubConfig["packages"][number]];
+  const names = ["aims_2.0.0_darwin_arm64.tar.gz", "aims_2.0.0_linux_amd64.tar.gz", "checksums.txt"].map((name) => ({ name }));
+  expect(sharedName(cli, config.packages, "1.0.0")).toBeUndefined();
+  expect(sharedName(cli, config.packages, "2.0.0")).toEqual({ name: "aims_2.0.0_linux_amd64.tar.gz", other: "aims-extra" });
+  expect(() => ownAssets(names, cli, config.packages, "2.0.0")).toThrow(/aims and aims-extra share o\/aims and both name aims_2.0.0_linux_amd64.tar.gz/);
+  expect(() => ownAssets(names, extra, config.packages, "2.0.0")).toThrow(/aims-extra and aims/);
+  expect(ownAssets(names, cli, config.packages, "1.0.0").map((a) => a.name)).toEqual(names.map((a) => a.name).filter((n) => !n.includes("linux")));
 });
 
 test("a package waits until every package of its release is ready", () => {

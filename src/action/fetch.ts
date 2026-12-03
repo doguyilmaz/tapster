@@ -6,7 +6,7 @@ import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, siblingNames, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, sharedNameError, siblingNames, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -93,6 +93,8 @@ export function assertFetchable(release: Release, item: WorkItem, owner: string)
 
 // The release files a package checks: all but those another package of the same repository reads or writes, which that package checks.
 export function ownAssets<T extends { name: string }>(assets: T[], pkg: PackageConfig, all: PackageConfig[], version: string): T[] {
+  const twice = sharedNameError(pkg, all, version);
+  if (twice) throw twice;
   const others = siblingNames(pkg, all, version);
   return assets.filter((a) => !others.has(a.name));
 }

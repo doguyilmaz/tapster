@@ -152,6 +152,19 @@ export function releaseNames(p: PackageConfig, version: string): string[] {
 }
 export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
 export const siblingNames = (p: PackageConfig, all: PackageConfig[], version: string) => new Set(siblings(p, all).flatMap((q) => releaseNames(q, version)));
+// A file of this version's release that `p` and another package of its repository both name; each would leave its check to the other.
+export function sharedName(p: PackageConfig, all: PackageConfig[], version: string): { name: string; other: string } | undefined {
+  const mine = releaseNames(p, version);
+  for (const q of siblings(p, all)) {
+    const name = releaseNames(q, version).find((n) => mine.includes(n));
+    if (name) return { name, other: q.name };
+  }
+  return undefined;
+}
+export const sharedNameError = (p: PackageConfig, all: PackageConfig[], version: string): TapsterError | null => {
+  const s = sharedName(p, all, version);
+  return s ? new TapsterError(`${p.name} and ${s.other} share ${p.repo} and both name ${s.name} on its release ${version}`, "Give each package of one repository its own release files.") : null;
+};
 
 export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string };
 

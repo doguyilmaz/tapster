@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
-import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag, siblingNames, siblings, versionOf } from "../config";
+import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
 import { GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
 import { type Note, type WorkItem, holdShared, planPackage } from "../plan";
@@ -218,6 +218,11 @@ export async function check(ctx: Context, token: string): Promise<void> {
       for (const item of plan.items) {
         const release = releases.find((r) => r.id === item.releaseId)!;
         const judged = pkg.attestation === "auto" && !repo.private && !item.resume;
+        const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
+        if (twice) {
+          notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: twice.reason, since: waitingSince(release) });
+          continue;
+        }
         const others = siblingNames(pkg, ctx.config.packages, versionOf(item.tag));
         const attested = judged ? release.assets.filter((a) => !others.has(a.name) && !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name))) : [];
         const missing = judged ? await missingAttestations(pkg.repo, attested, tok.token) : [];
