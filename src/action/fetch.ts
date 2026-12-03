@@ -6,7 +6,7 @@ import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, siblingNames, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -91,6 +91,12 @@ export function assertFetchable(release: Release, item: WorkItem, owner: string)
   if (foreign) throw new TapsterError(foreign, "Delete the draft and release again from the project's workflow.");
 }
 
+// The release files a package checks: all but those another package of the same repository reads or writes, which that package checks.
+export function ownAssets<T extends { name: string }>(assets: T[], pkg: PackageConfig, all: PackageConfig[], version: string): T[] {
+  const others = siblingNames(pkg, all, version);
+  return assets.filter((a) => !others.has(a.name));
+}
+
 export async function fetchMode(ctx: Context): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
@@ -117,10 +123,11 @@ export async function fetchMode(ctx: Context): Promise<void> {
         if (!sums) throw new TapsterError("checksums.txt disappeared from the draft", "The next run checks again.");
         fetched.checksums = parseChecksums((await gh.downloadAsset(pkg.repo, sums.id)).toString("utf8"));
         const version = versionOf(item.tag);
-        if (isApp(pkg)) carryCheck(release.assets, fetched.checksums, pkg, version);
+        const own = ownAssets(release.assets, pkg, ctx.config.packages, version);
+        if (isApp(pkg)) carryCheck(own, fetched.checksums, pkg, version);
         const carried = (name: string) => isApp(pkg) && Object.hasOwn(pkg.carry, name);
         const signedHere = new Set((Object.keys(pkg.assets) as Platform[]).filter((p) => p.startsWith("darwin")).map((p) => assetName(pkg, p, version)!));
-        for (const a of release.assets) {
+        for (const a of own) {
           if (a.name === "checksums.txt") continue;
           const data = await gh.downloadAsset(pkg.repo, a.id);
           const line = fetched.checksums.find((l) => l.name === a.name);
