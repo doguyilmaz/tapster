@@ -166,7 +166,7 @@ export const sharedNameError = (p: PackageConfig, all: PackageConfig[], version:
   return s ? new TapsterError(`${p.name} and ${s.other} share ${p.repo} and both name ${s.name} on its release ${version}`, "Give each package of one repository its own release files.") : null;
 };
 
-export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string };
+export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string; bundleIds?: string[] };
 // An entry tapster.yml lists for p's repository but could not read: it may share p's releases, so they wait until it is fixed.
 export const invalidSibling = (p: PackageConfig, invalid: InvalidPackage[]) => invalid.find((i) => i.repo?.toLowerCase() === p.repo.toLowerCase());
 export const invalidSiblingDetail = (p: PackageConfig, i: InvalidPackage, tag: string) =>
@@ -259,6 +259,15 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
 export type Owner = { name: string; id: string };
 export const bundleOwners = (all: PackageConfig[]): Owner[] =>
   all.flatMap((p) => (isApp(p) ? [{ name: p.name, id: p.bundle_id }] : p.app ? [{ name: p.name, id: p.app.bundle_id }] : []));
+// An invalid entry still holds the bundle ids it names, so no other package signs code under them while it is broken.
+export const reservedOwners = (invalid: InvalidPackage[]): Owner[] => invalid.flatMap((i) => (i.bundleIds ?? []).map((id) => ({ name: i.name, id })));
+export const hubOwners = (all: PackageConfig[], invalid: InvalidPackage[]): Owner[] => [...bundleOwners(all), ...reservedOwners(invalid)];
+const bundleIdsAt = (v: unknown): string[] => {
+  if (!v || typeof v !== "object") return [];
+  const { bundle_id, app } = v as { bundle_id?: unknown; app?: unknown };
+  const nested = app && typeof app === "object" ? (app as { bundle_id?: unknown }).bundle_id : undefined;
+  return [bundle_id, nested].filter((id): id is string => typeof id === "string" && BUNDLE_ID.test(id));
+};
 const inside = (id: string, ns: string) => {
   const a = id.toLowerCase();
   const b = ns.toLowerCase();
@@ -313,7 +322,10 @@ export function parseHub(text: string, hubOwner: string): { config: HubConfig; i
   }
   return {
     config: { ...rest, packages: ok.filter(([i]) => !failed.has(i)).map(([, p]) => p) },
-    invalid: [...failed.entries()].sort(([a], [b]) => a - b).map(([, v]) => v),
+    invalid: [...failed.entries()].sort(([a], [b]) => a - b).map(([i, v]) => {
+      const ids = bundleIdsAt(packages[i]);
+      return ids.length ? { ...v, bundleIds: ids } : v;
+    }),
   };
 }
 

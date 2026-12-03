@@ -138,6 +138,8 @@ packages:
   expect((await appFacts(app(good, nested("com.o.HafifPix.H")), pkg, all, "v1.3.1", agree)).version).toBe("1.3.1");
   await expect(appFacts(app(good, nested("com.o.HafifPix.Usage")), pkg, all, "v1.3.1", agree)).rejects.toThrow(/inside the bundle id com.o.HafifPix.Usage of usage/);
   await expect(appFacts(app(good, nested("com.o.HafifPix.Usage.helper")), pkg, all, "v1.3.1", agree)).rejects.toThrow(/of usage/);
+  const reserved = [{ name: "usage", id: "com.o.HafifPix.Usage" }];
+  await expect(appFacts(app(good, nested("com.o.HafifPix.Usage.helper")), pkg, cfg.packages, "v1.3.1", agree, reserved)).rejects.toThrow(/of usage/);
 });
 
 test("a nested Sparkle bundle may not claim the exact bundle id of the package around this one", async () => {

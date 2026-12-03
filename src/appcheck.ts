@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, stat
 import { basename, dirname, join, relative, sep } from "node:path";
 import { type TarEntry, isMachO } from "./archive";
 import type { ChecksumLine } from "./checksums";
-import { type AppPackage, type PackageConfig, type Platform, type ToolApp, assetName, bundleOwners, claimant, isApp, versionOf } from "./config";
+import { type AppPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, bundleOwners, claimant, isApp, versionOf } from "./config";
 import { TapsterError } from "./errors";
 import { bundleIdAllowed } from "./identity";
 import { type PlistValue, parsePlist } from "./plist";
@@ -133,7 +133,8 @@ function plistReader(appDir: string, readPlist: ReadPlist): Reader {
 
 const regular = (appDir: string, p: string) => existsSync(join(appDir, p)) && lstatSync(join(appDir, p)).isFile();
 
-export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConfig[], tag: string, readPlist: ReadPlist): Promise<AppFacts> {
+// reserved: bundle ids that entries of tapster.yml hold besides those of `all`, such as invalid entries.
+export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConfig[], tag: string, readPlist: ReadPlist, reserved: Owner[] = []): Promise<AppFacts> {
   const reader = plistReader(appDir, readPlist);
   const { read } = reader;
   const infoPath = join(appDir, "Contents", "Info.plist");
@@ -172,12 +173,12 @@ export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConf
       if (typeof sv !== "string" || !versionAtLeast(sv, SPARKLE_FLOOR)) throw refuse(`the embedded Sparkle is ${String(sv)}, older than 2.9.0, which ignores SURequireSignedFeed`, "Update Sparkle in the project.");
     }
   }
-  await checkContents(appDir, infoPath, pkg.bundle_id, pkg.cask.binaries ?? [], "cask.binaries", all, reader);
+  await checkContents(appDir, infoPath, pkg.bundle_id, pkg.cask.binaries ?? [], "cask.binaries", all, reserved, reader);
   if (pkg.dmg.volume_icon && !regular(appDir, pkg.dmg.volume_icon)) throw refuse(`${pkg.dmg.volume_icon}, set as dmg.volume_icon, is not a file in the app`, "Fix dmg.volume_icon in tapster.yml.");
   return { version, build: version, minimumSystemVersion: minimum, macos, publicKey };
 }
 
-export async function checkToolApp(appDir: string, app: ToolApp, all: PackageConfig[], readPlist: ReadPlist): Promise<void> {
+export async function checkToolApp(appDir: string, app: ToolApp, all: PackageConfig[], readPlist: ReadPlist, reserved: Owner[] = []): Promise<void> {
   const reader = plistReader(appDir, readPlist);
   const infoPath = join(appDir, "Contents", "Info.plist");
   const info = await reader.read(infoPath);
@@ -186,12 +187,12 @@ export async function checkToolApp(appDir: string, app: ToolApp, all: PackageCon
   for (const k of ["SUFeedURL", "SUPublicEDKey", ...FORBIDDEN]) {
     if (k in info) throw refuse(`${app.name} sets ${k}, but the hub signs no update feed for a tool's app`, "Remove it from the app's Info.plist; Homebrew updates the tool.");
   }
-  await checkContents(appDir, infoPath, app.bundle_id, app.binaries, "app.binaries", all, reader);
+  await checkContents(appDir, infoPath, app.bundle_id, app.binaries, "app.binaries", all, reserved, reader);
 }
 
-async function checkContents(appDir: string, infoPath: string, bundleId: string, links: string[], field: string, all: PackageConfig[], { read, rel }: Reader): Promise<void> {
+async function checkContents(appDir: string, infoPath: string, bundleId: string, links: string[], field: string, all: PackageConfig[], reserved: Owner[], { read, rel }: Reader): Promise<void> {
   const appNames = new Set(all.flatMap((p) => (isApp(p) ? [p.app] : p.app ? [p.app.name] : [])).map((a) => a.replace(/\.app$/i, "").toLowerCase()));
-  const owners = bundleOwners(all);
+  const owners = [...bundleOwners(all), ...reserved];
   const lower = (p: string) => basename(p).toLowerCase();
   for (const { path, kind } of walk(appDir)) {
     const name = lower(path);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { identifierFor } from "../src/identity";
-import { parseConfig, bundleOwners, type AppPackage } from "../src/config";
+import { parseConfig, parseHub, bundleOwners, hubOwners, type AppPackage } from "../src/config";
 import { TapsterError } from "../src/errors";
 
 const hub = parseConfig(`version: 1
@@ -95,4 +95,41 @@ packages:
   expect(identifierFor(xpc("org.sparkle-project.InstallerLauncher"), child, all)).toBe("org.sparkle-project.InstallerLauncher");
   expect(identifierFor(xpc("org.sparkle-project.parent.child.X"), child, all)).toBe("org.sparkle-project.parent.child.X");
   expect(identifierFor({ path: "Contents/MacOS/Helper", kind: "file", bundleId: null }, child, all)).toBe("org.sparkle-project.parent.child.Helper");
+});
+
+test("an invalid entry still holds its bundle id against other packages' nested code", () => {
+  const { config, invalid } = parseHub(`version: 1
+tap: o/tap
+packages:
+  - name: b
+    repo: o/b
+    kind: app
+    app: B.app
+    bundle_id: com.o.B
+    assets: { darwin-arm64: "B-{version}.app.tar.gz" }
+    dmg: { name: "B-{version}.dmg" }
+  - name: usage
+    repo: o/usage
+    kind: app
+    app: Usage.app
+    bundle_id: com.o.B.Usage
+    assets: { darwin-arm64: "U-{version}.app.tar.gz" }
+    dmg: { name: "U-{version}.dmg", volume: 7 }
+  - name: tool
+    repo: o/tool
+    binaries: [tool]
+    assets: { darwin-arm64: "tool.tar.gz" }
+    app: { name: Tool.app, bundle_id: com.o.B.Tool, binaries: 3 }
+  - name: junk
+    repo: o/junk
+    bundle_id: "not an id"
+`, "o");
+  expect(config.packages.map((p) => p.name)).toEqual(["b"]);
+  expect(invalid.map((i) => [i.name, i.bundleIds])).toEqual([["usage", ["com.o.B.Usage"]], ["tool", ["com.o.B.Tool"]], ["junk", undefined]]);
+  const b = config.packages[0] as AppPackage;
+  const plugin = (bundleId: string) => ({ path: "Contents/PlugIns/X.appex", kind: "bundle" as const, bundleId });
+  expect(identifierFor(plugin("com.o.B.Usage.helper"), b, bundleOwners(config.packages))).toBe("com.o.B.Usage.helper");
+  expect(() => identifierFor(plugin("com.o.B.Usage.helper"), b, hubOwners(config.packages, invalid))).toThrow(/com.o.B.Usage of usage/);
+  expect(() => identifierFor(plugin("com.o.B.Tool"), b, hubOwners(config.packages, invalid))).toThrow(/com.o.B.Tool of tool/);
+  expect(identifierFor(plugin("com.o.B.X"), b, hubOwners(config.packages, invalid))).toBe("com.o.B.X");
 });

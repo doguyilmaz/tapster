@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { signApp, stapleApp, toolBundle, verifyApp } from "../appsign";
-import { type CliPackage, type Owner, bundleOwners, isApp } from "../config";
+import { type CliPackage, type Owner, hubOwners, isApp } from "../config";
 import type { Keychain } from "../keychain";
 import { failure, info, warn } from "../report";
 import { run } from "../run";
@@ -66,7 +66,7 @@ export async function signMode(ctx: Context, deps: SignDeps = {}): Promise<void>
     async ({ kc, notary, team }, item) => {
       const pkg = pkgOf(item)!;
       if (isApp(pkg)) {
-        const signed = await apps.signApp(kc, item.app!.dir, pkg, team, bundleOwners(ctx.config.packages));
+        const signed = await apps.signApp(kc, item.app!.dir, pkg, team, hubOwners(ctx.config.packages, ctx.invalid));
         await apps.verifyApp(item.app!.dir, signed, team);
         item.app!.identifiers = signed.identifiers;
         for (const d of signed.dropped) warn(`${item.package} ${item.tag}: the entitlement ${d} is not in code, so it was not signed`);
@@ -74,7 +74,7 @@ export async function signMode(ctx: Context, deps: SignDeps = {}): Promise<void>
         info(`${item.package} ${item.tag}: signed ${signed.items.length} pieces of code`);
         return;
       }
-      await signTool(kc, notary, team, pkg, item, bundleOwners(ctx.config.packages), deps.tools);
+      await signTool(kc, notary, team, pkg, item, hubOwners(ctx.config.packages, ctx.invalid), deps.tools);
       item.status = "signed";
       info(`${item.package} ${item.tag}: signed and notarized`);
     },

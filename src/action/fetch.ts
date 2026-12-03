@@ -6,7 +6,7 @@ import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, sharedNameError, siblingNames, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -22,11 +22,11 @@ async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Bu
   checkArchiveRoot(entries, pkg);
   await writeTree(entries, join(dir, "app"));
   const appDir = join(dir, "app", pkg.app);
-  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, systemPlist);
+  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, systemPlist, reservedOwners(ctx.invalid));
   return { dir: appDir, facts, created, identifiers: [], dmg: null, feed: null };
 }
 
-export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist): Promise<{ binaries: string[]; app?: string }> {
+export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = []): Promise<{ binaries: string[]; app?: string }> {
   const app = pkg.app;
   const entries = readTarGz(archive);
   const inApp = (n: string) => app !== undefined && n.split("/")[0] === app.name;
@@ -58,7 +58,7 @@ export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: st
   const own = entries.filter((e) => inApp(e.name));
   if (!own.some((e) => e.name.startsWith(`${app.name}/`))) throw new TapsterError(`${name} does not contain ${app.name}`, "Pack the app at the top of the archive or remove app from tapster.yml.");
   await writeTree(own, binDir);
-  await checkToolApp(join(binDir, app.name), app, all, readPlist);
+  await checkToolApp(join(binDir, app.name), app, all, readPlist, reserved);
   return { binaries: found, app: app.name };
 }
 
@@ -70,14 +70,14 @@ function checkLinuxArchive(pkg: CliPackage, app: ToolApp, name: string, archive:
   if (missing.length) throw new TapsterError(`${name} does not contain ${missing.join(", ")}`, "Check binaries in tapster.yml.");
 }
 
-export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], version: string, dir: string, readPlist: ReadPlist = systemPlist): Promise<DarwinArchive[]> {
+export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], version: string, dir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = []): Promise<DarwinArchive[]> {
   const archives: DarwinArchive[] = [];
   for (const platform of Object.keys(pkg.assets) as Platform[]) {
     const name = assetName(pkg, platform, version)!;
     if (platform.startsWith("linux") && pkg.app) checkLinuxArchive(pkg, pkg.app, name, await readFile(join(dir, "assets", name)));
     if (!platform.startsWith("darwin")) continue;
     const binDir = join(dir, "bin", name);
-    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist);
+    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved);
     archives.push({ asset: name, platform, dir: binDir, ...unpacked });
   }
   return archives;
@@ -148,7 +148,7 @@ export async function fetchMode(ctx: Context): Promise<void> {
         if (isApp(pkg)) {
           const name = assetName(pkg, Object.keys(pkg.assets)[0] as Platform, version)!;
           fetched.app = await unpackApp(ctx, pkg, item.tag, await readFile(join(dir, "assets", name)), dir, release.created_at);
-        } else fetched.archives = await unpackArchives(pkg, ctx.config.packages, version, dir);
+        } else fetched.archives = await unpackArchives(pkg, ctx.config.packages, version, dir, systemPlist, reservedOwners(ctx.invalid));
       }
       manifest.items.push(fetched);
     } catch (e) {
