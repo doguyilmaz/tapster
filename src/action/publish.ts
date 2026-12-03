@@ -89,6 +89,10 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
   if (group.some((w) => w.item.resume !== first.resume)) {
     throw new TapsterError("the packages of this release disagree on whether tapster began publishing it", "Delete the draft and release again.");
   }
+  if (group.length > 1 && group.some((w) => w.item.tag !== release.tag_name)) {
+    const checked = [...new Set(group.map((w) => w.item.tag))].join(", ");
+    throw new TapsterError(`the packages of this release were checked for ${checked}, but the draft is tagged ${release.tag_name}`, "Nothing was changed; the next run checks the draft again.");
+  }
   if (first.resume) {
     const state = parseState(await readHubFile(hubGh, hub, STATE_PATH, "main"));
     const recorded = new Set(group.map(({ pkg }) => recordedChecksums(state, pkg.name, releaseId)));

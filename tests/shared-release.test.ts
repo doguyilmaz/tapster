@@ -113,6 +113,7 @@ class FakeGitHub {
   files = new Map<number, Buffer>();
   assets: Asset[] = [];
   draft = true;
+  tag = "v0.8.0";
   log: string[] = [];
   commits: string[] = [];
   state: string | null = null;
@@ -130,7 +131,7 @@ class FakeGitHub {
     return asset;
   }
   release(): Release {
-    return { id: 7, tag_name: "v0.8.0", draft: this.draft, prerelease: false, created_at: "2026-12-01T00:00:00Z", published_at: null, upload_url: "u{?name}", assets: this.assets.map((a) => ({ ...a })) };
+    return { id: 7, tag_name: this.tag, draft: this.draft, prerelease: false, created_at: "2026-12-01T00:00:00Z", published_at: null, upload_url: "u{?name}", assets: this.assets.map((a) => ({ ...a })) };
   }
   byName(name: string): Buffer | undefined {
     const a = this.assets.find((x) => x.name === name);
@@ -194,7 +195,7 @@ function draft(withApp: boolean) {
   return new FakeGitHub({ ...initial, "checksums.txt": sums });
 }
 
-async function manifest(gh: FakeGitHub, appStatus: Fetched["status"] | null): Promise<void> {
+async function manifest(gh: FakeGitHub, appStatus: Fetched["status"] | null, appTag = "v0.8.0"): Promise<void> {
   const before = gh.release().assets;
   const checksums = parseChecksums(gh.byName("checksums.txt")!.toString("utf8"));
   const dir = join(workdir(), "aims", "v0.8.0");
@@ -212,7 +213,7 @@ async function manifest(gh: FakeGitHub, appStatus: Fetched["status"] | null): Pr
     writeFileSync(join(out, "appcast.xml"), feed);
     const facts = { version: "0.8.0", build: "80", minimumSystemVersion: "14.0", macos: "sonoma", publicKey: null };
     const app = { dir: out, facts, created: "2026-12-01T00:00:00Z", identifiers: ["com.o.aims.usage"], dmg: join(out, "Aims-Usage-0.8.0.dmg"), feed: join(out, "appcast.xml") };
-    items.push({ package: "aims-usage", tag: "v0.8.0", releaseId: 7, resume: false, before, checksums, archives: [], app, status: appStatus });
+    items.push({ package: "aims-usage", tag: appTag, releaseId: 7, resume: false, before, checksums, archives: [], app, status: appStatus });
   }
   await saveManifest({ items });
 }
@@ -296,4 +297,21 @@ test("an invalid entry for the same repository keeps its releases drafts", async
   expect(gh.log).toEqual([]);
   expect(gh.commits).toEqual([]);
   expect(gh.draft).toBe(true);
+});
+
+test.each([
+  ["the packages were checked for different tags", "v0.8.0", "v0.8.1"],
+  ["the draft was retagged after the check", "v0.9.0", "v0.8.0"],
+])("a shared release is not published when %s", async (_, releaseTag, appTag) => {
+  const gh = draft(true);
+  await manifest(gh, "sparkled", appTag);
+  gh.tag = releaseTag;
+  const before = gh.release().assets;
+  await publish(shared, gh);
+  expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual([`aims v0.8.0 failed`, `aims-usage ${appTag} failed`]);
+  expect(rowsForTests()[0]!.detail).toContain(`but the draft is tagged ${releaseTag}`);
+  expect(gh.log).toEqual([]);
+  expect(gh.commits).toEqual([]);
+  expect(gh.draft).toBe(true);
+  expect(gh.release().assets).toEqual(before);
 });
