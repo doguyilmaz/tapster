@@ -140,6 +140,33 @@ packages:
   await expect(appFacts(app(good, nested("com.o.HafifPix.Usage.helper")), pkg, all, "v1.3.1", agree)).rejects.toThrow(/of usage/);
 });
 
+test("a nested Sparkle bundle may not claim the exact bundle id of the package around this one", async () => {
+  const nested = parseConfig(`version: 1
+tap: o/tap
+packages:
+  - name: parent
+    repo: o/parent
+    kind: app
+    app: Parent.app
+    bundle_id: org.sparkle-project.parent
+    assets: { darwin-arm64: "P-{version}.app.tar.gz" }
+    dmg: { name: "P-{version}.dmg" }
+  - name: hafifpix
+    repo: o/hafifpix
+    kind: app
+    app: HafifPix.app
+    bundle_id: org.sparkle-project.parent.HafifPix
+    assets: { darwin-arm64: "HafifPix-{version}.app.tar.gz" }
+    dmg: { name: "HafifPix-{version}.dmg" }
+    sparkle: { key: shared, public_key: "${KEY}" }
+`, "o").packages;
+  const child = nested[1] as AppPackage;
+  const info = { ...good, CFBundleIdentifier: child.bundle_id };
+  const xpc = (id: string) => ({ "Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/X.xpc/Contents/Info.plist": plist({ CFBundleIdentifier: id }) });
+  expect((await appFacts(app(info, xpc("org.sparkle-project.InstallerLauncher")), child, nested, "v1.3.1", agree)).version).toBe("1.3.1");
+  await expect(appFacts(app(info, xpc("org.sparkle-project.parent")), child, nested, "v1.3.1", agree)).rejects.toThrow(/org.sparkle-project.parent of parent/);
+});
+
 test("a macOS minimum without a Homebrew symbol is refused", async () => {
   expect((await appFacts(app({ ...good, LSMinimumSystemVersion: "26.0" }), pkg, cfg.packages, "v1.3.1", agree)).macos).toBe("tahoe");
   await expect(appFacts(app({ ...good, LSMinimumSystemVersion: "10.15" }), pkg, cfg.packages, "v1.3.1", agree)).rejects.toThrow(/LSMinimumSystemVersion/);

@@ -247,8 +247,10 @@ const inside = (id: string, ns: string) => {
   const b = ns.toLowerCase();
   return a === b || a.startsWith(`${b}.`);
 };
-// The package whose bundle id holds `id` more closely than `own` does: code of the package `own` must not carry that identity.
-export const claimant = (id: string, own: string, owners: Owner[]): Owner | undefined => owners.find((o) => inside(id, o.id) && !inside(own, o.id));
+// The other package whose bundle id `id` takes: code of the package `own` must not carry that identity. Another package's exact id is
+// always taken; an ancestor's namespace is free only where it is also `own`'s namespace.
+export const claimant = (id: string, own: string, owners: Owner[]): Owner | undefined =>
+  owners.find((o) => o.id.toLowerCase() !== own.toLowerCase() && inside(id, o.id) && (id.toLowerCase() === o.id.toLowerCase() || !(inside(own, o.id) && inside(id, own))));
 export const foreignIdentifier = (name: string, path: string, id: string, other: Owner) =>
   new TapsterError(`${name}: ${path} would be signed as ${id}, inside the bundle id ${other.id} of ${other.name}`, `Use an identifier outside ${other.id}.`);
 

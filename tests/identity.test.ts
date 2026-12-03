@@ -67,3 +67,32 @@ test("nested code may not take an identifier inside another package's bundle id"
   const configured = { ...pkg, code: { "Contents/MacOS/Helper": { identifier: "com.o.B.Usage.Helper" } } } as AppPackage;
   expect(() => identifierFor({ path: "Contents/MacOS/Helper", kind: "file", bundleId: null }, configured, owners)).toThrow(/of usage/);
 });
+
+test("a child package may not sign nested code as its parent, even through the Sparkle exception", () => {
+  const nested = parseConfig(`version: 1
+tap: o/tap
+packages:
+  - name: parent
+    repo: o/parent
+    kind: app
+    app: Parent.app
+    bundle_id: org.sparkle-project.parent
+    assets: { darwin-arm64: "P-{version}.app.tar.gz" }
+    dmg: { name: "P-{version}.dmg" }
+  - name: child
+    repo: o/child
+    kind: app
+    app: Child.app
+    bundle_id: org.sparkle-project.parent.child
+    assets: { darwin-arm64: "C-{version}.app.tar.gz" }
+    dmg: { name: "C-{version}.dmg" }
+`, "o");
+  const child = nested.packages[1] as AppPackage;
+  const all = bundleOwners(nested.packages);
+  const xpc = (bundleId: string) => ({ path: "Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/X.xpc", kind: "bundle" as const, bundleId });
+  expect(() => identifierFor(xpc("org.sparkle-project.parent"), child, all)).toThrow(/org.sparkle-project.parent of parent/);
+  expect(() => identifierFor(xpc("org.sparkle-project.parent.other"), child, all)).toThrow(/of parent/);
+  expect(identifierFor(xpc("org.sparkle-project.InstallerLauncher"), child, all)).toBe("org.sparkle-project.InstallerLauncher");
+  expect(identifierFor(xpc("org.sparkle-project.parent.child.X"), child, all)).toBe("org.sparkle-project.parent.child.X");
+  expect(identifierFor({ path: "Contents/MacOS/Helper", kind: "file", bundleId: null }, child, all)).toBe("org.sparkle-project.parent.child.Helper");
+});
