@@ -6,6 +6,7 @@ import { type AppPackage, type CliPackage, type Platform, isApp, parseTag, versi
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { commitToHub } from "../hubcommit";
+import { holdsExactly } from "../publish";
 import { readSecret } from "../mask";
 import { type AppRenderInput, type Download, caskPath, descProblems, downloadUrl, hasCask, renderAppCask, renderCask, renderScoop, scoopPath } from "../render";
 import { failure, record } from "../report";
@@ -81,8 +82,9 @@ export async function renderMode(ctx: Context): Promise<void> {
         const r = await readable(gh, pkg.repo, e.releaseId);
         if (!r || r.draft) continue;
         const sums = r.assets.find((a) => a.name === "checksums.txt");
-        if (sums && sha256(await gh.downloadAsset(pkg.repo, sums.id)) === e.checksums) state = upsert(state, name, { ...e, status: "published" });
-        else record({ item: `${name} ${e.tag}`, result: "skipped", detail: "published, but checksums.txt differs from what tapster recorded; not rendered" });
+        const data = sums ? await gh.downloadAsset(pkg.repo, sums.id) : null;
+        if (data && sha256(data) === e.checksums && holdsExactly(r, data)) state = upsert(state, name, { ...e, status: "published" });
+        else record({ item: `${name} ${e.tag}`, result: "skipped", detail: "published, but its files differ from what tapster recorded; not rendered" });
       } catch (err) {
         failure(`${name} ${e.tag}`, err);
       }

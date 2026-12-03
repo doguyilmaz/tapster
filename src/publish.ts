@@ -82,7 +82,7 @@ async function confirmSwapped(gh: GitHub, repo: string, release: Release, record
 }
 
 // The release holds checksums.txt and exactly the files it lists, each with its listed digest.
-function holdsExactly(release: Release, sums: Buffer): boolean {
+export function holdsExactly(release: Release, sums: Buffer): boolean {
   const lines = parseChecksums(sums.toString("utf8"));
   const others = release.assets.filter((x) => x.name !== "checksums.txt");
   return lines.length === others.length && lines.every((l) => others.some((x) => x.name === l.name && x.digest === `sha256:${l.sha256}`));
