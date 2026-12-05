@@ -67,7 +67,7 @@ test("status shows each package of a shared repository with its own state", asyn
     { name: "aims-usage", repo: "octo/aims", kind: "app", shares: ["aims"], draft: { tag: "v0.2.2", waiting: undefined } },
   ]);
   expect(projectSteps(all[0]!).find((x) => x.id === "release")).toMatchObject({ id: "release", state: "wait", label: "v0.2.2 waits for aims-usage" });
-  expect(all[1]!.setup.problems).toContain("the workflow publishes releases instead of opening drafts");
+  expect(all[1]!.setup.problems).toEqual(["the workflow does not pack Aims-Usage-{version}"]);
   const ebb = (await statuses()).find((p) => p.repo === "octo/ebb");
   expect(ebb?.shares).toBeUndefined();
 });
