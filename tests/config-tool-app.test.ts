@@ -84,10 +84,10 @@ const reasons = (text: string) => parseHub(text, "o").invalid.map((i) => i.reaso
 
 test("a tool's app shares no identity and no command name with other packages", () => {
   expect(reasons(ebb + mac("com.o.Other", "other"))).toBe("");
-  expect(reasons(ebb + mac("com.o.ebb.Other", "other"))).toMatch(/overlapping bundle ids/);
+  expect(reasons(ebb + mac("com.o.ebb.Other", "other"))).toBe("");
   expect(reasons(ebb + mac("com.o.Other", "ebb"))).toMatch(/both ship a binary named ebb/);
   const second = ebb.replace(/^version: 1\ntap: o\/tap\npackages:\n/, "").replaceAll("ebb", "ebc").replace("com.o.ebc", "com.o.ebb");
-  expect(reasons(ebb + second)).toMatch(/overlapping bundle ids/);
+  expect(reasons(ebb + second)).toMatch(/same bundle id/);
 });
 
 test("an app's hook runs one of the commands its cask links", () => {

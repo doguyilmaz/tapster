@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
-import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, isApp, macosCode, parseTag } from "../config";
-import { GitHub, type Release } from "../github";
+import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, invalidSibling, invalidSiblingDetail, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
+import { type Asset, GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
-import { type Note, type WorkItem, planPackage } from "../plan";
-import { noteOutcome, waitingSince, withNote } from "../draftnote";
+import { type Note, type WorkItem, firstReleases, holdShared, planPackage } from "../plan";
+import { clearNotes, noteOutcome, waitingSince } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
 import { GitHubError, TapsterError } from "../errors";
-import { STATE_PATH, type State, parseState, recordedChecksums } from "../state";
+import { STATE_PATH, type State, parseState, recordedChecksums, recordedEntry, retagged } from "../state";
 import { type InstallationToken, installationRepos, installationToken } from "../token";
 import type { Context } from "./context";
 import { renderNeeded } from "./render";
@@ -181,6 +181,46 @@ export function hubPin(flow: string): { version: string; sha: string } | null {
   return pin ? { version: pin[2]!, sha: pin[1]! } : null;
 }
 
+// Which planned drafts of a package go to work. The rest wait for an invalid entry of the same repository or get a note.
+// attest lists the files that have no attestation yet; it is null where attestations are not checked.
+export async function judgeItems(
+  pkg: PackageConfig,
+  ctx: Pick<Context, "config" | "invalid">,
+  planned: WorkItem[],
+  releases: Release[],
+  state: State,
+  attest: ((assets: Asset[]) => Promise<string[]>) | null,
+): Promise<{ items: WorkItem[]; notes: Note[] }> {
+  const items: WorkItem[] = [];
+  const notes: Note[] = [];
+  const broken = invalidSibling(pkg, ctx.invalid);
+  for (const item of planned) {
+    if (broken) {
+      record({ item: pkg.name, result: "waiting", detail: invalidSiblingDetail(pkg, broken, item.tag) });
+      continue;
+    }
+    const release = releases.find((r) => r.id === item.releaseId)!;
+    const moved = item.resume ? retagged(recordedEntry(state, pkg.name, item.releaseId), release.tag_name) : null;
+    if (moved) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: `${moved.reason}; delete the draft and release again`, since: waitingSince(release) });
+      continue;
+    }
+    const twice = sharedNameError(pkg, ctx.config.packages, versionOf(item.tag));
+    if (twice) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "invalid", reason: twice.reason, since: waitingSince(release) });
+      continue;
+    }
+    const others = siblingNames(pkg, ctx.config.packages, versionOf(item.tag));
+    const missing = attest && !item.resume ? await attest(release.assets.filter((a) => !others.has(a.name) && !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name)))) : [];
+    if (missing.length) {
+      notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "waiting", reason: `no attestation yet for ${missing.join(", ")}`, since: waitingSince(release) });
+      continue;
+    }
+    items.push(item);
+  }
+  return { items, notes };
+}
+
 export async function check(ctx: Context, token: string): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
@@ -194,7 +234,8 @@ export async function check(ctx: Context, token: string): Promise<void> {
   await hubGate(ctx, appId, pem);
   reportInvalid(ctx.invalid, only);
   for (const pkg of ctx.config.packages) {
-    if (only && pkg.name !== only) continue;
+    const label = siblings(pkg, ctx.config.packages).length ? pkg.name : undefined;
+    if (only && pkg.name !== only && !siblings(pkg, ctx.config.packages).some((s) => s.name === only)) continue;
     let tok: InstallationToken | undefined;
     try {
       tok = await installationToken(appId, pem, pkg.repo, { contents: "write", attestations: "read" });
@@ -213,22 +254,17 @@ export async function check(ctx: Context, token: string): Promise<void> {
         tagExists: (tag) => tagExists(gh, pkg.repo, tag),
       });
       if (repo.private) privateRepos.add(pkg.name);
-      const notes: Note[] = [...plan.notes];
-      for (const item of plan.items) {
-        const release = releases.find((r) => r.id === item.releaseId)!;
-        const judged = pkg.attestation === "auto" && !repo.private && !item.resume;
-        const attested = judged ? release.assets.filter((a) => !(isApp(pkg) && Object.hasOwn(pkg.carry, a.name))) : [];
-        const missing = judged ? await missingAttestations(pkg.repo, attested, tok.token) : [];
-        if (missing.length) {
-          notes.push({ tag: item.tag, releaseId: item.releaseId, kind: "waiting", reason: `no attestation yet for ${missing.join(", ")}`, since: waitingSince(release) });
-          continue;
-        }
+      const attest = pkg.attestation === "auto" && !repo.private ? (assets: Asset[]) => missingAttestations(pkg.repo, assets, tok!.token) : null;
+      const judged = await judgeItems(pkg, ctx, plan.items, releases, state, attest);
+      const notes: Note[] = [...plan.notes, ...judged.notes];
+      for (const item of judged.items) {
         items.push(item);
-        if (!item.resume) await writeNote(gh, pkg.repo, release, withNote(release.body, null));
+        const release = releases.find((r) => r.id === item.releaseId)!;
+        if (!item.resume) await writeNote(gh, pkg.repo, release, clearNotes(release.body, siblings(pkg, ctx.config.packages).map((p) => p.name)));
       }
       for (const n of notes) {
         const release = releases.find((r) => r.id === n.releaseId);
-        const out = noteOutcome(n, release?.body, Date.now());
+        const out = noteOutcome(n, release?.body, Date.now(), label);
         if (release && out.body !== null) await writeNote(gh, pkg.repo, release, out.body);
         reportNote(pkg.name, n.tag, out);
       }
@@ -249,8 +285,10 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const gate = appleGate(items, ctx.config.packages, varsOf(null), Date.now(), certificates);
   for (const f of gate.failed) failure(f.name, f.error);
   for (const w of gate.warnings) concern("hub", w.reason, w.fix);
-  const work = gate.items.slice(0, 50);
-  if (gate.items.length > 50) record({ item: "hub", result: "waiting", detail: `${gate.items.length - 50} more drafts wait for the next run` });
+  const shared = holdShared(gate.items, ctx.config.packages);
+  for (const h of shared.held) record({ item: h.item.package, result: "waiting", detail: `${h.item.tag}: the release is shared with ${h.missing.join(", ")}, which is not ready yet` });
+  const work = firstReleases(shared.items, ctx.config.packages, 50);
+  if (shared.items.length > work.length) record({ item: "hub", result: "waiting", detail: `${shared.items.length - work.length} more drafts wait for the next run` });
   core.setOutput("work", JSON.stringify(work));
   core.setOutput("macos", String(needsMacos(work, ctx.config.packages)));
   core.setOutput("render", String(work.length > 0 || (await renderNeeded(ctx, privateRepos))));

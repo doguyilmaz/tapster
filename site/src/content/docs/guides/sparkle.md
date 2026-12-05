@@ -35,6 +35,10 @@ In the app's `Info.plist`:
 The app must embed Sparkle 2.9.0 or newer. Apps are released from tags like `v1.2.3`. Prereleases are not published,
 because the feed would never offer them.
 
+An app may share its repository with other packages in `tapster.yml`, such as a command line tool. Each release then
+needs the files of all of them; until it has them, it waits and then fails with a note on the draft. No prerelease of
+that repository is published, not even the tool's.
+
 ## 1. The Sparkle key
 
 Every app signs its updates with a Sparkle key. tapster calls each key by a **label**: the project's name in lowercase
@@ -108,6 +112,20 @@ bunx @doguyilmaz/tapster init --sparkle myapp --account ed25519
 the key; choose **Allow**. tapster checks that the key's public half matches `sparkle.public_key` in `tapster.yml`, then
 asks `Do you keep an offline backup of this key? Type yes to store it in the hub:`. Commit and push the workflow line it
 changes.
+
+## An app beside a listed package
+
+An app can live in a repository the hub already publishes, such as a tool's companion app in its own folder. Run
+`bunx @doguyilmaz/tapster add` in that clone. When tapster finds an app no hub entry lists, at the top of the clone or up
+to three folders down, it proposes a new entry for it beside the existing one. The new entry is named after the app, such
+as `my-app-bar` for `My App Bar.app`. The existing entry stays as it is.
+
+Both packages then share the repository's releases: one tag releases both and every release must carry the files of
+each. tapster does not touch a release workflow that is already there. It lists what that workflow must add: build the
+app signed ad hoc, pack it as `My-App-Bar-<version>.app.tar.gz`, add its line to `checksums.txt`, attest it and ring
+the hub's doorbell once, after every file is on the draft. Until a draft carries all of them, setup shows it as waiting
+for the missing package. A SwiftPM app that writes its `Info.plist` at build time gets placeholders for the bundle id and
+the public key, which you fill in.
 
 ## Nested code and entitlements
 

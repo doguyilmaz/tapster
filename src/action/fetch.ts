@@ -6,7 +6,7 @@ import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type PackageConfig, type Platform, type ToolApp, assetName, isApp, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -17,16 +17,16 @@ import { type InstallationToken, attestationToken, installationToken } from "../
 import { type DarwinArchive, type Fetched, type Manifest, saveManifest, workdir } from "../workdir";
 import { type Context, parseWork } from "./context";
 
-async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Buffer, dir: string, created: string): Promise<Fetched["app"]> {
+async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Buffer, dir: string, created: string, readPlist: ReadPlist): Promise<Fetched["app"]> {
   const entries = readTarGz(archive);
   checkArchiveRoot(entries, pkg);
   await writeTree(entries, join(dir, "app"));
   const appDir = join(dir, "app", pkg.app);
-  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, systemPlist);
+  const facts = await appFacts(appDir, pkg, ctx.config.packages, tag, readPlist, reservedOwners(ctx.invalid));
   return { dir: appDir, facts, created, identifiers: [], dmg: null, feed: null };
 }
 
-export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist): Promise<{ binaries: string[]; app?: string }> {
+export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = []): Promise<{ binaries: string[]; app?: string }> {
   const app = pkg.app;
   const entries = readTarGz(archive);
   const inApp = (n: string) => app !== undefined && n.split("/")[0] === app.name;
@@ -58,7 +58,7 @@ export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: st
   const own = entries.filter((e) => inApp(e.name));
   if (!own.some((e) => e.name.startsWith(`${app.name}/`))) throw new TapsterError(`${name} does not contain ${app.name}`, "Pack the app at the top of the archive or remove app from tapster.yml.");
   await writeTree(own, binDir);
-  await checkToolApp(join(binDir, app.name), app, all, readPlist);
+  await checkToolApp(join(binDir, app.name), app, all, readPlist, reserved);
   return { binaries: found, app: app.name };
 }
 
@@ -70,14 +70,14 @@ function checkLinuxArchive(pkg: CliPackage, app: ToolApp, name: string, archive:
   if (missing.length) throw new TapsterError(`${name} does not contain ${missing.join(", ")}`, "Check binaries in tapster.yml.");
 }
 
-export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], version: string, dir: string, readPlist: ReadPlist = systemPlist): Promise<DarwinArchive[]> {
+export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], version: string, dir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = []): Promise<DarwinArchive[]> {
   const archives: DarwinArchive[] = [];
   for (const platform of Object.keys(pkg.assets) as Platform[]) {
     const name = assetName(pkg, platform, version)!;
     if (platform.startsWith("linux") && pkg.app) checkLinuxArchive(pkg, pkg.app, name, await readFile(join(dir, "assets", name)));
     if (!platform.startsWith("darwin")) continue;
     const binDir = join(dir, "bin", name);
-    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist);
+    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved);
     archives.push({ asset: name, platform, dir: binDir, ...unpacked });
   }
   return archives;
@@ -89,6 +89,24 @@ export function assertFetchable(release: Release, item: WorkItem, owner: string)
   }
   const foreign = item.resume ? null : draftOrigin(release, owner);
   if (foreign) throw new TapsterError(foreign, "Delete the draft and release again from the project's workflow.");
+}
+
+// The release files a package checks: all but those another package of the same repository reads or writes, which that package checks.
+export function ownAssets<T extends { name: string }>(assets: T[], pkg: PackageConfig, all: PackageConfig[], version: string): T[] {
+  const twice = sharedNameError(pkg, all, version);
+  if (twice) throw twice;
+  const others = siblingNames(pkg, all, version);
+  return assets.filter((a) => !others.has(a.name));
+}
+
+// Unpacks the checked files of a package in dir and checks the code they hold; the bundle ids of invalid entries stay reserved.
+export async function unpackFetched(ctx: Context, pkg: PackageConfig, tag: string, dir: string, created: string, readPlist: ReadPlist = systemPlist): Promise<Pick<Fetched, "app" | "archives">> {
+  const version = versionOf(tag);
+  if (isApp(pkg)) {
+    const name = assetName(pkg, Object.keys(pkg.assets)[0] as Platform, version)!;
+    return { app: await unpackApp(ctx, pkg, tag, await readFile(join(dir, "assets", name)), dir, created, readPlist), archives: [] };
+  }
+  return { archives: await unpackArchives(pkg, ctx.config.packages, version, dir, readPlist, reservedOwners(ctx.invalid)) };
 }
 
 export async function fetchMode(ctx: Context): Promise<void> {
@@ -117,10 +135,11 @@ export async function fetchMode(ctx: Context): Promise<void> {
         if (!sums) throw new TapsterError("checksums.txt disappeared from the draft", "The next run checks again.");
         fetched.checksums = parseChecksums((await gh.downloadAsset(pkg.repo, sums.id)).toString("utf8"));
         const version = versionOf(item.tag);
-        if (isApp(pkg)) carryCheck(release.assets, fetched.checksums, pkg, version);
+        const own = ownAssets(release.assets, pkg, ctx.config.packages, version);
+        if (isApp(pkg)) carryCheck(own, fetched.checksums, pkg, version);
         const carried = (name: string) => isApp(pkg) && Object.hasOwn(pkg.carry, name);
         const signedHere = new Set((Object.keys(pkg.assets) as Platform[]).filter((p) => p.startsWith("darwin")).map((p) => assetName(pkg, p, version)!));
-        for (const a of release.assets) {
+        for (const a of own) {
           if (a.name === "checksums.txt") continue;
           const data = await gh.downloadAsset(pkg.repo, a.id);
           const line = fetched.checksums.find((l) => l.name === a.name);
@@ -136,10 +155,7 @@ export async function fetchMode(ctx: Context): Promise<void> {
             warn(`${pkg.name} ${item.tag}: ${a.name} has no attestation; ${pkg.repo} is private, so this is allowed`);
           }
         }
-        if (isApp(pkg)) {
-          const name = assetName(pkg, Object.keys(pkg.assets)[0] as Platform, version)!;
-          fetched.app = await unpackApp(ctx, pkg, item.tag, await readFile(join(dir, "assets", name)), dir, release.created_at);
-        } else fetched.archives = await unpackArchives(pkg, ctx.config.packages, version, dir);
+        Object.assign(fetched, await unpackFetched(ctx, pkg, item.tag, dir, release.created_at));
       }
       manifest.items.push(fetched);
     } catch (e) {

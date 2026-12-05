@@ -144,7 +144,39 @@ export const linked = (p: PackageConfig) => (isApp(p) ? (p.cask.binaries ?? []) 
 export const macosCode = (p: PackageConfig) => isApp(p) || Object.keys(p.assets).some((k) => k.startsWith("darwin"));
 export type HubConfig = Omit<z.infer<typeof hub>, "packages"> & { packages: PackageConfig[] };
 
-export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string };
+// Packages of one repository share its releases; on a release each package reads and writes only these files besides checksums.txt.
+export function releaseNames(p: PackageConfig, version: string): string[] {
+  const names = Object.values(p.assets).map((n) => n.replaceAll("{version}", version));
+  if (!isApp(p)) return names;
+  return [...names, p.dmg.name.replaceAll("{version}", version), ...(p.sparkle ? [p.sparkle.feed] : []), ...Object.keys(p.carry)];
+}
+export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
+export const siblingNames = (p: PackageConfig, all: PackageConfig[], version: string) => new Set(siblings(p, all).flatMap((q) => releaseNames(q, version)));
+// The packages of p's repository whose archives a draft of version lacks while it holds all of p's: the hub keeps such a
+// shared draft until they are there.
+export function waitingSiblings(p: PackageConfig, all: PackageConfig[], version: string, files: string[]): string[] {
+  const has = (q: PackageConfig) => Object.values(q.assets).every((n) => files.includes(n.replaceAll("{version}", version)));
+  return has(p) ? siblings(p, all).filter((q) => !has(q)).map((q) => q.name) : [];
+}
+// A file of this version's release that `p` and another package of its repository both name; each would leave its check to the other.
+export function sharedName(p: PackageConfig, all: PackageConfig[], version: string): { name: string; other: string } | undefined {
+  const mine = releaseNames(p, version);
+  for (const q of siblings(p, all)) {
+    const name = releaseNames(q, version).find((n) => mine.includes(n));
+    if (name) return { name, other: q.name };
+  }
+  return undefined;
+}
+export const sharedNameError = (p: PackageConfig, all: PackageConfig[], version: string): TapsterError | null => {
+  const s = sharedName(p, all, version);
+  return s ? new TapsterError(`${p.name} and ${s.other} share ${p.repo} and both name ${s.name} on its release ${version}`, "Give each package of one repository its own release files.") : null;
+};
+
+export type InvalidPackage = { name: string; repo: string | null; reason: string; fix: string; bundleIds?: string[] };
+// An entry tapster.yml lists for p's repository but could not read: it may share p's releases, so they wait until it is fixed.
+export const invalidSibling = (p: PackageConfig, invalid: InvalidPackage[]) => invalid.find((i) => i.repo?.toLowerCase() === p.repo.toLowerCase());
+export const invalidSiblingDetail = (p: PackageConfig, i: InvalidPackage, tag: string) =>
+  `${tag}: ${p.repo} is also listed by ${i.name}, which is invalid, so its releases wait until that entry is fixed`;
 
 const issueText = (issues: z.core.$ZodIssue[]) => issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
 
@@ -194,6 +226,11 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
   for (const [i, p] of pkgs) {
     const twins = pkgs.filter(([j, q]) => j !== i && q.name === p.name);
     if (twins.length) mark(i, new TapsterError(`package ${p.name} is listed twice`, "Keep one entry per package."));
+    for (const [j, q] of pkgs) {
+      if (j === i || q.name === p.name || q.repo.toLowerCase() !== p.repo.toLowerCase()) continue;
+      const shared = releaseNames(p, "1.0.0").find((n) => releaseNames(q, "1.0.0").includes(n));
+      if (shared) mark(i, new TapsterError(`${p.name} and ${q.name} share ${p.repo} and both name ${shared} on its releases`, "Give each package of one repository its own release files."));
+    }
   }
   const binaries = pkgs.flatMap(([i, p]) => linked(p).map((id) => ({ i, p, id })));
   for (const a of binaries) {
@@ -202,15 +239,10 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
       mark(a.i, new TapsterError(`${a.p.name} and ${b.p.name} both ship a binary named ${a.id}`, "Signed tools are identified by name, so each name may belong to one package."));
     }
   }
-  const overlaps = (x: string, y: string) => {
-    const a = x.toLowerCase();
-    const b = y.toLowerCase();
-    return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`);
-  };
-  const bundles = pkgs.flatMap(([i, p]) => (isApp(p) ? [{ i, name: p.name, id: p.bundle_id }] : p.app ? [{ i, name: p.name, id: p.app.bundle_id }] : []));
+  const bundles = pkgs.flatMap(([i, p]) => bundleOwners([p]).map((o) => ({ i, ...o })));
   for (const a of bundles) {
     for (const b of bundles) {
-      if (a.i !== b.i && overlaps(a.id, b.id)) mark(a.i, new TapsterError(`${a.name} and ${b.name} have overlapping bundle ids`, "Each app needs its own bundle id, not one inside another."));
+      if (a.i !== b.i && a.id.toLowerCase() === b.id.toLowerCase()) mark(a.i, new TapsterError(`${a.name} and ${b.name} have the same bundle id`, "Each app needs its own bundle id."));
     }
     for (const bin of binaries) {
       const id = bin.id.toLowerCase();
@@ -220,8 +252,39 @@ function conflicts(pkgs: [number, PackageConfig][]): Map<number, TapsterError> {
       mark(bin.i, e);
     }
   }
+  for (const [i, p] of pkgs) {
+    if (!isApp(p)) continue;
+    for (const [path, c] of Object.entries(p.code)) {
+      const other = c.identifier && claimant(c.identifier, p.bundle_id, bundles);
+      if (other) mark(i, foreignIdentifier(p.name, path, c.identifier!, other));
+    }
+  }
   return found;
 }
+
+export type Owner = { name: string; id: string };
+export const bundleOwners = (all: PackageConfig[]): Owner[] =>
+  all.flatMap((p) => (isApp(p) ? [{ name: p.name, id: p.bundle_id }] : p.app ? [{ name: p.name, id: p.app.bundle_id }] : []));
+// An invalid entry still holds the bundle ids it names, so no other package signs code under them while it is broken.
+export const reservedOwners = (invalid: InvalidPackage[]): Owner[] => invalid.flatMap((i) => (i.bundleIds ?? []).map((id) => ({ name: i.name, id })));
+export const hubOwners = (all: PackageConfig[], invalid: InvalidPackage[]): Owner[] => [...bundleOwners(all), ...reservedOwners(invalid)];
+const bundleIdsAt = (v: unknown): string[] => {
+  if (!v || typeof v !== "object") return [];
+  const { bundle_id, app } = v as { bundle_id?: unknown; app?: unknown };
+  const nested = app && typeof app === "object" ? (app as { bundle_id?: unknown }).bundle_id : undefined;
+  return [bundle_id, nested].filter((id): id is string => typeof id === "string" && BUNDLE_ID.test(id));
+};
+const inside = (id: string, ns: string) => {
+  const a = id.toLowerCase();
+  const b = ns.toLowerCase();
+  return a === b || a.startsWith(`${b}.`);
+};
+// The other package whose bundle id `id` takes: code of the package `own` must not carry that identity. Another package's exact id is
+// always taken; an ancestor's namespace is free only where it is also `own`'s namespace.
+export const claimant = (id: string, own: string, owners: Owner[]): Owner | undefined =>
+  owners.find((o) => o.id.toLowerCase() !== own.toLowerCase() && inside(id, o.id) && (id.toLowerCase() === o.id.toLowerCase() || !(inside(own, o.id) && inside(id, own))));
+export const foreignIdentifier = (name: string, path: string, id: string, other: Owner) =>
+  new TapsterError(`${name}: ${path} would be signed as ${id}, inside the bundle id ${other.id} of ${other.name}`, `Use an identifier outside ${other.id}.`);
 
 export function parseHub(text: string, hubOwner: string): { config: HubConfig; invalid: InvalidPackage[] } {
   let raw: unknown;
@@ -265,7 +328,10 @@ export function parseHub(text: string, hubOwner: string): { config: HubConfig; i
   }
   return {
     config: { ...rest, packages: ok.filter(([i]) => !failed.has(i)).map(([, p]) => p) },
-    invalid: [...failed.entries()].sort(([a], [b]) => a - b).map(([, v]) => v),
+    invalid: [...failed.entries()].sort(([a], [b]) => a - b).map(([i, v]) => {
+      const ids = bundleIdsAt(packages[i]);
+      return ids.length ? { ...v, bundleIds: ids } : v;
+    }),
   };
 }
 

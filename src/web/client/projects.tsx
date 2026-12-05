@@ -9,14 +9,14 @@ function Row({ p, onOpen }: { p: LocalProject; onOpen: (p: LocalProject) => void
   return (
     <div class="item">
       <button type="button" class="link" onClick={() => onOpen(p)} disabled={!p.kind}>
-        <span class="name">{p.repo}</span>
+        <span class="name">{p.adds ? `${p.repo} · ${p.adds}` : p.repo}</span>
         <span class="path">
           {tilde(p.path)}
           {p.others.length ? ` and ${p.others.length} more ${p.others.length === 1 ? "clone" : "clones"}` : ""}
         </span>
       </button>
       <span class="row">
-        {p.kind ? <Badge>{KIND[p.kind]}</Badge> : <span class="muted small">{p.why}</span>}
+        {p.adds ? <Badge title={`The hub lists ${p.repo} already; this adds ${p.adds} beside it`}>New package</Badge> : p.kind ? <Badge>{KIND[p.kind]}</Badge> : <span class="muted small">{p.why}</span>}
         {p.kind && (
           <button type="button" class="btn secondary small" onClick={() => onOpen(p)} aria-label={`Add ${p.repo}`}>
             Add
@@ -32,7 +32,7 @@ export const clonePaths = (list: LocalProject[]) => new Map(list.map((p) => [p.r
 
 export function targetOf(s: ProjectStatus, local: Map<string, LocalProject>, settings = false): SheetTarget {
   const c = local.get(s.repo.toLowerCase());
-  return { repo: s.repo, path: c?.path ?? null, others: c?.others ?? [], listed: true, settings };
+  return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], listed: true, settings };
 }
 
 export function Projects() {
@@ -74,10 +74,11 @@ export function Projects() {
   const projects = scan?.projects ?? [];
   const local = clonePaths(projects);
   const known = new Set((listed ?? []).map((s) => s.repo.toLowerCase()));
-  const inHub = (p: LocalProject) => known.has(p.repo.toLowerCase()) || p.inHub || p.proposed !== null;
+  // A clone with an app the hub does not list yet stays offered, though its repository is in the hub.
+  const inHub = (p: LocalProject) => !p.adds && (known.has(p.repo.toLowerCase()) || p.inHub || p.proposed !== null);
   const ready = projects.filter((p) => p.kind && !inHub(p));
   const other = projects.filter((p) => !p.kind && !inHub(p));
-  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, path: p.path, others: p.others, listed: inHub(p) });
+  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, listed: inHub(p) });
   return (
     <div class="stack" style="gap: 1.5rem">
       <div class="spread">

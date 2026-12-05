@@ -55,6 +55,11 @@ YAML 1.2 rules apply: write `true` and `false`. `yes`, `no`, `on` and `off` are 
 | `protection` | `on` | `on` refuses a project whose branches and tags are not protected. `dependabot` allows open `dependabot/...` branches, see [Dependabot](/guides/dependabot/). `off` turns the check off and warns on every run. |
 | `certificate` | the hub's certificate | The label of another Developer ID certificate that signs the package's macOS code: up to 40 lowercase letters and digits, not `id`. Needs a `darwin-*` asset. See [Sign apps with another certificate](/guides/certificates/). |
 
+Packages that list the same `repo`, such as a tool and its Mac app, share that repository's releases. Every release
+must carry the files of each of them; until it does, it waits and then fails with a note on the draft. If one of them
+is an app, the repository's prereleases are not published. `tapster add` proposes such a second package itself, see
+[An app beside a listed package](/guides/sparkle/#an-app-beside-a-listed-package).
+
 ## Command line tools
 
 For `kind: go` and `kind: bun`.

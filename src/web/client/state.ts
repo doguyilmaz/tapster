@@ -195,15 +195,18 @@ export function loadStatuses(): Promise<void> {
   return done;
 }
 
-export async function statusOf(repo: string): Promise<ProjectStatus | null> {
-  const name = hubName.value;
-  if (!name) return null;
-  const s = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}&repo=${encodeURIComponent(repo)}`)).projects[0] ?? null;
+// Reads every package of the repository and answers the one named or else the first; each replaces its own row.
+export async function statusOf(repo: string, name?: string): Promise<ProjectStatus | null> {
+  const hub = hubName.value;
+  if (!hub) return null;
+  const list = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
+  const s = list.find((x) => x.name === name) ?? list[0] ?? null;
   const now = statuses.value;
-  if (s && now?.hub === name && s.entry.state !== "missing") {
-    const known = now.list.some((x) => x.repo === s.repo);
-    statuses.value = { hub: name, list: known ? now.list.map((x) => (x.repo === s.repo ? s : x)) : [...now.list, s] };
-    if (!statusCached.value) saveStatuses(name, statuses.value.list);
+  const listed = list.filter((x) => x.entry.state !== "missing");
+  if (listed.length && now?.hub === hub) {
+    const same = (a: ProjectStatus, b: ProjectStatus) => a.name === b.name && a.repo.toLowerCase() === b.repo.toLowerCase();
+    statuses.value = { hub, list: [...now.list.map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
+    if (!statusCached.value) saveStatuses(hub, statuses.value.list);
   }
   return s;
 }

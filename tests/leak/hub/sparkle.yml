@@ -10,7 +10,7 @@ packages:
     dmg: { name: "LeakSeed-{version}.dmg" }
     sparkle: { key: leakseed, public_key: "bd1jZbSx7VqqXdFV3qwt8LWNpys4uyUqTkO0DlyXtY8=" }
   - name: leakold
-    repo: doguyilmaz/tapster-fixture
+    repo: doguyilmaz/tapster-fixture-old
     kind: app
     app: LeakOld.app
     bundle_id: com.example.LeakOld
@@ -18,7 +18,7 @@ packages:
     dmg: { name: "LeakOld-{version}.dmg" }
     sparkle: { key: leakold, public_key: "2mW0SkmbCAk9nDsWz2ofDfV9bKYNTpDAehTKHAKappo=" }
   - name: leakwrong
-    repo: doguyilmaz/tapster-fixture
+    repo: doguyilmaz/tapster-fixture-wrong
     kind: app
     app: LeakWrong.app
     bundle_id: com.example.LeakWrong

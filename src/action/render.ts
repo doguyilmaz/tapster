@@ -2,15 +2,16 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChecksumLine, parseChecksums, sha256 } from "../checksums";
 import { dmgName } from "../appcheck";
-import { type AppPackage, type CliPackage, type Platform, isApp, parseTag, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type PackageConfig, type Platform, isApp, parseTag, versionOf } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { commitToHub } from "../hubcommit";
+import { holdsExactly } from "../publish";
 import { readSecret } from "../mask";
 import { type AppRenderInput, type Download, caskPath, descProblems, downloadUrl, hasCask, renderAppCask, renderCask, renderScoop, scoopPath } from "../render";
 import { failure, record } from "../report";
 import { run } from "../run";
-import { STATE_PATH, type StateEntry, latestPublished, parseState, serializeState, upsert } from "../state";
+import { STATE_PATH, type State, type StateEntry, latestPublished, parseState, serializeState, upsert } from "../state";
 import type { Context } from "./context";
 
 const readIfExists = (path: string) => readFile(path, "utf8").catch(() => null);
@@ -68,26 +69,33 @@ export async function renderNeeded(ctx: Context, skip: Set<string> = new Set()):
   return false;
 }
 
-export async function renderMode(ctx: Context): Promise<void> {
-  const gh = new GitHub(readSecret("GITHUB_TOKEN"));
-  const ws = ctx.workspace;
-  const stateBefore = await readIfExists(join(ws, STATE_PATH));
-  let state = parseState(stateBefore);
+// A release a run left publishing counts as published only if it holds exactly the files tapster recorded.
+export async function recoverPublishing(gh: GitHub, packages: PackageConfig[], state: State): Promise<State> {
+  let next = state;
   for (const [name, entries] of Object.entries(state.packages)) {
-    const pkg = ctx.config.packages.find((p) => p.name === name);
+    const pkg = packages.find((p) => p.name === name);
     if (!pkg) continue;
     for (const e of entries.filter((x) => x.status === "publishing")) {
       try {
         const r = await readable(gh, pkg.repo, e.releaseId);
         if (!r || r.draft) continue;
         const sums = r.assets.find((a) => a.name === "checksums.txt");
-        if (sums && sha256(await gh.downloadAsset(pkg.repo, sums.id)) === e.checksums) state = upsert(state, name, { ...e, status: "published" });
-        else record({ item: `${name} ${e.tag}`, result: "skipped", detail: "published, but checksums.txt differs from what tapster recorded; not rendered" });
+        const data = sums ? await gh.downloadAsset(pkg.repo, sums.id) : null;
+        if (data && sha256(data) === e.checksums && holdsExactly(r, data)) next = upsert(next, name, { ...e, status: "published" });
+        else record({ item: `${name} ${e.tag}`, result: "skipped", detail: "published, but its files differ from what tapster recorded; not rendered" });
       } catch (err) {
         failure(`${name} ${e.tag}`, err);
       }
     }
   }
+  return next;
+}
+
+export async function renderMode(ctx: Context): Promise<void> {
+  const gh = new GitHub(readSecret("GITHUB_TOKEN"));
+  const ws = ctx.workspace;
+  const stateBefore = await readIfExists(join(ws, STATE_PATH));
+  const state = await recoverPublishing(gh, ctx.config.packages, parseState(stateBefore));
   const changes: { path: string; content: string }[] = [];
   const rendered: string[] = [];
   for (const pkg of ctx.config.packages) {

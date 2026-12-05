@@ -78,9 +78,25 @@ async function confirmSwapped(gh: GitHub, repo: string, release: Release, record
   if (!sumsAsset) throw changed;
   const sums = await gh.downloadAsset(repo, sumsAsset.id);
   if (sha256(sums) !== recorded) throw changed;
+  if (!holdsExactly(release, sums)) throw changed;
+}
+
+// The release holds checksums.txt and exactly the files it lists, each with its listed digest.
+export function holdsExactly(release: Release, sums: Buffer): boolean {
   const lines = parseChecksums(sums.toString("utf8"));
   const others = release.assets.filter((x) => x.name !== "checksums.txt");
-  if (lines.length !== others.length || !lines.every((l) => others.some((x) => x.name === l.name && x.digest === `sha256:${l.sha256}`))) throw changed;
+  return lines.length === others.length && lines.every((l) => others.some((x) => x.name === l.name && x.digest === `sha256:${l.sha256}`));
+}
+
+// After publishing: a file attached while tapster published the release cannot be stopped, but it must not pass as published.
+export async function assertPublished(gh: GitHub, repo: string, release: Release, recorded: string): Promise<void> {
+  const sumsAsset = release.assets.find((x) => x.name === "checksums.txt");
+  if (!sumsAsset) throw new TapsterError("the published release has no checksums.txt", "Check who edited the release; tapster did not update the cask.");
+  const sums = await gh.downloadAsset(repo, sumsAsset.id);
+  assertRecorded(sums, recorded);
+  if (!holdsExactly(release, sums)) {
+    throw new TapsterError("the published release holds files other than those tapster checked and recorded", "Check who edited the release; tapster did not update the cask.");
+  }
 }
 
 export async function assertFinal(gh: GitHub, repo: string, releaseId: number, recorded: string): Promise<void> {

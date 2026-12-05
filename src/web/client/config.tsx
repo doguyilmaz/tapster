@@ -78,7 +78,7 @@ function Editor({ s, c, onDone, onCancel }: { s: ProjectStatus; c: ConfigView; o
         <button type="button" class="btn secondary small" aria-expanded={show} onClick={() => setShow(!show)}>
           {show ? "Hide the change" : "Show the change"}
         </button>
-        <Busy busy={busy} holds={ofProject(s.repo, (p) => p.config)} class="btn primary small" disabled={!ready} onClick={land}>
+        <Busy busy={busy} holds={ofProject(s, (p) => p.config)} class="btn primary small" disabled={!ready} onClick={land}>
           {!busy && <Icon name="pr" />}
           Propose and merge
         </Busy>
@@ -99,7 +99,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
   const c = s.config;
   if (!c) return null;
   const refresh = async () => {
-    const next = await statusOf(s.repo).catch(() => null);
+    const next = await statusOf(s.repo, s.name).catch(() => null);
     if (next) onStatus(next);
   };
   const act = async (f: () => Promise<void>) => {
@@ -171,7 +171,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
           )}
           <div class="row">
             {p.entry && p.head && (
-              <Busy busy={busy} holds={ofProject(s.repo, (p) => p.config)} class="btn primary small" onClick={merge}>
+              <Busy busy={busy} holds={ofProject(s, (p) => p.config)} class="btn primary small" onClick={merge}>
                 {!busy && <Icon name="pr" />}
                 Merge the update
               </Busy>
@@ -187,7 +187,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
           <span>tapster read this from {c.from.join("; ")}. Proposing it adds these lines and changes no other.</span>
           <DiffBlock before={c.entry} after={c.update} label={`The update tapster proposes for ${s.name}`} />
           <div class="row">
-            <Busy busy={busy} holds={ofProject(s.repo, (p) => p.config)} class="btn primary small" onClick={propose}>
+            <Busy busy={busy} holds={ofProject(s, (p) => p.config)} class="btn primary small" onClick={propose}>
               {!busy && <Icon name="pr" />}
               Propose the update
             </Busy>

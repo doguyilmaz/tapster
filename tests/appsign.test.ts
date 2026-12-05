@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { signApp } from "../src/appsign";
 import { readTarGz } from "../src/archive";
-import { type AppPackage, parseConfig } from "../src/config";
+import { type AppPackage, bundleOwners, parseConfig } from "../src/config";
 import { writeTree } from "../src/extract";
 import { buildFakeApp } from "./helpers/fakeapp";
 
@@ -24,6 +24,7 @@ packages:
 `,
   "o",
 ).packages[0] as AppPackage;
+const owners = bundleOwners([pkg]);
 
 const identifier = (path: string) => /^Identifier=(.*)$/m.exec(Bun.spawnSync(["/usr/bin/codesign", "-dv", path]).stderr.toString())?.[1];
 
@@ -34,7 +35,7 @@ test.skipIf(process.platform !== "darwin")("an app built and packed like a proje
   const out = mkdtempSync(join(tmpdir(), "signed-"));
   await writeTree(readTarGz(Buffer.from(await Bun.file(gz).arrayBuffer())), out);
   const app = join(out, "T.app");
-  const result = await signApp({ path: "", identity: "-", teamId: "", close: async () => {} }, app, pkg, "TEAM000001");
+  const result = await signApp({ path: "", identity: "-", teamId: "", close: async () => {} }, app, pkg, "TEAM000001", owners);
   expect(Bun.spawnSync(["/usr/bin/codesign", "--verify", "--strict", "--deep", app]).exitCode).toBe(0);
   expect(identifier(app)).toBe("com.t.T");
   expect(identifier(join(app, "Contents/MacOS/Helper"))).toBe("com.t.T.Helper");
@@ -51,8 +52,8 @@ test("a code path that matches nothing, or two items with one identifier, stop t
     { path: "Contents/MacOS/Helper", kind: "file" as const, bundleId: null },
     { path: ".", kind: "bundle" as const, bundleId: "com.t.T" },
   ];
-  expect(() => checkPlan(items, { ...pkg, code: { "Contents/MacOS/Helpr": { identifier: "com.t.T.Helper" } } } as AppPackage)).toThrow(/Contents\/MacOS\/Helpr/);
+  expect(() => checkPlan(items, { ...pkg, code: { "Contents/MacOS/Helpr": { identifier: "com.t.T.Helper" } } } as AppPackage, owners)).toThrow(/Contents\/MacOS\/Helpr/);
   const twice = [{ path: "Contents/MacOS/PowerHelper", kind: "file" as const, bundleId: null }, { path: "Contents/Helpers/PowerHelper", kind: "file" as const, bundleId: null }, items[1]!];
-  expect(() => checkPlan(twice, { ...pkg, code: {} } as AppPackage)).toThrow(/com.t.T.PowerHelper/);
-  expect(checkPlan(items, pkg)).toEqual(["com.t.T.Helper", "com.t.T"]);
+  expect(() => checkPlan(twice, { ...pkg, code: {} } as AppPackage, owners)).toThrow(/com.t.T.PowerHelper/);
+  expect(checkPlan(items, pkg, owners)).toEqual(["com.t.T.Helper", "com.t.T"]);
 });

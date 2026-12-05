@@ -127,6 +127,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
   const release: ProjectStep = (() => {
     const step = (state: ProjectStep["state"], label: string): ProjectStep => ({ id: "release", state, label });
     if (r.draft?.note) return step("attention", `Fix the draft ${r.draft.tag}`);
+    if (r.draft?.waiting?.length) return step("wait", `${r.draft.tag} waits for ${r.draft.waiting.join(" and ")}`);
     if (r.draft) return step("wait", `The hub publishes ${r.draft.tag} next`);
     if (r.head?.skip && (!r.atHead || tagged)) return step("open", `Push a commit without ${r.head.skip}`);
     if (tagged) return step("wait", `Tagged ${r.highest}; awaiting draft`);

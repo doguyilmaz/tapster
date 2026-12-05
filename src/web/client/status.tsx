@@ -16,7 +16,10 @@ const when = (iso: string) => {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
 
-const q = (s: ProjectStatus) => `hub=${encodeURIComponent(hubName.value ?? "")}&repo=${encodeURIComponent(s.repo)}`;
+const q = (s: ProjectStatus) => `hub=${encodeURIComponent(hubName.value ?? "")}&repo=${encodeURIComponent(s.repo)}&name=${encodeURIComponent(s.name)}`;
+
+// A repository that publishes several packages shows each by its package name too.
+export const projectTitle = (s: Pick<ProjectStatus, "repo" | "name" | "shares">) => (s.shares?.length ? `${s.repo} · ${s.name}` : s.repo);
 
 export function StatusBadge({ s }: { s: ProjectStatus }) {
   const next = projectNext(s);
@@ -41,11 +44,11 @@ export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectS
         const updates = projectUpdates(s);
         const id = `project-updates-${s.name}`;
         return (
-          <div class="item project-item" key={s.repo}>
+          <div class="item project-item" key={`${s.repo} ${s.name}`}>
             <button type="button" class="link" onClick={() => onOpen(s)} aria-describedby={updates.length ? id : undefined}>
               <span class="project-name">
                 {updates.length > 0 && <span class="project-change-dot" aria-hidden="true" />}
-                <span class="name">{s.repo}</span>
+                <span class="name">{projectTitle(s)}</span>
               </span>
               <span class="path">{path ? tilde(path) : "No clone on this computer"}</span>
             </button>
@@ -54,7 +57,7 @@ export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectS
               <ReleaseModeBadge s={s} />
               <UpdateBadges s={s} />
               <StatusBadge s={s} />
-              {onSettings && <button type="button" class="btn secondary small" onClick={() => onSettings(s)} disabled={!path} title={path ? undefined : "Add this project’s clone folder in Projects to edit release settings"} aria-label={`Release settings for ${s.repo}`}>Release settings</button>}
+              {onSettings && <button type="button" class="btn secondary small" onClick={() => onSettings(s)} disabled={!path} title={path ? undefined : "Add this project’s clone folder in Projects to edit release settings"} aria-label={`Release settings for ${projectTitle(s)}`}>Release settings</button>}
             </span>
           </div>
         );
@@ -110,7 +113,7 @@ function AppStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectStatu
     setArmed(false);
     try {
       if (s.app.how === "key") {
-        const next = await statusOf(s.repo);
+        const next = await statusOf(s.repo, s.name);
         if (next) onStatus(next);
         return;
       }
@@ -149,7 +152,7 @@ function AppStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectStatu
           const v = await get<ReachView>(`/api/projects/reach?${q(s)}`);
           setLive({ running: v.running, run: v.run });
           if (!v.running && (asked === null || (v.since && Date.parse(v.since) >= from - 15_000))) {
-            const next = await statusOf(s.repo);
+            const next = await statusOf(s.repo, s.name);
             if (next) onStatus(next);
             setLive(null);
             if (asked !== null || !next?.app.running) {
@@ -233,7 +236,7 @@ function EntryStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSta
     try {
       await post("/api/projects/merge", { hub: hubName.value, name: s.name, repo: s.repo, entry: p.entry, sha: p.head });
       say("ok", `Merged the hub entry of ${s.name}.`);
-      const next = await statusOf(s.repo);
+      const next = await statusOf(s.repo, s.name);
       if (next) onStatus(next);
     } catch (e) {
       setProblem(problemOf(e));
@@ -259,7 +262,7 @@ function EntryStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSta
       <Problem problem={problem} />
       <div class="row">
         {p && (
-          <Busy busy={busy} holds={ofProject(s.repo, (p) => p.entry)} class="btn primary small" onClick={merge}>
+          <Busy busy={busy} holds={ofProject(s, (p) => p.entry)} class="btn primary small" onClick={merge}>
             {!busy && <Icon name="pr" />}
             Merge the hub entry
           </Busy>
@@ -291,7 +294,7 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
           }
           const failed = v.run?.status === "completed" && v.run.conclusion !== "success" && !v.draft && !v.published;
           if (v.published || v.draft?.note || failed) {
-            const next = await statusOf(s.repo).catch(() => null);
+            const next = await statusOf(s.repo, s.name).catch(() => null);
             if (next) onStatus(next);
             return;
           }
@@ -389,7 +392,7 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
     try {
       await post("/api/projects/release", { hub: hubName.value, repo: s.repo, tag, sha: head.sha });
       setStarted(tag);
-      void statusOf(s.repo).then((fresh) => fresh && onStatus(fresh), () => undefined);
+      void statusOf(s.repo, s.name).then((fresh) => fresh && onStatus(fresh), () => undefined);
       say("ok", `Tagged ${tag} on ${s.repo}.`);
     } catch (e) {
       setProblem(problemOf(e));
@@ -435,7 +438,7 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
       </p>
       <Problem problem={problem} />
       <div class="row">
-        <Busy busy={busy} holds={ofProject(s.repo, (p) => p.release)} class="btn primary" onClick={release} disabled={Boolean(bad)}>
+        <Busy busy={busy} holds={ofProject(s, (p) => p.release)} class="btn primary" onClick={release} disabled={Boolean(bad)}>
           <Icon name="play" />
           Release {tag || "a version"}
         </Busy>
@@ -458,7 +461,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
   const refresh = async () => {
     setBusy(true);
     try {
-      const next = await statusOf(s.repo);
+      const next = await statusOf(s.repo, s.name);
       if (next) onStatus(next);
     } catch (e) {
       say("error", problemOf(e).reason);
@@ -552,7 +555,9 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
               </Note>
             ) : (
               <span class="muted">
-                {r.draft.tag} waits as a draft; the hub publishes it on its next run.{" "}
+                {r.draft.waiting?.length
+                  ? `${r.draft.tag} waits as a draft for the files of ${r.draft.waiting.join(" and ")}: the packages of ${s.repo} share its releases, so the hub publishes the draft once it carries all of them.`
+                  : `${r.draft.tag} waits as a draft; the hub publishes it on its next run.`}{" "}
                 <a href={r.draft.url} target="_blank" rel="noopener noreferrer">
                   Open the draft
                 </a>
@@ -569,6 +574,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           ) : (
             <span class="muted">No release yet.</span>
           )}
+          {s.shares?.length ? <span class="muted">{s.repo} also publishes {s.shares.join(" and ")}. They share its releases: one tag releases all of them and every release carries the files of each.</span> : null}
           <ReleaseBox s={s} onStatus={onStatus} />
         </Step>
         {s.secrets.names.length > 0 && s.secrets.published && (
