@@ -152,8 +152,10 @@ jobs:
     permissions: { contents: read }
     outputs:
       changed: ${{ steps.build.outputs.changed }}
+      commit: ${{ steps.hub.outputs.commit }}
     steps:
       - name: Check out the hub
+        id: hub
         uses: actions/checkout@__CHECKOUT_SHA__ # __CHECKOUT_TAG__
         with: { persist-credentials: false, ref: main }
       - name: Build the Linux packages
@@ -173,9 +175,9 @@ jobs:
     steps:
       - name: Install the signing tools from Ubuntu
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends apt-utils rpm createrepo-c dpkg gnupg
-      - name: Check out the hub
+      - name: Check out the hub as linux-build saw it
         uses: actions/checkout@__CHECKOUT_SHA__ # __CHECKOUT_TAG__
-        with: { persist-credentials: false, ref: main }
+        with: { persist-credentials: false, ref: "${{ needs.linux-build.outputs.commit }}" }
       - name: Download the Linux files
         uses: actions/download-artifact@__DOWNLOAD_SHA__ # __DOWNLOAD_TAG__
         with: { name: linux-unsigned, path: "${{ runner.temp }}/tapster-linux" }

@@ -47,6 +47,15 @@ test("a check that fails before writing outputs runs no later job", () => {
   expect(linux.if).not.toContain("needs.check.result");
 });
 
+test("linux-sign checks the packages against the hub commit linux-build built them from", () => {
+  type Job = { outputs: Record<string, string>; steps: (Step & { id?: string })[] };
+  const build = flow.jobs["linux-build"] as unknown as Job;
+  const sign = flow.jobs["linux-sign"] as unknown as Job;
+  const checkout = (j: Job) => j.steps.find((s) => (s.uses ?? "").startsWith("actions/checkout@"))!;
+  expect(build.outputs.commit).toBe(`\${{ steps.${checkout(build).id}.outputs.commit }}`);
+  expect(checkout(sign).with!.ref).toBe("${{ needs.linux-build.outputs.commit }}");
+});
+
 test("check gets a read-only token to see who changed the hub and whether its health issue is open", () => {
   const check = flow.jobs.check as unknown as { permissions: Record<string, string>; outputs: Record<string, string>; steps: { id?: string; env?: Record<string, string> }[] };
   expect(check.permissions).toEqual({ contents: "read", issues: "read" });
