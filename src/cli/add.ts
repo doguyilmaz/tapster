@@ -10,7 +10,7 @@ import { entryText, entryWithCertificate } from "../hubentry";
 import { CERT_LABEL } from "../certificates";
 import { changeText } from "../web/steps";
 import { openPull } from "../web/api/entry";
-import { BUNDLE_ID, NAME } from "../config";
+import { BUNDLE_ID, NAME, appName } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { readGit } from "../clone";
 import { run, runPath } from "../run";
@@ -27,7 +27,8 @@ import { removeTemp, tempDir } from "./temp";
 import { highestTag, nextTag, releasableParent, tagCommand } from "../web/status";
 import { headOf, releaseTriggers, withParentTag } from "../web/api/status";
 import { type HubEntry, YAML_OUT, appInstallUrl, autoTagSteps, goreleaserCask, hasHomebrew, keepStyle, binName, bunEntry, descriptionNote, entryExtras, goEntry, hubEntries, hubFacts, hubName, installSentence, proposeEntry, proposeUpdate, releaseEntry, releaseSecrets, repoTags, tagRefs, withoutMac } from "./hubpr";
-import { ask } from "./prompt";
+import { ask, askYes } from "./prompt";
+import { sparkleKeyFor } from "./init";
 import { mustRead, readRegular, readSmall, writeInside } from "./paths";
 import { AUTO_FILE, autoMode, autoWorkflow, checkAutoReleaseWorkflow, type AutoMode } from "./auto";
 
@@ -159,8 +160,14 @@ export function bunWorkflow(name: string, entry: string, pins: Pins, mac = true)
     .replace("__RING__\n", `${ringStep(6)}\n`);
 }
 
-// guessed: read from a build manifest that names neither the bundle id nor the feed.
-export type FoundApp = { name: string; bundleId: string | null; feed: string; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null; guessed?: boolean };
+// guessed: read from a build manifest that names neither the bundle id nor the feed. keyStored: its Sparkle key is in the hub.
+export type FoundApp = { name: string; bundleId: string | null; feed: string; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null; guessed?: boolean; keyStored?: boolean };
+
+// Completes what the clone does not say about an app, such as by asking the user.
+export type Fill = (app: FoundApp, name: string) => Promise<FoundApp>;
+const asFound: Fill = async (app) => app;
+
+export const sparkleLabel = (name: string) => name.replace(/[^a-z0-9]/g, "");
 
 export const SKIP = new Set([".git", ".build", "build", "dist", "DerivedData", "node_modules", "Pods", "Carthage"]);
 
@@ -305,7 +312,7 @@ export function appEntry(name: string, repo: string, found: FoundApp): string {
     "    dmg:",
     `      name: "${files}-{version}.dmg"`,
     "    sparkle:",
-    `      key: ${name.replace(/[^a-z0-9]/g, "")}`,
+    `      key: ${sparkleLabel(name)}`,
     ...(app.feed === "appcast.xml" ? [] : [`      feed: ${app.feed}`]),
     `      public_key: "${app.publicKey ?? "<SUPublicEDKey>"}"`,
   ];
@@ -427,11 +434,18 @@ export function shareSteps(flow: string, app: string, stem: string): string {
   ].join("\n");
 }
 
+function appNotes(name: string, app: FoundApp): string[] {
+  const notes = ["- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag"];
+  if (app.keyStored) notes.push(`- the hub holds the Sparkle key ${sparkleLabel(name)}; put its public key in the app as SUPublicEDKey`);
+  else notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${sparkleLabel(name)} (add --new to create one)`);
+  return notes;
+}
+
 // A new package of a repository the hub lists already rides on the releases the repository's workflow makes; tapster
 // writes no workflow over that one and says what it must add instead.
-async function prepareSibling(dir: string, repo: string, name: string, s: Sibling, mac: boolean, opts: AddOptions, write: Write): Promise<Prepared> {
+async function prepareSibling(dir: string, repo: string, name: string, s: Sibling, mac: boolean, opts: AddOptions, write: Write, fill: Fill): Promise<Prepared> {
   if (!mac) throw new TapsterError("the hub has no Apple credentials, which a Mac app needs", "Run tapster init --rotate certificate and tapster init --rotate notary in the hub clone, then tapster add again.");
-  const { app } = s;
+  const app = { ...(await fill(s.app, name)), at: s.app.at };
   const file = appFile(app);
   const stem = appStem(app);
   const flow = `.github/workflows/${s.workflow}`;
@@ -449,17 +463,16 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
     if (!app.build) notes.push("- set the build command in that file; the build must sign the app ad hoc");
     files.push(flow);
   }
-  if (app.guessed) notes.push(`- ${app.at}/Package.swift names neither the bundle id nor the Sparkle feed; fill in bundle_id, public_key and, unless the app reads appcast.xml, sparkle.feed in the entry`);
-  notes.push("- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag");
-  notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${name.replace(/[^a-z0-9]/g, "")} (add --new to create one)`);
+  if (app.guessed && (!app.bundleId || !app.publicKey)) notes.push(`- ${app.at}/Package.swift names neither the bundle id nor the Sparkle feed; fill in bundle_id, public_key and, unless the app reads appcast.xml, sparkle.feed in the entry`);
+  notes.push(...appNotes(name, app));
   const entry = `${appEntry(name, repo, app)}${s.workflow === "release.yml" ? "" : `\n    workflow: ${s.workflow}`}`;
   return { kind: "app", entry, reason: null, notes, goreleaser: null, files, appDir: join(dir, app.at), flow };
 }
 
-export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), branch?: string, sibling: Sibling | null = null): Promise<Prepared> {
+export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), branch?: string, sibling: Sibling | null = null, fill: Fill = asFound): Promise<Prepared> {
   const writes = new Map<string, string>();
   const record: Write = async (rel, content) => void writes.set(rel, content);
-  const prepared = sibling ? await prepareSibling(dir, repo, name, sibling, mac || Boolean(opts.certificate), opts, record) : await prepareRelease(dir, repo, name, opts, mac || Boolean(opts.certificate), record);
+  const prepared = sibling ? await prepareSibling(dir, repo, name, sibling, mac || Boolean(opts.certificate), opts, record, fill) : await prepareRelease(dir, repo, name, opts, mac || Boolean(opts.certificate), record, fill);
   if (opts.auto) {
     if (!branch) throw new TapsterError("the default branch is needed for automatic releases", "Read the repository's default branch from GitHub first.");
     const release = writes.get(`.github/workflows/${opts.workflow}`) ?? writes.get(".github/workflows/release.yml") ?? (sibling ? readSmall(join(dir, ".github/workflows", sibling.workflow)) : null);
@@ -475,16 +488,16 @@ export async function prepare(dir: string, repo: string, name: string, opts: Add
   return prepared;
 }
 
-async function prepareRelease(dir: string, repo: string, name: string, opts: AddOptions, mac: boolean, write: Write): Promise<Prepared> {
-  const app = findApp(dir);
-  if (app && !mac) throw new TapsterError("the hub has no Apple credentials, which a Mac app needs", "Run tapster init --rotate certificate and tapster init --rotate notary in the hub clone, then tapster add again.");
-  if (app) {
+async function prepareRelease(dir: string, repo: string, name: string, opts: AddOptions, mac: boolean, write: Write, fill: Fill): Promise<Prepared> {
+  const found = findApp(dir);
+  if (found && !mac) throw new TapsterError("the hub has no Apple credentials, which a Mac app needs", "Run tapster init --rotate certificate and tapster init --rotate notary in the hub clone, then tapster add again.");
+  if (found) {
+    const app = await fill(found, name);
     const build = app.build ?? `echo "Set the build command in .github/workflows/release.yml" && exit 1`;
     const appPath = app.appPath ?? `build/${app.name}.app`;
     const notes = [await writeTemplate(dir, "release.yml", appWorkflow({ build, appPath, runner: "macos-15", carry: [] }, pinsJson), opts.force, write)];
     if (!app.build || !app.appPath) notes.push("- set the build command and the app path in that file; the build must sign the app ad hoc");
-    notes.push("- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag");
-    notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${name.replace(/[^a-z0-9]/g, "")} (add --new to create one)`);
+    notes.push(...appNotes(name, app));
     return { kind: "app", entry: appEntry(name, repo, app), reason: null, notes, goreleaser: null, files: [".github/workflows/release.yml"] };
   }
   const goreleaser = [".goreleaser.yaml", ".goreleaser.yml"].find((f) => existsSync(join(dir, f)));
@@ -641,13 +654,13 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
 
 export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"] };
 
-export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void): Promise<Added> {
+export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound): Promise<Added> {
   const { slug } = facts;
   const { name, existing, sibling } = addTarget(dir, repo, await hubEntries(gh, hub));
   if (existing && opts.certificate) throw new TapsterError(`${name} already has a hub entry`, "Change its signing certificate under Configuration in tapster setup, or edit its hub entry. Release settings do not change an existing entry's certificate.");
   const apple = facts.apple || Boolean(opts.certificate || existing?.certificate);
   const project = await gh.getRepo(repo);
-  const prepared = await prepare(dir, repo, name, opts, apple, undefined, project.default_branch, sibling);
+  const prepared = await prepare(dir, repo, name, opts, apple, undefined, project.default_branch, sibling, existing ? asFound : fill);
   for (const n of prepared.notes) say(n);
   if (opts.autoTag) say(await setupAutoTag(gh, repo, project.default_branch));
   say(await protectProject(gh, repo, opts.autoTag, opts.dependabot));
@@ -730,9 +743,41 @@ export async function add(args: string[]): Promise<void> {
   const { hub, remember } = await resolveHub(dir, opts.hub);
   const facts = await hubFacts(gh, hub);
   await remember();
-  await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line));
+  await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound);
   const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup, under Projects.");
   console.log(`\nReview the changes with git diff, then commit and push them.\n${hint}`);
+}
+
+// Asks for what a script-built app's clone does not say, and offers to make the app's Sparkle key.
+function askApp(gh: GitHub, hub: string): Fill {
+  return async (found, name) => {
+    let app = found;
+    if (app.guessed) {
+      for (;;) {
+        const file = (await ask(`File name of the app [${appFile(app)}.app]: `)).replace(/\.app$/, "");
+        if (!file) break;
+        if (appName(`${file}.app`)) {
+          app = { ...app, name: file, appPath: null };
+          break;
+        }
+        console.log(`${file}.app is not a valid app name: letters, digits, spaces, dots, dashes and underscores only.`);
+      }
+      for (;;) {
+        const id = await ask("Its bundle id (CFBundleIdentifier), empty to fill it in later: ");
+        if (!id || BUNDLE_ID.test(id)) {
+          if (id) app = { ...app, bundleId: id };
+          break;
+        }
+        console.log(`${id} is not a bundle id, such as com.example.app.`);
+      }
+      app = { ...app, universal: await askYes("Does it build for both Apple silicon and Intel? [y/N] ", false) };
+    }
+    if (!app.publicKey && (await askYes(`${name} has no Sparkle key yet. Make one now? [Y/n] `))) {
+      const key = await sparkleKeyFor(gh, hub, sparkleLabel(name));
+      app = { ...app, publicKey: key.publicKey, keyStored: key.stored };
+    }
+    return app;
+  };
 }
 
 export async function releaseHint(gh: GitHub, repo: string): Promise<string> {

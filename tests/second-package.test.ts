@@ -168,3 +168,26 @@ test("a SwiftPM app with Sparkle is a new package whose bundle id and key are le
   const listed = [{ name: "aims", repo: "octo/aims", kind: "go" as const, workflow: "release.yml", protection: "on", description: null, state: "merged" as const, pr: null }, { name: "aims-usage", repo: "octo/aims", kind: "app" as const, workflow: "release.yml", protection: "on", description: null, app: { name: "Aims Usage.app", bundleIds: ["com.octo.aims.usage"], feed: "appcast.xml" }, state: "merged" as const, pr: null }];
   expect(addTarget(dir, "octo/aims", listed)).toMatchObject({ name: "aims", sibling: null });
 });
+
+test("a SwiftPM app completed by the user gets a full entry and the hub proposes it", async () => {
+  const swift = `let package = Package(\n  name: "AimsUsage",\n  products: [.executable(name: "AimsUsage", targets: ["AimsUsage"])],\n  dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")]\n)\n`;
+  const dir = await clone("swiftpm-filled", { "macos/AimsUsage/Package.swift": swift });
+  const fake = new FakeHub("octo");
+  const hub = hubWith(fake, AIMS);
+  const lines: string[] = [];
+  const asked: string[] = [];
+  const fill = async (app: Parameters<Parameters<typeof addProject>[7] & {}>[0], name: string) => {
+    asked.push(`${app.name} ${name}`);
+    return { ...app, name: "Aims Usage", bundleId: "com.octo.aims.usage", universal: true, publicKey: KEY, keyStored: true };
+  };
+  await addProject(new GitHub("t", fake.fetch, async () => {}, "user"), dir, "octo/aims", "octo/homebrew-tap", facts, addOptions([]), (l) => lines.push(l), fill);
+  expect(asked).toEqual(["AimsUsage aims-usage"]);
+  const said = lines.join("\n");
+  expect(said).not.toContain("names neither the bundle id");
+  expect(said).toContain("the hub holds the Sparkle key aimsusage");
+  expect(said).toContain('-czf "Aims-Usage-${TAG#v}.app.tar.gz" "Aims Usage.app"');
+  expect(hub.pulls.length).toBe(1);
+  const proposed = parseHub(hub.branches.get("tapster-add-aims-usage")!.get("tapster.yml")!, "octo");
+  expect(proposed.invalid).toEqual([]);
+  expect(proposed.config.packages.find((p) => p.name === "aims-usage")).toMatchObject({ app: "Aims Usage.app", bundle_id: "com.octo.aims.usage", assets: { "darwin-universal": "Aims-Usage-{version}.app.tar.gz" }, dmg: { name: "Aims-Usage-{version}.dmg" }, sparkle: { key: "aimsusage", public_key: KEY } });
+});

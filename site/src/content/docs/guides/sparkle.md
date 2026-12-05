@@ -93,8 +93,9 @@ The hub entry it proposes looks like this:
     sparkle: { key: myapp, public_key: "<SUPublicEDKey>" }
 ```
 
-If tapster could not find the bundle id or the public key, the entry holds a placeholder and is printed instead of
-proposed. Fill it in and add it to the hub's `tapster.yml` yourself. Then follow [Commit, merge and install](/tutorial/project/#2-commit-merge-and-install).
+When the app has no public key yet, `tapster add` offers to make its Sparkle key on the spot as in step 1. It puts
+the public key in the entry. If tapster still lacks the bundle id or the public key, the entry holds a placeholder and is
+printed instead of proposed. Fill it in and add it to the hub's `tapster.yml` yourself. Then follow [Commit, merge and install](/tutorial/project/#2-commit-merge-and-install).
 
 **For an app that already ships with a key**, store that key once the entry is merged and before the first tag. In
 tapster setup, open **Optional extras**: under **Sparkle keys**, click **Read it from my keychain**, paste the key it
@@ -122,8 +123,8 @@ Both packages then share the repository's releases: one tag releases both and ev
 each. tapster does not touch a release workflow that is already there. It lists what that workflow must add: build the
 app signed ad hoc, pack it as `My-App-Bar-<version>.app.tar.gz`, add its line to `checksums.txt`, attest it and ring
 the hub's doorbell once, after every file is on the draft. Until a draft carries all of them, setup shows it as waiting
-for the missing package. A SwiftPM app that writes its `Info.plist` at build time gets placeholders for the bundle id and
-the public key, which you fill in.
+for the missing package. A SwiftPM app that writes its `Info.plist` at build time does not say its name, bundle id or
+architectures in the clone, so `tapster add` asks for them.
 
 ## Nested code and entitlements
 

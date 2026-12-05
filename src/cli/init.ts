@@ -23,7 +23,7 @@ import { cleanPath, readInput } from "./paths";
 import { waitFor } from "./poll";
 import { cronFor, everyFromFlow } from "./schedule";
 import { FLOW, type HubLabels, PIN, type Schedule, hubFiles, hubLabels, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, workflowFile } from "./hubfiles";
-import { ask } from "./prompt";
+import { ask, askYes } from "./prompt";
 
 export function initSteps(have: { vars: string[]; secrets: string[] }, mac: boolean): string[] {
   const v = new Set(have.vars);
@@ -266,8 +266,8 @@ export async function storeSparkleKey(gh: GitHub, hub: string, label: string, ac
   return key.publicKey;
 }
 
-// Creates a Sparkle key in the keychain and stores it in the hub once the user keeps an offline copy. Returns its public key.
-export async function createSparkleKey(gh: GitHub, hub: string, label: string): Promise<string> {
+// Creates a Sparkle key in the keychain and stores it in the hub once the user keeps an offline copy.
+export async function createSparkleKey(gh: GitHub, hub: string, label: string): Promise<SparkleKeyFor> {
   checkLabel(label);
   const config = await mainConfig(gh, hub);
   const users = config.packages.filter(isApp).filter((p) => p.sparkle?.key === label || p.sparkle?.next_key === label);
@@ -287,16 +287,19 @@ export async function createSparkleKey(gh: GitHub, hub: string, label: string): 
   console.log(store.kind === "keychain" ? `  security find-generic-password -s https://sparkle-project.org -a ${label} -w   (macOS asks you first)` : `  secret-tool lookup service https://sparkle-project.org account ${label}`);
   if (!confirmed(await ask("Type yes once you keep an offline copy, to store the key in the hub: "))) {
     console.log(`Not stored in the hub yet. Once you keep a copy, run tapster init --sparkle ${label} --account ${label}.`);
-    return key.publicKey;
+    return { publicKey: key.publicKey, stored: false };
   }
   await storeSparkle(gh, hub, label, key.seed);
-  return key.publicKey;
+  return { publicKey: key.publicKey, stored: true };
 }
 
-// The public key of the Sparkle key label: the keychain's when it has one, otherwise a new one.
-export async function sparkleKeyFor(gh: GitHub, hub: string, label: string): Promise<string> {
+export type SparkleKeyFor = { publicKey: string; stored: boolean };
+
+// The Sparkle key label: the keychain's when it has one, otherwise a new one.
+export async function sparkleKeyFor(gh: GitHub, hub: string, label: string): Promise<SparkleKeyFor> {
   const store = requireStore("the Sparkle key");
-  return (await store.exists(sparkleRef(label))) ? storeSparkleKey(gh, hub, label, label) : createSparkleKey(gh, hub, label);
+  if (await store.exists(sparkleRef(label))) return { publicKey: await storeSparkleKey(gh, hub, label, label), stored: true };
+  return createSparkleKey(gh, hub, label);
 }
 
 // Stores the certificate of the packages with certificate: <label> (or with notaryOnly only its team's notary key)
@@ -389,11 +392,6 @@ async function writeFiles(gh: GitHub, dir: string, hub: string, flag: string | n
     console.log(f.path === FLOW ? `wrote ${FLOW} from the template, ${plan.change}; hand edits in it are replaced` : `wrote ${f.path}`);
   }
   for (const n of plan.notes) console.log(n);
-}
-
-async function askYes(question: string): Promise<boolean> {
-  const answer = (await ask(question)).toLowerCase();
-  return answer === "" || answer === "y" || answer === "yes";
 }
 
 async function hubState(gh: GitHub, hub: string): Promise<{ vars: string[]; secrets: string[]; private: boolean }> {
