@@ -5,7 +5,7 @@ import { useGhWrite } from "../src/cli/gh";
 import { GitHub } from "../src/github";
 import { withNote } from "../src/draftnote";
 import type { AddView, DiffView, FollowView, InspectView, ProjectStatus, ReachView, StatusView } from "../src/web/contract";
-import { setupProblems } from "../src/web/api/status";
+import { type SharedRelease, setupProblems } from "../src/web/api/status";
 import { type HubCheck, reachFromCheck } from "../src/web/api/reach";
 import { reachNote, readReachNote } from "../src/reachnote";
 import { adaptGoreleaser, adaptReleaseWorkflow, bunWorkflow } from "../src/cli/add";
@@ -93,6 +93,16 @@ test("tapster's release setup is read from the files: drafts, attestation and no
   expect(setupProblems({ kind: "go", branch: "main", workflowName: "release.yml", goreleaser: adaptGoreleaser(go).text, workflow: adaptReleaseWorkflow(flow, attest.sha, attest.tag).text })).toEqual([]);
   expect(setupProblems({ kind: "bun", branch: "main", workflowName: "release.yml", goreleaser: null, workflow: bunWorkflow("t", "cli.ts", pins) })).toEqual([]);
   expect(setupProblems({ kind: "go", branch: "trunk", workflowName: "ship.yml", goreleaser: null, workflow: null })).toEqual(["there is no .goreleaser.yaml on trunk", "there is no .github/workflows/ship.yml on trunk"]);
+});
+
+test("an app riding on a Go package's release leaves the draft to GoReleaser and needs only its own archive packed", () => {
+  const attest = pins["actions/attest-build-provenance"];
+  const flow = `jobs:\n  app:\n    steps:\n      - run: tar -czf "dist/Aims-Usage-$version.app.tar.gz" app\n      - uses: actions/attest-build-provenance@${attest.sha}\n      - run: scripts/attach-app-release.sh "$TAG"\n`;
+  const app = (shared?: SharedRelease) => setupProblems({ kind: "app", branch: "main", workflowName: "release.yml", goreleaser: null, workflow: flow, shared });
+  expect(app()).toEqual(["the workflow publishes releases instead of opening drafts"]);
+  expect(app({ draftedBy: "aims", stems: ["Aims-Usage-"] })).toEqual([]);
+  expect(app({ draftedBy: null, stems: ["Aims-Usage-"] })).toEqual(["the workflow publishes releases instead of opening drafts"]);
+  expect(app({ draftedBy: "aims", stems: ["Other-"] })).toEqual(["the workflow does not pack Other-{version}"]);
 });
 
 test("aims' status comes from GitHub: each fact done or the next step", async () => {

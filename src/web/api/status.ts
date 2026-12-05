@@ -4,7 +4,7 @@ import { noteIn } from "../../draftnote";
 import { GitHubError, TapsterError } from "../../errors";
 import { type GitHub, type Release as GitHubRelease, type Repo, early, limited } from "../../github";
 import { readHubFile } from "../../hubcommit";
-import { type PackageConfig, parseHub, waitingSiblings } from "../../config";
+import { type PackageConfig, parseHub, siblings, waitingSiblings } from "../../config";
 import { protectionProblems } from "../../rulesets";
 import { TAG, compareSemver, parseTag } from "../../semver";
 import type { State } from "../../state";
@@ -67,7 +67,11 @@ export function releaseTriggers(workflow: string): string[] {
   return out;
 }
 
-export function setupProblems(o: { kind: string; branch: string; workflowName: string; goreleaser: string | null; workflow: string | null }): string[] {
+// shared: the package shares its repository's releases. draftedBy names a Go package of that repository whose GoReleaser
+// opens the draft. stems are the starts of the package's own archive names; its workflow must pack them.
+export type SharedRelease = { draftedBy: string | null; stems: string[] };
+
+export function setupProblems(o: { kind: string; branch: string; workflowName: string; goreleaser: string | null; workflow: string | null; shared?: SharedRelease }): string[] {
   const out: string[] = [];
   if (o.kind === "go") {
     let cfg: Record<string, unknown> | null = null;
@@ -84,7 +88,8 @@ export function setupProblems(o: { kind: string; branch: string; workflowName: s
     }
   }
   if (o.workflow === null) return [...out, `there is no .github/workflows/${o.workflowName} on ${o.branch}`];
-  if (o.kind !== "go" && !/--draft\b/.test(o.workflow)) out.push("the workflow publishes releases instead of opening drafts");
+  if (o.kind !== "go" && !o.shared?.draftedBy && !/--draft\b/.test(o.workflow)) out.push("the workflow publishes releases instead of opening drafts");
+  for (const stem of o.kind === "go" ? [] : (o.shared?.stems ?? [])) if (!o.workflow.includes(stem)) out.push(`the workflow does not pack ${stem}{version}`);
   if (!o.workflow.includes("actions/attest-build-provenance@")) out.push("the workflow does not attest the archives");
   const secrets = [...new Set(o.workflow.match(/\b(?:MACOS|HOMEBREW_TAP)_[A-Z0-9_]+/g) ?? [])];
   if (secrets.length) out.push(`the workflow still uses ${secrets.join(", ")}`);
@@ -223,7 +228,9 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const pkg = packages.find((p) => p.name === e.name && p.repo.toLowerCase() === e.repo.toLowerCase());
   const waiting = draft && pkg ? waitingSiblings(pkg, packages, draft.tag_name.slice(1), draft.assets.map((a) => a.name)) : [];
   const published = state.packages[e.name] ?? [];
-  const setup = setupProblems({ kind: e.kind, branch, workflowName: e.workflow, goreleaser, workflow });
+  const others = pkg ? siblings(pkg, packages) : [];
+  const shared = pkg && others.length ? { draftedBy: others.find((q) => q.kind === "go")?.name ?? null, stems: Object.values(pkg.assets).map((n) => n.split("{version}")[0]!) } : undefined;
+  const setup = setupProblems({ kind: e.kind, branch, workflowName: e.workflow, goreleaser, workflow, shared });
   return {
     name: e.name,
     repo: e.repo,
