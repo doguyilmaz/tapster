@@ -45,14 +45,14 @@ function setupWith(o: { where?: Where; answers?: Record<string, Ran>; mode?: "on
 
 const latestCalls = (fake: FakeHub) => fake.calls.filter((c) => c === "GET /repos/doguyilmaz/tapster/releases/latest").length;
 
-test("the page learns the latest tapster release once per six hours", async () => {
+test("the page learns the latest tapster release at most every ten minutes", async () => {
   const { call, fake, s } = setupWith({ mode: "once" });
   const first = (await call("GET", "/api/tapster")).data as unknown as TapsterView;
   expect(first).toEqual({ running: "0.0.0-dev", latest: "1.7.5", update: "command", command: "brew update && brew upgrade --cask tapster" });
   await call("GET", "/api/tapster");
   expect(latestCalls(fake)).toBe(1);
   const memo = s.memo.get("tapster:latest") as { at: number };
-  memo.at -= 6 * 3_600_000 + 1;
+  memo.at -= 10 * 60_000 + 1;
   await call("GET", "/api/tapster");
   expect(latestCalls(fake)).toBe(2);
 });
