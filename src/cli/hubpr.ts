@@ -472,7 +472,8 @@ export async function hubEntries(gh: GitHub, hub: string, read?: { text: Promise
     const name = /^tapster-add-([a-z0-9][a-z0-9-]*)$/.exec(p.head?.ref ?? "")?.[1];
     if (!name || out.some((e) => e.name === name)) continue;
     const found = entriesIn(await readHubFile(gh, hub, "tapster.yml", p.head.ref).catch(() => null), owner).find((e) => e.name === name);
-    if (found && !out.some((e) => e.repo.toLowerCase() === found.repo.toLowerCase())) out.push({ ...found, state: "proposed", pr: p.html_url });
+    // Packages of one repository share its releases, so a proposed entry is told apart from the listed ones by its name alone.
+    if (found) out.push({ ...found, state: "proposed", pr: p.html_url });
   }
   return out;
 }
