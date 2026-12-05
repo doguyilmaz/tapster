@@ -32,7 +32,7 @@ export const clonePaths = (list: LocalProject[]) => new Map(list.map((p) => [p.r
 
 export function targetOf(s: ProjectStatus, local: Map<string, LocalProject>, settings = false): SheetTarget {
   const c = local.get(s.repo.toLowerCase());
-  return { repo: s.repo, path: c?.path ?? null, others: c?.others ?? [], listed: true, settings };
+  return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], listed: true, settings };
 }
 
 export function Projects() {

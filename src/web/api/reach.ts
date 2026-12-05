@@ -86,8 +86,9 @@ async function reach(c: Ctx): Promise<ReachView> {
     const live = (await hubRunList(gh, hub)).find((r) => r.status !== "completed");
     if (live) return { reaches: null, how: null, at: null, since: null, reason: null, run: live.html_url, running: true };
   }
-  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase());
-  if (!entry) throw new TapsterError(`${repo} is not in ${hub}`, "Add the project to the hub first.");
+  const name = c.url.searchParams.get("name");
+  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase() && (!name || e.name === name));
+  if (!entry) throw new TapsterError(`${name ? `${name} of ${repo}` : repo} is not in ${hub}`, "Add the project to the hub first.");
   const state = stateOf(await readHubFile(gh, hub, ".tapster/state.json", "main").catch(() => null));
   return reachOf(await hubChecks(c.s, gh, hub), entry.name, entry.repo, state);
 }

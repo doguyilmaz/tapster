@@ -157,7 +157,8 @@ export type ProjectStatus = {
   app: ReachView & { installUrl: string };
   release: {
     latest: { tag: string; url: string; byHub: boolean } | null;
-    draft: { tag: string; url: string; note: string | null } | null;
+    // waiting: the other packages of the repository whose files the draft still lacks; the hub holds it for them.
+    draft: { tag: string; url: string; note: string | null; waiting?: string[] } | null;
     highest: string | null;
     next: string;
     autoTag: boolean;
@@ -170,6 +171,8 @@ export type ProjectStatus = {
   secrets: { names: string[]; published: boolean };
   unreadable: string | null;
   config?: ConfigView | null;
+  // shares: the other packages the hub publishes from the same repository; they share its releases.
+  shares?: string[];
 };
 
 // entry: this project's lines in main's tapster.yml. update: the same lines with what tapster derived from the project
@@ -185,7 +188,7 @@ export type ConfigView = {
 export type EntryCheck = { before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 3;
+export const STATUS_VIEW_VERSION = 4;
 
 export type StatusView = { projects: ProjectStatus[] };
 

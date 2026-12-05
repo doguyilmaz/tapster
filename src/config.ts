@@ -152,6 +152,12 @@ export function releaseNames(p: PackageConfig, version: string): string[] {
 }
 export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
 export const siblingNames = (p: PackageConfig, all: PackageConfig[], version: string) => new Set(siblings(p, all).flatMap((q) => releaseNames(q, version)));
+// The packages of p's repository whose archives a draft of version lacks while it holds all of p's: the hub keeps such a
+// shared draft until they are there.
+export function waitingSiblings(p: PackageConfig, all: PackageConfig[], version: string, files: string[]): string[] {
+  const has = (q: PackageConfig) => Object.values(q.assets).every((n) => files.includes(n.replaceAll("{version}", version)));
+  return has(p) ? siblings(p, all).filter((q) => !has(q)).map((q) => q.name) : [];
+}
 // A file of this version's release that `p` and another package of its repository both name; each would leave its check to the other.
 export function sharedName(p: PackageConfig, all: PackageConfig[], version: string): { name: string; other: string } | undefined {
   const mine = releaseNames(p, version);

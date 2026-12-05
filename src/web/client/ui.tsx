@@ -247,9 +247,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 // For holds: a part of one project's status.
 export const ofProject =
-  (repo: string, part: (p: ProjectStatus) => unknown) =>
+  (s: Pick<ProjectStatus, "repo" | "name">, part: (p: ProjectStatus) => unknown) =>
   (_: HubView, projects: ProjectStatus[] | null): unknown => {
-    const p = projects?.find((x) => x.repo === repo);
+    const p = projects?.find((x) => x.repo === s.repo && x.name === s.name);
     return p ? part(p) : null;
   };
 

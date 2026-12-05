@@ -8,11 +8,12 @@ import { post } from "./api";
 import { confirm } from "./confirm";
 import { hub, loadClones, loadHub, problemOf, recall, remember, say, statusCached, statusError, statuses, statusOf, tilde } from "./state";
 import { CertificateChoice, validCertificateLabel } from "./certificates";
-import { KIND, Mark, StatusCard } from "./status";
+import { KIND, Mark, StatusCard, projectTitle } from "./status";
 import { BranchSync } from "./sync";
 import { Badge, Busy, Cmd, DiffBlock, Icon, Note, Problem, Spinner, useTrap } from "./ui";
 
-export type SheetTarget = { repo: string; path: string | null; others: string[]; listed: boolean; settings?: boolean };
+// name: one package of a repository that publishes several; without it the sheet shows the repository's first.
+export type SheetTarget = { repo: string; name?: string; path: string | null; others: string[]; listed: boolean; settings?: boolean };
 
 function Frame({ title, sub, onClose, children }: { title: string; sub: ComponentChildren; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -414,7 +415,7 @@ function OtherClones({ path, others, onPick }: { path: string; others: string[];
 export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget; hubName: string; onClose: () => void }) {
   const [path, setPath] = useState(target.path);
   const [others, setOthers] = useState(target.others);
-  const listed = statuses.value?.hub === hubName ? (statuses.value.list.find((x) => x.repo.toLowerCase() === target.repo.toLowerCase()) ?? null) : null;
+  const listed = statuses.value?.hub === hubName ? (statuses.value.list.find((x) => x.repo.toLowerCase() === target.repo.toLowerCase() && (!target.name || x.name === target.name)) ?? null) : null;
   const [status, setStatus] = useState<ProjectStatus | null>(listed);
   const [waiting, setWaiting] = useState(target.listed && !listed);
   const [info, setInfo] = useState<InspectView | null>(null);
@@ -438,7 +439,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   }, [path]);
   useEffect(() => {
     if (!waiting) return;
-    statusOf(target.repo)
+    statusOf(target.repo, target.name)
       .then((s) => setStatus(s && s.entry.state !== "missing" ? s : null), (e) => setProblem(problemOf(e)))
       .finally(() => setWaiting(false));
   }, []);
@@ -454,7 +455,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     setEditing(false);
     if (path) void inspect(path);
     void loadClones().catch(() => undefined);
-    void statusOf(target.repo).then(setStatus, (e) => setProblem(problemOf(e)));
+    void statusOf(target.repo, target.name ?? info?.name).then(setStatus, (e) => setProblem(problemOf(e)));
   };
   const oneGo = async (options: AddOptionsView) => {
     if (!info) return;
@@ -495,7 +496,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   };
   const card = status && <StatusCard s={status} onStatus={setStatus} fix={fix} onSettings={info && !added ? () => setEditing(true) : undefined} />;
   return (
-    <Frame title={target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={onClose}>
+    <Frame title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={onClose}>
       {path && !info && !problem && (
         <p class="row muted" role="status">
           <Spinner /> Reading the clone and its repository

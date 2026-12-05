@@ -4,6 +4,7 @@ import { noteIn } from "../../draftnote";
 import { GitHubError, TapsterError } from "../../errors";
 import { type GitHub, type Release as GitHubRelease, type Repo, early, limited } from "../../github";
 import { readHubFile } from "../../hubcommit";
+import { type PackageConfig, parseHub, waitingSiblings } from "../../config";
 import { protectionProblems } from "../../rulesets";
 import { TAG, compareSemver, parseTag } from "../../semver";
 import type { State } from "../../state";
@@ -102,6 +103,7 @@ type Shared = {
   state: Promise<State>;
   ownerId: Promise<number>;
   checks: Promise<HubChecks>;
+  packages: Promise<PackageConfig[]>;
   failed: Promise<unknown>;
 };
 
@@ -113,7 +115,8 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const state = early(readHubFile(gh, hub, ".tapster/state.json", "main").then(stateOf));
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
-  return { gh, hub, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+  const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
+  return { gh, hub, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
 }
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
@@ -216,7 +219,9 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
         )
       : Promise.resolve(null),
   );
-  const [head, atHead, comparison, config, problems, state, facts, ownerId, checks] = await Promise.all([headP, atHeadP, comparisonP, configP, problemsP, sh.state, sh.facts, sh.ownerId, sh.checks]);
+  const [head, atHead, comparison, config, problems, state, facts, ownerId, checks, packages] = await Promise.all([headP, atHeadP, comparisonP, configP, problemsP, sh.state, sh.facts, sh.ownerId, sh.checks, sh.packages]);
+  const pkg = packages.find((p) => p.name === e.name && p.repo.toLowerCase() === e.repo.toLowerCase());
+  const waiting = draft && pkg ? waitingSiblings(pkg, packages, draft.tag_name.slice(1), draft.assets.map((a) => a.name)) : [];
   const published = state.packages[e.name] ?? [];
   const setup = setupProblems({ kind: e.kind, branch, workflowName: e.workflow, goreleaser, workflow });
   return {
@@ -231,7 +236,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     app: { ...reachOf(checks, e.name, e.repo, state), installUrl: facts?.slug ? installLink(facts.slug, ownerId, project.id) : "" },
     release: {
       latest: latest ? { tag: latest.tag_name, url: latest.html_url, byHub: published.some((p) => p.tag === latest.tag_name && p.status === "published") } : null,
-      draft: draft ? { tag: draft.tag_name, url: draft.html_url, note: noteIn(draft.body) } : null,
+      draft: draft ? { tag: draft.tag_name, url: draft.html_url, note: noteIn(draft.body), ...(waiting.length ? { waiting } : {}) } : null,
       highest,
       next: nextTag(highest),
       autoTag: auto === "daily" || auto === "push" || (auto !== "off" && keys.some((k) => k.title === "tapster tags")),
@@ -280,33 +285,48 @@ async function guessKind(gh: GitHub, repo: string, branch: string): Promise<"go"
 
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
-async function statuses(sh: Shared, list: Listed[], started = list.map((e) => begin(sh.gh, e.repo))): Promise<StatusView> {
+// all: every entry of the hub, so a package names the others its repository publishes.
+// The packages of one repository share its first reads.
+const begun = (gh: GitHub, list: Listed[]): Start[] => {
+  const by = new Map<string, Start>();
+  return list.map((e) => by.get(e.repo.toLowerCase()) ?? by.set(e.repo.toLowerCase(), begin(gh, e.repo)).get(e.repo.toLowerCase())!);
+};
+
+async function statuses(sh: Shared, list: Listed[], started = begun(sh.gh, list), all: Listed[] = list): Promise<StatusView> {
   const [, projects] = await Promise.all([sh.failed, Promise.all(list.map((e, i) => statusOrReason(sh, e, started[i]!)))]);
-  return { projects };
+  return {
+    projects: projects.map((p) => {
+      const shares = all.filter((o) => o.name !== p.name && o.repo.toLowerCase() === p.repo.toLowerCase()).map((o) => o.name);
+      return shares.length ? { ...p, shares } : p;
+    }),
+  };
 }
 
 async function status(c: Ctx): Promise<StatusView> {
   const { gh: direct, login } = await me(c.s);
   const hub = checkHub(c.url.searchParams.get("hub"), login);
   const only = c.url.searchParams.get("repo");
+  const name = c.url.searchParams.get("name");
   if (only !== null && (!REPO.test(only) || only.split("/")[0]!.toLowerCase() !== login.toLowerCase())) throw new TapsterError(`${only} is not one of your repositories`, "Reload the page and try again.");
   const gh = limited(direct, 8);
   const sh = shared(c.s, gh, hub, login);
   const entries = await hubEntries(gh, hub, { text: sh.hubText, pulls: sh.pulls });
-  if (only === null) return statuses(sh, entries);
-  const found = entries.find((e) => e.repo.toLowerCase() === only.toLowerCase());
-  if (found) return statuses(sh, [found]);
-  const name = only.split("/")[1]!.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+  if (only === null) return statuses(sh, entries, begun(gh, entries), entries);
+  // Every package of the repository, each with its own state; name narrows the answer to one of them.
+  const found = entries.filter((e) => e.repo.toLowerCase() === only.toLowerCase());
+  const named = found.filter((e) => name === null || e.name === name);
+  if (named.length) return statuses(sh, named, begun(gh, named), entries);
   const project = early(gh.getRepo(only));
   const kind = await guessKind(gh, only, (await project).default_branch);
-  return statuses(sh, [{ name, repo: only, kind, workflow: "release.yml", protection: "on", description: null, state: "missing", pr: null }], [begin(gh, only, project)]);
+  return statuses(sh, [{ name: only.split("/")[1]!.toLowerCase().replace(/[^a-z0-9-]/g, "-"), repo: only, kind, workflow: "release.yml", protection: "on", description: null, state: "missing", pr: null }], [begin(gh, only, project)], entries);
 }
 
 const releaseBody = z.object({ hub: z.string(), repo: z.string().regex(REPO), tag: z.string().max(100), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
 
-async function hubProject(gh: GitHub, hub: string, repo: string): Promise<HubEntry> {
-  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase());
-  if (!entry) throw new TapsterError(`${repo} is not in ${hub}`, "Add the project to the hub first.");
+// name: one package of the repository; without it, the first the hub lists, as tags and the doorbell serve them all.
+export async function hubProject(gh: GitHub, hub: string, repo: string, name?: string | null): Promise<HubEntry> {
+  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase() && (!name || e.name === name));
+  if (!entry) throw new TapsterError(`${name ? `${name} of ${repo}` : repo} is not in ${hub}`, "Add the project to the hub first.");
   return entry;
 }
 
@@ -345,7 +365,7 @@ async function follow(c: Ctx): Promise<FollowView> {
   const hub = checkHub(c.url.searchParams.get("hub"), login);
   const tag = c.url.searchParams.get("tag") ?? "";
   if (!TAG.test(tag)) throw new TapsterError(`${tag} is not a version tag`, "Reload the page and try again.");
-  const entry = await hubProject(gh, hub, c.url.searchParams.get("repo") ?? "");
+  const entry = await hubProject(gh, hub, c.url.searchParams.get("repo") ?? "", c.url.searchParams.get("name"));
   const [runs, releases, stateText, hubRuns] = await Promise.all([
     gh.json<{ workflow_runs: { status: string; conclusion: string | null; html_url: string }[] }>("GET", `/repos/${entry.repo}/actions/runs?event=push&branch=${encodeURIComponent(tag)}&per_page=5`).catch(() => ({ workflow_runs: [] })),
     gh.json<Release[]>("GET", `/repos/${entry.repo}/releases?per_page=30`).catch(() => []),
