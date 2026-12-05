@@ -15,9 +15,9 @@ import { convertManifest, permissionLines } from "../../cli/appflow";
 import { doctorChecks, hubRulesetCheck, policyCheck } from "../../cli/doctor";
 import { installLink } from "../../cli/hubpr";
 import { appInstallation, appManifest, storeApp } from "../../cli/hubapp";
-import { FLOW, PIN, hubFiles, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, starterFiles } from "../../cli/hubfiles";
-import { certificateLabel, keyPins } from "../../cli/init";
-import { deleteEnvSecret, hubEnv, setEnvSecret } from "../../cli/gh";
+import { FLOW, PIN, hubFiles, patchCertificateEnv, pinState, sparkleLabels, starterFiles } from "../../cli/hubfiles";
+import { certificateLabel, keyPins, storeSparkleSecret } from "../../cli/init";
+import { deleteEnvSecret, hubEnv } from "../../cli/gh";
 import { decodeSparkleKey } from "../../sparkle-key";
 import { protectHub } from "../../cli/init";
 import { everyFromFlow } from "../../cli/schedule";
@@ -536,19 +536,12 @@ async function sparkleRead(c: Ctx) {
 
 async function sparkleStore(c: Ctx) {
   const body = await readJson(c.req, z.object({ hub: z.string(), label: z.string().regex(/^[a-z0-9]{1,40}$/), pasted: z.string().max(400) }).strict());
-  const { gh, hub, login } = await hubFrom(c, body.hub);
+  const { gh, hub } = await hubFrom(c, body.hub);
   const held = c.s.sparkle.get(`${hub} ${body.label}`);
   if (!held || Date.now() - held.at > 30 * 60_000) throw new TapsterError("read the key from your keychain first", "Click Read it from my keychain again.");
   if (body.pasted.trim() !== held.seed) throw new TapsterError("that is not the key shown above", "Paste the key itself, so the copy your password manager keeps is the right one.");
-  const config = await sparkleConfig(gh, hub, body.label);
-  await lockedEnvironment(gh, hub);
-  await checkedMain(gh, hub, login);
-  await setEnvSecret(hub, `SPARKLE_KEY_${body.label.toUpperCase()}`, held.seed);
-  const result = await writeMain(gh, hub, login, async (_, read) => {
-    const flow = await read(FLOW);
-    const next = flow === null ? null : patchSparkleEnv(flow, sparkleLabels(config));
-    return { message: `Pass the Sparkle key ${body.label} to the hub workflow`, files: next === null || next === flow ? [] : [{ path: FLOW, content: next }] };
-  });
+  await sparkleConfig(gh, hub, body.label);
+  const result = await storeSparkleSecret(gh, hub, body.label, held.seed);
   c.s.sparkle.delete(`${hub} ${body.label}`);
   return { stored: true, workflow: result };
 }

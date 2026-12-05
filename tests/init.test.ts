@@ -66,7 +66,7 @@ test("a stored Sparkle key must match every package that pins it", () => {
   expect(keyPins(apps, "shared", K1)).toEqual(["a", "b"]);
   expect(keyPins(apps, "newer", K2)).toEqual(["b"]);
   expect(() => keyPins(apps, "shared", K2)).toThrow(/a pins/);
-  expect(() => keyPins(apps, "other", K1)).toThrow(/no package/);
+  expect(keyPins(apps, "other", K1)).toEqual([]);
 });
 
 test("init --certificate takes one valid label and an optional --notary", () => {

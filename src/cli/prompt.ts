@@ -15,3 +15,9 @@ export function ask(question: string, hidden = false): Promise<string> {
     });
   });
 }
+
+// An empty answer takes yes.
+export async function askYes(question: string, yes = true): Promise<boolean> {
+  const answer = (await ask(question)).toLowerCase();
+  return answer === "" ? yes : answer === "y" || answer === "yes";
+}

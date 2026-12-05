@@ -6,6 +6,8 @@ import { run } from "../src/run";
 import { useGhWrite } from "../src/cli/gh";
 import { FLOW, patchCertificateEnv } from "../src/cli/hubfiles";
 import { newSparkleKey } from "../src/cli/keystore";
+import { storeSparkleSecret } from "../src/cli/init";
+import { GitHub } from "../src/github";
 import { certificateViews } from "../src/web/api/hub";
 import type { AddView, FilesView, HubView, InspectView, ScanView } from "../src/web/contract";
 import { sampleHome } from "../scripts/demo";
@@ -262,6 +264,18 @@ test("a Sparkle key goes to the hub only after the user pasted the very key the 
   expect(hub.env!.secrets.has("SPARKLE_KEY_PIX")).toBe(true);
   expect(hub.files!.get(".github/workflows/tapster.yml")).toContain('SPARKLE_KEY_PIX: "${{ secrets.SPARKLE_KEY_PIX }}"');
   expect((await call("POST", "/api/hub/sparkle/store", { hub: "octo/homebrew-tap", label: "pix", pasted: sparkle.seed })).status).toBe(400);
+});
+
+test("a Sparkle key stored before any entry uses it is still passed to the workflow", async () => {
+  const hub = fake.get("octo/homebrew-tap")!;
+  hub.files!.set("tapster.yml", "version: 1\ntap: octo/tap\npackages: []\n");
+  const gh = new GitHub("t", fake.fetch, async () => {}, "user");
+  expect(await storeSparkleSecret(gh, "octo/homebrew-tap", "later", sparkle.seed)).toBe("committed");
+  expect(hub.env!.secrets.has("SPARKLE_KEY_LATER")).toBe(true);
+  expect(hub.files!.get(FLOW)).toContain('SPARKLE_KEY_LATER: "${{ secrets.SPARKLE_KEY_LATER }}"');
+  expect(await storeSparkleSecret(gh, "octo/homebrew-tap", "later", sparkle.seed)).toBe("unchanged");
+  expect(await storeSparkleSecret(gh, "octo/homebrew-tap", "second", sparkle.seed)).toBe("committed");
+  expect(hub.files!.get(FLOW)).toContain('SPARKLE_KEY_LATER: "${{ secrets.SPARKLE_KEY_LATER }}", SPARKLE_KEY_SECOND: "${{ secrets.SPARKLE_KEY_SECOND }}" }');
 });
 
 const labeledApps = `version: 1\ntap: octo/tap\npackages:
