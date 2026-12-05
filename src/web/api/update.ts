@@ -9,7 +9,7 @@ import type { TapsterView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { LABEL, handOff } from "../service";
 
-const CHECK_EVERY = 6 * 3_600_000;
+const CHECK_EVERY = 10 * 60_000;
 const STABLE = /^v(\d+\.\d+\.\d+)$/;
 
 type Latest = { at: number; version: string | null };
@@ -24,7 +24,7 @@ async function release(s: Session): Promise<string | null> {
   return version;
 }
 
-// The latest release when it is newer than this tapster, from GitHub at most every six hours. A build from a checkout has no release to compare.
+// The latest release when it is newer than this tapster, from GitHub at most every ten minutes. A build from a checkout has no release to compare.
 async function latest(s: Session): Promise<string | null> {
   if (TAPSTER.sha === null && s.deps.pin === null) return null;
   const version = await release(s).catch(() => null);
