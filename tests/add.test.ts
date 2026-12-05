@@ -172,7 +172,9 @@ targets:
   writeFileSync(join(dir, "Makefile"), "APP = dist/Battistics Pro.app\n\napp: gen\n\txcodebuild\n");
   const renamed = appEntry("battistics", "o/battistics", findApp(dir)!);
   expect(renamed).toContain("    app: Battistics Pro.app\n");
-  expect(renamed).toContain('"Battistics Pro-{version}.app.tar.gz"');
+  expect(renamed).toContain('"Battistics-Pro-{version}.app.tar.gz"');
+  expect(renamed).toContain('name: "Battistics-Pro-{version}.dmg"');
+  expect(appWorkflow({ build: "make app", appPath: "dist/Battistics Pro.app", runner: "macos-15", carry: [] }, pins)).toContain('-czf "$RUNNER_TEMP/out/Battistics-Pro-${TAG#v}.app.tar.gz"');
 });
 
 test("an Info.plist with a feed is not an app project without a project file", () => {

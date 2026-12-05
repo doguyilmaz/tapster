@@ -248,8 +248,9 @@ export function findApps(dir: string): AppAt[] {
 }
 
 const appFile = (a: FoundApp) => (a.appPath ? basename(a.appPath, ".app") : a.name);
-// How a second package's files on a release begin: its app's name, with what a release file name cannot hold as dashes.
-export const appStem = (a: FoundApp) => appFile(a).replace(/[^A-Za-z0-9._-]+/g, "-");
+// How an app's files on a release begin: its name, with what a release file name cannot hold as dashes.
+const fileStem = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, "-");
+export const appStem = (a: FoundApp) => fileStem(appFile(a));
 const plain = (s: string) => s.toLowerCase().replace(/\.app$/, "").replace(/[^a-z0-9]/g, "");
 
 // Whether a hub entry ships this app: the same bundle id, or for an app entry the same app, feed or package name.
@@ -290,10 +291,9 @@ export function addTarget(dir: string, repo: string, entries: HubEntry[]): AddTa
   return { name: freeName(app, repo, entries), existing: undefined, sibling: { app, workflow: mine[0]!.workflow, others: mine.map((e) => e.name) } };
 }
 
-// stem: how the app's files on a release begin; the app's own name unless that is not a valid file name there.
-export function appEntry(name: string, repo: string, found: FoundApp, stem?: string): string {
-  const app = { ...found, name: found.appPath ? basename(found.appPath, ".app") : found.name };
-  const files = stem ?? app.name;
+export function appEntry(name: string, repo: string, found: FoundApp): string {
+  const app = { ...found, name: appFile(found) };
+  const files = appStem(found);
   const lines = [
     `  - name: ${name}`,
     `    repo: ${repo}`,
@@ -312,8 +312,7 @@ export function appEntry(name: string, repo: string, found: FoundApp, stem?: str
   return lines.join("\n");
 }
 
-// archive: how the packed app's file begins, the app's name by default.
-export type AppBuild = { build: string; appPath: string; runner: string; carry: string[]; archive?: string };
+export type AppBuild = { build: string; appPath: string; runner: string; carry: string[] };
 
 export function appWorkflow(b: AppBuild, pins: Pins): string {
   if (/[\r\n]/.test(b.build)) throw new TapsterError("the build command must be one line", "Wrap several steps in a make target or a script.");
@@ -336,7 +335,7 @@ export function appWorkflow(b: AppBuild, pins: Pins): string {
     .replaceAll("__RUNNER__", b.runner)
     .replaceAll("__BUILD__", b.build)
     .replaceAll("__APP_PATH__", b.appPath)
-    .replaceAll("__APP_NAME__", b.archive ?? basename(b.appPath, ".app"))
+    .replaceAll("__APP_NAME__", fileStem(basename(b.appPath, ".app")))
     .replace("__CARRY__\n", carry.map((l) => `${l}\n`).join(""))
     .replace("__RING__\n", `${ringStep(6)}\n`);
 }
@@ -445,7 +444,7 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   else {
     const build = app.build ? (app.at ? `cd "${app.at}" && ${app.build}` : app.build) : `echo "Set the build command in ${flow}" && exit 1`;
     const appPath = `${app.at ? `${app.at}/` : ""}${app.appPath ?? `build/${file}.app`}`;
-    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: "macos-15", carry: [], archive: stem }, pinsJson), opts.force, write));
+    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: "macos-15", carry: [] }, pinsJson), opts.force, write));
     notes.push(`  It builds only ${file}.app; add the files of ${others} to it, since every release carries them too`);
     if (!app.build) notes.push("- set the build command in that file; the build must sign the app ad hoc");
     files.push(flow);
@@ -453,7 +452,7 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   if (app.guessed) notes.push(`- ${app.at}/Package.swift names neither the bundle id nor the Sparkle feed; fill in bundle_id, public_key and, unless the app reads appcast.xml, sparkle.feed in the entry`);
   notes.push("- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag");
   notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${name.replace(/[^a-z0-9]/g, "")} (add --new to create one)`);
-  const entry = `${appEntry(name, repo, app, stem)}${s.workflow === "release.yml" ? "" : `\n    workflow: ${s.workflow}`}`;
+  const entry = `${appEntry(name, repo, app)}${s.workflow === "release.yml" ? "" : `\n    workflow: ${s.workflow}`}`;
   return { kind: "app", entry, reason: null, notes, goreleaser: null, files, appDir: join(dir, app.at), flow };
 }
 
