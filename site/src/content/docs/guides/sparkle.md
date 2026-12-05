@@ -65,7 +65,7 @@ feed sees it. A key that tapster makes also stays in your login keychain. If the
 so keep an offline copy, for example in your password manager.
 :::
 
-Both commands change one line in the hub's workflow. Commit and push it.
+Both commands also pass the key to the hub's workflow on `main` for you, before or after the app's entry is merged.
 
 ## 2. Add the app
 
@@ -104,14 +104,12 @@ which is the offline copy you need. tapster also passes the key to the hub workf
 Or, in a clone of your hub:
 
 ```sh
-git pull
 bunx @doguyilmaz/tapster init --sparkle myapp --account ed25519
 ```
 
 `ed25519` is the account Sparkle's `generate_keys` uses unless you named another. macOS asks whether tapster may read
 the key; choose **Allow**. tapster checks that the key's public half matches `sparkle.public_key` in `tapster.yml`, then
-asks `Do you keep an offline backup of this key? Type yes to store it in the hub:`. Commit and push the workflow line it
-changes.
+asks `Do you keep an offline backup of this key? Type yes to store it in the hub:`.
 
 ## An app beside a listed package
 

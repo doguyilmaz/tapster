@@ -6,6 +6,8 @@ import { CERT_LABEL, certificateLabels, certificateNames } from "../certificates
 import { type HubConfig, isApp, parseHub } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub } from "../github";
+import { readHubFile } from "../hubcommit";
+import { checkedMain, lockedEnvironment, writeMain } from "../web/api/access";
 import { decodeSparkleKey } from "../sparkle-key";
 import { appJwt } from "../token";
 import { TAPSTER } from "../version";
@@ -57,7 +59,6 @@ export function keyPins(config: HubConfig, label: string, publicKey: string): st
     if (pinned !== publicKey) throw new TapsterError(`${p.name} pins ${pinned} for ${label}, but this key's public half is ${publicKey}`, "Pick the keychain account of the key the app ships with or fix tapster.yml.");
     users.push(p.name);
   }
-  if (users.length === 0) throw new TapsterError(`no package in tapster.yml uses the Sparkle key ${label}`, "Add the package with its sparkle section first.");
   return users;
 }
 
@@ -214,41 +215,67 @@ async function writeWorkflow(gh: GitHub, dir: string, labels: HubLabels, flag: s
   for (const n of flow.notes) console.log(n);
 }
 
-async function updateSparkleEnv(dir: string, labels: string[]): Promise<void> {
-  const path = join(dir, FLOW);
-  if (!existsSync(path)) throw new TapsterError(`${FLOW} is missing`, "Run tapster init --workflow first.");
-  await writeFile(path, patchSparkleEnv(readFileSync(path, "utf8"), labels));
-  console.log(`updated the sparkle step in ${FLOW}`);
+// The hub's tapster.yml on main: a hub clone may be on another branch or behind.
+async function mainConfig(gh: GitHub, hub: string): Promise<HubConfig> {
+  const text = await readHubFile(gh, hub, "tapster.yml", "main");
+  if (text === null) throw new TapsterError(`${hub} has no tapster.yml on main`, "Run tapster init in the hub first.");
+  return parseHub(text, hub.split("/")[0]!).config;
 }
 
-async function storeSparkleKey(gh: GitHub, dir: string, hub: string, label: string, account: string): Promise<void> {
+// Stores a Sparkle key in the hub and passes it to the sparkle step of the workflow on main, whether or not an entry
+// uses it yet, so storing the key and merging the entry may happen in either order.
+export async function storeSparkleSecret(gh: GitHub, hub: string, label: string, seed: string): Promise<"committed" | "unchanged"> {
+  const owner = hub.split("/")[0]!;
+  await lockedEnvironment(gh, hub);
+  await checkedMain(gh, hub, owner);
+  await setEnvSecret(hub, `SPARKLE_KEY_${label.toUpperCase()}`, seed);
+  return writeMain(gh, hub, owner, async (_, read) => {
+    const [flow, text] = await Promise.all([read(FLOW), read("tapster.yml")]);
+    if (flow === null) throw new TapsterError(`${FLOW} is missing on main`, "Run tapster init --workflow in the hub first.");
+    const passed = [...flow.matchAll(/SPARKLE_KEY_([A-Z0-9]+): /g)].map((m) => m[1]!.toLowerCase());
+    const next = patchSparkleEnv(flow, [...new Set([...passed, ...(text === null ? [] : sparkleLabels(parseHub(text, owner).config)), label])]);
+    return { message: `Pass the Sparkle key ${label} to the hub workflow`, files: next === flow ? [] : [{ path: FLOW, content: next }] };
+  });
+}
+
+async function storeSparkle(gh: GitHub, hub: string, label: string, seed: string): Promise<void> {
+  const passed = await storeSparkleSecret(gh, hub, label, seed);
+  console.log(`Stored SPARKLE_KEY_${label.toUpperCase()} in the hub${passed === "committed" ? ` and passed it to the sparkle step of ${FLOW} on main` : ""}.`);
+}
+
+const sparkleRef = (account: string) => ({ service: "https://sparkle-project.org", account, label: "Private key for signing Sparkle updates" });
+const checkLabel = (label: string) => {
   if (!/^[a-z0-9]+$/.test(label)) throw new TapsterError(`${label} is not a valid label`, "Use lowercase letters and digits, as in sparkle.key.");
-  const config = hubConfig(dir, hub);
+};
+
+// Stores the keychain's Sparkle key of account under label and returns its public key.
+export async function storeSparkleKey(gh: GitHub, hub: string, label: string, account: string): Promise<string> {
+  checkLabel(label);
+  const config = await mainConfig(gh, hub);
   console.log("macOS asks whether tapster may read the Sparkle key from your keychain; choose Allow.");
   const read = await run("security", ["find-generic-password", "-s", "https://sparkle-project.org", "-a", account, "-w"], { allowFail: true });
   if (read.code !== 0) throw new TapsterError(`the login keychain has no Sparkle key for the account ${account}`, "Pass the account generate_keys used with --account (ed25519 by default).");
   const text = read.stdout.trim();
   const key = decodeSparkleKey(text);
   const users = keyPins(config, label, key.publicKey);
-  console.log(`The key ${key.publicKey} signs updates for ${users.join(", ")}.`);
+  console.log(users.length ? `The key ${key.publicKey} signs updates for ${users.join(", ")}.` : `No entry in ${hub}'s tapster.yml uses ${label} yet. Its public key, ${key.publicKey}, goes in the app's entry as sparkle.public_key.`);
   console.log("If it is lost, installed copies can never update again; if it leaks, anyone can sign updates for them.");
   const backup = await ask("Do you keep an offline backup of this key? Type yes to store it in the hub: ");
   if (!confirmed(backup)) throw new TapsterError("no offline backup confirmed", "Back the key up first (generate_keys -x exports it), then run this again.");
-  await setEnvSecret(hub, `SPARKLE_KEY_${label.toUpperCase()}`, text);
-  console.log(`Stored SPARKLE_KEY_${label.toUpperCase()}.`);
-  await updateSparkleEnv(dir, sparkleLabels(config));
-  console.log("Review and commit the workflow change, then push.");
+  await storeSparkle(gh, hub, label, text);
+  return key.publicKey;
 }
 
-async function createSparkleKey(dir: string, hub: string, label: string): Promise<void> {
-  if (!/^[a-z0-9]+$/.test(label)) throw new TapsterError(`${label} is not a valid label`, "Use lowercase letters and digits, as in sparkle.key.");
-  const config = hubConfig(dir, hub);
+// Creates a Sparkle key in the keychain and stores it in the hub once the user keeps an offline copy. Returns its public key.
+export async function createSparkleKey(gh: GitHub, hub: string, label: string): Promise<string> {
+  checkLabel(label);
+  const config = await mainConfig(gh, hub);
   const users = config.packages.filter(isApp).filter((p) => p.sparkle?.key === label || p.sparkle?.next_key === label);
   if (users.length) {
     throw new TapsterError(`${users.map((p) => p.name).join(", ")} already sign with the Sparkle key ${label}`, "A new key needs a new label. To change an app's key, follow Rotate a Sparkle key in the tapster docs (Mac apps with Sparkle).");
   }
   const store = requireStore("the Sparkle key");
-  const ref = { service: "https://sparkle-project.org", account: label, label: "Private key for signing Sparkle updates" };
+  const ref = sparkleRef(label);
   if (await store.exists(ref)) {
     throw new TapsterError(`your keychain already has a Sparkle key for the account ${label}`, `Store that one with tapster init --sparkle ${label} --account ${label} or pick another label.`);
   }
@@ -260,12 +287,16 @@ async function createSparkleKey(dir: string, hub: string, label: string): Promis
   console.log(store.kind === "keychain" ? `  security find-generic-password -s https://sparkle-project.org -a ${label} -w   (macOS asks you first)` : `  secret-tool lookup service https://sparkle-project.org account ${label}`);
   if (!confirmed(await ask("Type yes once you keep an offline copy, to store the key in the hub: "))) {
     console.log(`Not stored in the hub yet. Once you keep a copy, run tapster init --sparkle ${label} --account ${label}.`);
-    return;
+    return key.publicKey;
   }
-  await setEnvSecret(hub, `SPARKLE_KEY_${label.toUpperCase()}`, key.seed);
-  console.log(`Stored SPARKLE_KEY_${label.toUpperCase()} in the hub.`);
-  await updateSparkleEnv(dir, [...new Set([...sparkleLabels(config), label])]);
-  console.log("Review and commit the workflow change, then push.");
+  await storeSparkle(gh, hub, label, key.seed);
+  return key.publicKey;
+}
+
+// The public key of the Sparkle key label: the keychain's when it has one, otherwise a new one.
+export async function sparkleKeyFor(gh: GitHub, hub: string, label: string): Promise<string> {
+  const store = requireStore("the Sparkle key");
+  return (await store.exists(sparkleRef(label))) ? storeSparkleKey(gh, hub, label, label) : createSparkleKey(gh, hub, label);
 }
 
 // Stores the certificate of the packages with certificate: <label> (or with notaryOnly only its team's notary key)
@@ -457,8 +488,8 @@ export async function init(argv: string[]): Promise<void> {
     return setupDoorbell(gh, hub, doorbellRepos(readFileSync(join(dir, "tapster.yml"), "utf8"), hub.split("/")[0]!), flowEvery(dir));
   }
   if (action.kind === "linux") return setupLinux(gh, dir, hub, false);
-  if (action.kind === "sparkle-new") return createSparkleKey(dir, hub, action.label);
-  if (action.kind === "sparkle") return storeSparkleKey(gh, dir, hub, action.label, action.account);
+  if (action.kind === "sparkle-new") return void (await createSparkleKey(gh, hub, action.label));
+  if (action.kind === "sparkle") return void (await storeSparkleKey(gh, hub, action.label, action.account));
   if (action.kind === "certificate") return storeCertificateFor(gh, dir, hub, action.label, action.notaryOnly);
   if (action.kind === "workflow") return writeWorkflow(gh, dir, hubLabels(hubConfig(dir, hub)), flag, { every, isPrivate: (await gh.getRepo(hub)).private });
   const have = await hubState(gh, hub);
