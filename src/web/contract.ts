@@ -81,6 +81,8 @@ export type LocalProject = {
   inHub: boolean;
   proposed: string | null;
   others: string[];
+  // adds: the package tapster add would propose for an app of this clone that the hub does not list yet.
+  adds?: string | null;
 };
 
 export type ScanView = { projects: LocalProject[]; roots: string[]; others: number; truncated: boolean };
@@ -107,6 +109,8 @@ export type InspectView = {
   ready: boolean;
   ahead: number | null;
   unpushed: Unpushed[];
+  // shares: the packages the hub lists for this repository already, when this clone adds another one beside them.
+  shares?: string[];
 };
 
 export type Unpushed = { sha: string; subject: string; tapster: boolean };

@@ -202,7 +202,9 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
   const h = hub.value;
   const badCertificate = certificateOffered && !validCertificateLabel(certificate);
   const options = { workflow, autoTag: automatic || (auto !== "off" && autoTag), auto, dependabot, force, ...(certificateOffered && certificate ? { certificate } : {}) };
-  const offered = !status || status.entry.state === "missing";
+  const shares = info.shares ?? [];
+  // A second package needs its files added to the existing workflow by hand first, so it is not added in one go.
+  const offered = (!status || status.entry.state === "missing") && shares.length === 0;
   const refusal = offered && oneGo ? oneGoRefusal(info) : null;
   const inOneGo = offered && oneGo && !refusal;
   useEffect(() => setPreview(null), [workflow, autoTag, auto, dependabot, force, certificate]);
@@ -242,6 +244,14 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
         <dt>Hub</dt>
         <dd>{info.inHub ? "Already in the hub" : info.proposed ? "Proposed, waiting for you to merge" : "Not in the hub yet"}</dd>
       </dl>
+      {shares.length > 0 && (
+        <Note tone="info" title={`A new package of ${info.repo}: ${info.name}`}>
+          <span>
+            The hub publishes {shares.join(" and ")} from {info.repo} already. {info.name} shares its releases: every release must carry the files of each package and the hub holds a draft until it does.
+            {info.releaseFlow === "missing" ? "" : " tapster keeps the release workflow as it is and lists what it must add for the app."}
+          </span>
+        </Note>
+      )}
       <BranchSync info={info} onSynced={onSynced} />
       {info.dirty.length > 0 && (
         <Note tone="warn" title="Uncommitted changes in files tapster edits">
@@ -277,7 +287,7 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
               </select>
             </div>
           ))}
-        {info.kind !== "go" && info.releaseFlow === "other" && (
+        {info.kind !== "go" && info.releaseFlow === "other" && shares.length === 0 && (
           <Switch checked={force} onChange={setForce} title="Replace the existing release workflow">
             .github/workflows/release.yml exists and tapster does not recognize it. Without this, tapster only adds the step that rings the hub, if the workflow opens a draft release.
           </Switch>
@@ -309,7 +319,7 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
         <ul class="checks">
           <li>
             <Icon name="right" />
-            <span>{info.kind === "go" ? `Edits .goreleaser.yaml and .github/workflows/${workflow}: drafts instead of releases, an attestation step and the step that rings the hub.` : "Writes .github/workflows/release.yml: build, attest, open a draft and ring the hub."}{inOneGo ? "" : " You review and commit these in the next step."}</span>
+            <span>{shares.length > 0 && info.releaseFlow !== "missing" ? "Keeps the release workflow as it is and lists the steps it needs for the app: build it signed ad hoc, pack it, add its checksum, attest it and ring the hub once every file is on the draft." : info.kind === "go" ? `Edits .goreleaser.yaml and .github/workflows/${workflow}: drafts instead of releases, an attestation step and the step that rings the hub.` : "Writes .github/workflows/release.yml: build, attest, open a draft and ring the hub."}{inOneGo ? "" : " You review and commit these in the next step."}</span>
           </li>
           <li>
             <Icon name="right" />
@@ -317,7 +327,7 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
           </li>
           <li>
             <Icon name="right" />
-            <span>{status && status.entry.state !== "missing" ? `Keeps the project's entry in ${hubName} as it is.` : `Proposes the project's entry to ${hubName} as a pull request.`}</span>
+            <span>{status && status.entry.state !== "missing" ? `Keeps the project's entry in ${hubName} as it is.` : shares.length > 0 ? `Proposes an entry for ${info.name} to ${hubName} as a pull request; the entries of ${shares.join(" and ")} stay as they are.` : `Proposes the project's entry to ${hubName} as a pull request.`}</span>
           </li>
           {(automatic || (autoTag && auto !== "off")) && (
             <li>

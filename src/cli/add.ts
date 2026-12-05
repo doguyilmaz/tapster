@@ -248,6 +248,8 @@ export function findApps(dir: string): AppAt[] {
 }
 
 const appFile = (a: FoundApp) => (a.appPath ? basename(a.appPath, ".app") : a.name);
+// How a second package's files on a release begin: its app's name, with what a release file name cannot hold as dashes.
+export const appStem = (a: FoundApp) => appFile(a).replace(/[^A-Za-z0-9._-]+/g, "-");
 const plain = (s: string) => s.toLowerCase().replace(/\.app$/, "").replace(/[^a-z0-9]/g, "");
 
 // Whether a hub entry ships this app: the same bundle id, or for an app entry the same app, feed or package name.
@@ -432,7 +434,7 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   if (!mac) throw new TapsterError("the hub has no Apple credentials, which a Mac app needs", "Run tapster init --rotate certificate and tapster init --rotate notary in the hub clone, then tapster add again.");
   const { app } = s;
   const file = appFile(app);
-  const stem = file.replace(/[^A-Za-z0-9._-]+/g, "-");
+  const stem = appStem(app);
   const flow = `.github/workflows/${s.workflow}`;
   const others = s.others.join(" and ");
   const notes = [

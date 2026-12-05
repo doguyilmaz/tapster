@@ -5,8 +5,8 @@ import { TapsterError } from "../../errors";
 import { protectionProblems } from "../../rulesets";
 import { readGit } from "../../clone";
 import { TOOLS, runPath } from "../../run";
-import { addOptions, addProject, findApp, prepare, projectName } from "../../cli/add";
-import { binName, hubEntries, hubFacts } from "../../cli/hubpr";
+import { addOptions, addProject, addTarget, appStem, findApp, prepare, projectName } from "../../cli/add";
+import { type HubEntry, binName, hubEntries, hubFacts } from "../../cli/hubpr";
 import type { AddView, CommitResult, DiffView, InspectView, ScanView, SyncView, Unpushed } from "../contract";
 import { syncClone } from "../sync";
 import { defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, releaseMacos, scanClones } from "../scan";
@@ -69,6 +69,17 @@ async function changed(dir: string, paths: string[]): Promise<string[]> {
 
 const hubBody = { hub: z.string() };
 
+// The package tapster add would propose for an app of the clone that the hub does not list beside its repository's packages.
+function adds(dir: string, repo: string, entries: HubEntry[]): string | null {
+  if (!entries.some((e) => e.repo.toLowerCase() === repo.toLowerCase())) return null;
+  try {
+    const t = addTarget(dir, repo, entries);
+    return t.sibling ? t.name : null;
+  } catch {
+    return null;
+  }
+}
+
 async function scan(c: Ctx): Promise<ScanView> {
   const body = await readJson(c.req, z.object({ hub: z.string(), extra: z.array(z.string()).max(10) }).strict());
   const { gh, login } = await me(c.s);
@@ -81,7 +92,10 @@ async function scan(c: Ctx): Promise<ScanView> {
   const mine = found.filter((f) => f.owner.toLowerCase() === login.toLowerCase() && f.repo.toLowerCase() !== hub.toLowerCase());
   const unique = oneClonePerRepo([...new Map(mine.map((f) => [f.path, f])).values()]);
   return {
-    projects: unique.map(({ owner: _, ...p }) => ({ ...p, inHub: entry(p.repo)?.state === "merged", proposed: entry(p.repo)?.pr ?? null })).sort((a, b) => Number(b.kind !== null) - Number(a.kind !== null) || a.repo.localeCompare(b.repo)),
+    projects: unique.map(({ owner: _, ...p }) => {
+      const more = adds(p.path, p.repo, entries);
+      return { ...p, inHub: !more && entry(p.repo)?.state === "merged", proposed: more ? null : (entry(p.repo)?.pr ?? null), ...(more ? { adds: more } : {}) };
+    }).sort((a, b) => Number(b.kind !== null) - Number(a.kind !== null) || a.repo.localeCompare(b.repo)),
     roots,
     others: found.length - mine.length,
     truncated,
@@ -105,7 +119,7 @@ async function inspect(c: Ctx): Promise<InspectView> {
   const hub = checkHub(body.hub, login);
   const dir = clonePath(body.path, c.s.deps.home);
   const repo = cloneRepo(dir, login);
-  const name = projectName(repo);
+  let name = projectName(repo);
   const entries = readdirSync(dir);
   let { kind, why } = projectKind(dir, entries);
   if (kind === "app" && !findApp(dir)) {
@@ -126,19 +140,29 @@ async function inspect(c: Ctx): Promise<InspectView> {
     }
   }
   if (kind === null) throw new TapsterError(`tapster cannot publish ${repo} yet: it is ${why}`, "tapster publishes GoReleaser Go tools, Bun command line tools and Mac apps that update with Sparkle.");
-  const workflows = kind === "go" ? goWorkflows(dir) : [];
-  const release = readSmall(join(dir, ".github", "workflows", "release.yml"));
-  const dirty = await changed(dir, [...TAPSTER_FILES, ...workflows.map((w) => `.github/workflows/${w}`)]);
   const branch = branchOf(dir);
   const [project, facts, listed] = await Promise.all([gh.getRepo(repo), hubFacts(gh, hub).catch(() => null), hubEntries(gh, hub).catch(() => [])]);
+  // An app the hub does not list beside the repository's packages is added as a package of its own.
+  const sibling = listed.some((e) => e.repo.toLowerCase() === repo.toLowerCase()) ? addTarget(dir, repo, listed) : null;
+  if (sibling?.sibling) {
+    kind = "app";
+    name = sibling.name;
+  }
+  const shared = sibling?.sibling ?? null;
+  const workflows = kind === "go" ? goWorkflows(dir) : [];
+  const releaseFile = `.github/workflows/${shared?.workflow ?? "release.yml"}`;
+  const release = readSmall(join(dir, releaseFile));
+  const dirty = await changed(dir, [...TAPSTER_FILES, releaseFile, ...workflows.map((w) => `.github/workflows/${w}`)]);
   const problems = await protectionProblems(gh, repo, project.default_branch, "admin").catch(() => ["unknown"]);
-  const entry = listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
+  const entry = shared ? undefined : listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
   if (!facts) throw new TapsterError(`${hub} has no App yet`, "Finish the hub's setup first.");
   const workflow = workflows.includes("release.yml") ? "release.yml" : (workflows[0] ?? (kind === "go" ? null : "release.yml"));
   const local = (path: string) => readSmall(join(dir, path));
-  const ready =
-    workflow !== null &&
-    setupProblems({ kind, branch, workflowName: workflow, goreleaser: kind === "go" ? (local(".goreleaser.yaml") ?? local(".goreleaser.yml")) : null, workflow: local(`.github/workflows/${workflow}`) }).length === 0;
+  // A second package's files ride on the existing workflow, which is ready once it packs and attests them too.
+  const ready = shared
+    ? release !== null && release.includes(`${appStem(shared.app)}-`) && release.includes("actions/attest-build-provenance@")
+    : workflow !== null &&
+      setupProblems({ kind, branch, workflowName: workflow, goreleaser: kind === "go" ? (local(".goreleaser.yaml") ?? local(".goreleaser.yml")) : null, workflow: local(`.github/workflows/${workflow}`) }).length === 0;
   return {
     path: dir,
     auto: autoMode(readSmall(join(dir, AUTO_FILE))),
@@ -160,6 +184,7 @@ async function inspect(c: Ctx): Promise<InspectView> {
     macos: releaseMacos(kind, local(".goreleaser.yaml") ?? local(".goreleaser.yml"), release),
     ready,
     ...(await unpushed(dir, project.default_branch)),
+    ...(shared ? { shares: shared.others } : {}),
   };
 }
 
@@ -208,8 +233,9 @@ async function preview(c: Ctx): Promise<DiffView> {
   const repo = cloneRepo(dir, login);
   const writes = new Map<string, string>();
   const [facts, project, entries] = await Promise.all([hubFacts(gh, hub), gh.getRepo(repo), hubEntries(gh, hub)]);
-  const certificate = entries.find((p) => p.repo.toLowerCase() === repo.toLowerCase())?.certificate;
-  await prepare(dir, repo, projectName(repo), optionsOf(body.options), facts.apple || Boolean(certificate), async (rel, content) => void writes.set(rel, content), project.default_branch);
+  const target = entries.some((p) => p.repo.toLowerCase() === repo.toLowerCase()) ? addTarget(dir, repo, entries) : null;
+  const certificate = target?.sibling ? undefined : entries.find((p) => p.repo.toLowerCase() === repo.toLowerCase())?.certificate;
+  await prepare(dir, repo, target?.name ?? projectName(repo), optionsOf(body.options), facts.apple || Boolean(certificate), async (rel, content) => void writes.set(rel, content), project.default_branch, target?.sibling ?? null);
   const files: DiffView["files"] = [];
   for (const [path, after] of writes) {
     const before = await committed(dir, path);
