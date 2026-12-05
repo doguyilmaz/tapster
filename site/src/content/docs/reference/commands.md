@@ -77,7 +77,9 @@ See [Rotate a key](/guides/rotate/) for when and how to rotate.
 ## tapster add
 
 Run it in a clone of a project. It prepares the project's release workflow, protects the project and proposes it to the
-hub. See [Add a project](/tutorial/project/).
+hub. See [Add a project](/tutorial/project/). In a repository the hub lists already, it proposes an app no entry lists
+as a new package beside the existing ones and keeps their release workflow, see
+[An app beside a listed package](/guides/sparkle/#an-app-beside-a-listed-package).
 
 | Option | What it does |
 | --- | --- |
