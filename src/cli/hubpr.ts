@@ -430,7 +430,18 @@ export async function proposeUpdate(gh: GitHub, hub: string, name: string, entry
   return { ...pr, entry: after };
 }
 
-export type HubEntry = { name: string; repo: string; kind: "go" | "bun" | "app"; workflow: string; protection: string; description: string | null; certificate?: string; state: "merged" | "proposed"; pr: string | null };
+// app: what tells the app an entry ships apart from the other packages of its repository.
+export type EntryApp = { name: string | null; bundleIds: string[]; feed: string | null };
+export type HubEntry = { name: string; repo: string; kind: "go" | "bun" | "app"; workflow: string; protection: string; description: string | null; certificate?: string; app?: EntryApp; state: "merged" | "proposed"; pr: string | null };
+
+function entryApp(o: Record<string, unknown>): EntryApp | undefined {
+  const nested = o.app && typeof o.app === "object" ? (o.app as Record<string, unknown>) : null;
+  const name = typeof o.app === "string" ? o.app : typeof nested?.name === "string" ? nested.name : null;
+  const bundleIds = [o.bundle_id, nested?.bundle_id].filter((id): id is string => typeof id === "string");
+  const sparkle = o.sparkle && typeof o.sparkle === "object" ? (o.sparkle as Record<string, unknown>) : null;
+  const feed = sparkle ? (typeof sparkle.feed === "string" ? sparkle.feed : "appcast.xml") : null;
+  return name === null && bundleIds.length === 0 && feed === null ? undefined : { name, bundleIds, feed };
+}
 
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
@@ -456,6 +467,7 @@ export function entriesIn(text: string | null, owner: string): Omit<HubEntry, "s
         protection: o.protection === "off" || o.protection === "dependabot" ? o.protection : "on",
         description: typeof o.description === "string" ? o.description : null,
         ...(typeof o.certificate === "string" && /^[a-z0-9]{1,40}$/.test(o.certificate) && o.certificate !== "id" ? { certificate: o.certificate } : {}),
+        ...((app) => (app ? { app } : {}))(entryApp(o)),
       },
     ];
   });

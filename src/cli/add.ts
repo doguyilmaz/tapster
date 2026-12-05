@@ -10,7 +10,7 @@ import { entryText, entryWithCertificate } from "../hubentry";
 import { CERT_LABEL } from "../certificates";
 import { changeText } from "../web/steps";
 import { openPull } from "../web/api/entry";
-import { BUNDLE_ID } from "../config";
+import { BUNDLE_ID, NAME } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { readGit } from "../clone";
 import { run, runPath } from "../run";
@@ -26,7 +26,7 @@ import { currentRepo, setEnvSecret, setRepoVariable, userGitHub } from "./gh";
 import { removeTemp, tempDir } from "./temp";
 import { highestTag, nextTag, releasableParent, tagCommand } from "../web/status";
 import { headOf, releaseTriggers, withParentTag } from "../web/api/status";
-import { YAML_OUT, appInstallUrl, autoTagSteps, goreleaserCask, hasHomebrew, keepStyle, binName, bunEntry, descriptionNote, entryExtras, goEntry, hubEntries, hubFacts, hubName, installSentence, proposeEntry, proposeUpdate, releaseEntry, releaseSecrets, repoTags, tagRefs, withoutMac } from "./hubpr";
+import { type HubEntry, YAML_OUT, appInstallUrl, autoTagSteps, goreleaserCask, hasHomebrew, keepStyle, binName, bunEntry, descriptionNote, entryExtras, goEntry, hubEntries, hubFacts, hubName, installSentence, proposeEntry, proposeUpdate, releaseEntry, releaseSecrets, repoTags, tagRefs, withoutMac } from "./hubpr";
 import { ask } from "./prompt";
 import { mustRead, readRegular, readSmall, writeInside } from "./paths";
 import { AUTO_FILE, autoMode, autoWorkflow, checkAutoReleaseWorkflow, type AutoMode } from "./auto";
@@ -159,7 +159,8 @@ export function bunWorkflow(name: string, entry: string, pins: Pins, mac = true)
     .replace("__RING__\n", `${ringStep(6)}\n`);
 }
 
-export type FoundApp = { name: string; bundleId: string | null; feed: string; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null };
+// guessed: read from a build manifest that names neither the bundle id nor the feed.
+export type FoundApp = { name: string; bundleId: string | null; feed: string; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null; guessed?: boolean };
 
 export const SKIP = new Set([".git", ".build", "build", "dist", "DerivedData", "node_modules", "Pods", "Carthage"]);
 
@@ -212,8 +213,85 @@ export function findApp(dir: string): FoundApp | null {
   return null;
 }
 
-export function appEntry(name: string, repo: string, found: FoundApp): string {
+// A SwiftPM package that builds an executable updating with Sparkle. Its Info.plist is written at build time, so the
+// bundle id and the feed are not in the clone.
+function swiftApp(dir: string): FoundApp | null {
+  const manifest = readSmall(join(dir, "Package.swift"));
+  if (!manifest || !/sparkle-project\/Sparkle/.test(manifest)) return null;
+  const product = /\.executable\(\s*name:\s*"([A-Za-z0-9 ._-]+)"/.exec(manifest)?.[1];
+  return product ? { name: product, bundleId: null, feed: "appcast.xml", publicKey: null, universal: false, build: null, appPath: null, guessed: true } : null;
+}
+
+export type AppAt = FoundApp & { at: string };
+
+// The apps of a clone, at its top and in folders up to three levels down; a folder that holds an app is not searched further.
+export function findApps(dir: string): AppAt[] {
+  const top = findApp(dir);
+  const out: AppAt[] = top ? [{ ...top, at: "" }] : [];
+  const walk = (rel: string, depth: number) => {
+    let list;
+    try {
+      list = readdirSync(join(dir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of list) {
+      if (!e.isDirectory() || e.name.startsWith(".") || SKIP.has(e.name) || e.name.endsWith(".app") || e.name.endsWith(".xcodeproj")) continue;
+      const at = rel ? `${rel}/${e.name}` : e.name;
+      const found = findApp(join(dir, at)) ?? swiftApp(join(dir, at));
+      if (found) out.push({ ...found, at });
+      else if (depth < 3) walk(at, depth + 1);
+    }
+  };
+  if (!top) walk("", 1);
+  return out;
+}
+
+const appFile = (a: FoundApp) => (a.appPath ? basename(a.appPath, ".app") : a.name);
+const plain = (s: string) => s.toLowerCase().replace(/\.app$/, "").replace(/[^a-z0-9]/g, "");
+
+// Whether a hub entry ships this app: the same bundle id, or for an app entry the same app, feed or package name.
+export function describes(e: HubEntry, a: FoundApp): boolean {
+  const id = a.bundleId?.toLowerCase();
+  if (id && e.app?.bundleIds.some((b) => b.toLowerCase() === id)) return true;
+  if (e.kind !== "app") return false;
+  const name = plain(appFile(a));
+  return plain(e.name) === name || (e.app?.name != null && plain(e.app.name) === name) || (!a.guessed && e.app?.feed != null && e.app.feed === a.feed);
+}
+
+const slug = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+function freeName(a: FoundApp, repo: string, entries: HubEntry[]): string {
+  const base = projectName(repo);
+  const own = slug(appFile(a));
+  const name = [own, `${base}-${own}`, `${base}-app`].find((n) => NAME.test(n) && !entries.some((e) => e.name === n));
+  if (!name) throw new TapsterError(`tapster found no free package name for ${appFile(a)}.app`, `Add its entry to the hub's tapster.yml by hand under a name no other package uses.`);
+  return name;
+}
+
+// A package the hub does not list yet in a repository whose releases other packages already publish.
+export type Sibling = { app: AppAt; workflow: string; others: string[] };
+export type AddTarget = { name: string; existing: HubEntry | undefined; sibling: Sibling | null };
+
+// Which package add works on. In a repository the hub lists, an app no entry ships becomes a new package beside the
+// listed ones; app entries that match no app found are taken to be the apps found first, so a renamed app stays itself.
+export function addTarget(dir: string, repo: string, entries: HubEntry[]): AddTarget {
+  const name = projectName(repo);
+  const same = (e: HubEntry) => e.repo.toLowerCase() === repo.toLowerCase();
+  const listed = { name, existing: entries.find((e) => e.name === name || same(e)), sibling: null };
+  const mine = entries.filter(same);
+  if (mine.length === 0) return listed;
+  const found = findApps(dir);
+  const loose = mine.filter((e) => e.kind === "app" && !found.some((a) => describes(e, a))).length;
+  const app = found.filter((a) => !mine.some((e) => describes(e, a)))[loose];
+  if (!app) return listed;
+  return { name: freeName(app, repo, entries), existing: undefined, sibling: { app, workflow: mine[0]!.workflow, others: mine.map((e) => e.name) } };
+}
+
+// stem: how the app's files on a release begin; the app's own name unless that is not a valid file name there.
+export function appEntry(name: string, repo: string, found: FoundApp, stem?: string): string {
   const app = { ...found, name: found.appPath ? basename(found.appPath, ".app") : found.name };
+  const files = stem ?? app.name;
   const lines = [
     `  - name: ${name}`,
     `    repo: ${repo}`,
@@ -221,9 +299,9 @@ export function appEntry(name: string, repo: string, found: FoundApp): string {
     `    app: ${app.name}.app`,
     `    bundle_id: ${app.bundleId && BUNDLE_ID.test(app.bundleId) ? app.bundleId : "<bundle id>"}`,
     "    assets:",
-    `      ${app.universal ? "darwin-universal" : "darwin-arm64"}: "${app.name}-{version}.app.tar.gz"`,
+    `      ${app.universal ? "darwin-universal" : "darwin-arm64"}: "${files}-{version}.app.tar.gz"`,
     "    dmg:",
-    `      name: "${app.name}-{version}.dmg"`,
+    `      name: "${files}-{version}.dmg"`,
     "    sparkle:",
     `      key: ${name.replace(/[^a-z0-9]/g, "")}`,
     ...(app.feed === "appcast.xml" ? [] : [`      feed: ${app.feed}`]),
@@ -232,7 +310,8 @@ export function appEntry(name: string, repo: string, found: FoundApp): string {
   return lines.join("\n");
 }
 
-export type AppBuild = { build: string; appPath: string; runner: string; carry: string[] };
+// archive: how the packed app's file begins, the app's name by default.
+export type AppBuild = { build: string; appPath: string; runner: string; carry: string[]; archive?: string };
 
 export function appWorkflow(b: AppBuild, pins: Pins): string {
   if (/[\r\n]/.test(b.build)) throw new TapsterError("the build command must be one line", "Wrap several steps in a make target or a script.");
@@ -255,7 +334,7 @@ export function appWorkflow(b: AppBuild, pins: Pins): string {
     .replaceAll("__RUNNER__", b.runner)
     .replaceAll("__BUILD__", b.build)
     .replaceAll("__APP_PATH__", b.appPath)
-    .replaceAll("__APP_NAME__", basename(b.appPath, ".app"))
+    .replaceAll("__APP_NAME__", b.archive ?? basename(b.appPath, ".app"))
     .replace("__CARRY__\n", carry.map((l) => `${l}\n`).join(""))
     .replace("__RING__\n", `${ringStep(6)}\n`);
 }
@@ -332,14 +411,57 @@ export async function homebrewFromHistory(dir: string): Promise<string | null> {
   return null;
 }
 
-type Prepared = { kind: "go" | "bun" | "app"; entry: string | null; reason: string | null; notes: string[]; goreleaser: string | null; original?: string | null; bin?: string | null; files: string[] };
+type Prepared = { kind: "go" | "bun" | "app"; entry: string | null; reason: string | null; notes: string[]; goreleaser: string | null; original?: string | null; bin?: string | null; files: string[]; appDir?: string; flow?: string };
 
-export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), branch?: string): Promise<Prepared> {
+// What the release workflow of a repository must add so its releases carry one more app.
+export function shareSteps(flow: string, app: string, stem: string): string {
+  return [
+    `- add ${app}.app to the job in ${flow} that opens the draft:`,
+    `  1. build ${app}.app on a macOS runner, signed ad hoc (codesign --force --sign -); the hub signs it again with your certificate`,
+    `  2. pack it with the app at the top of the archive as ${stem}-<version>.app.tar.gz, the version without the v:`,
+    `     tar -C <folder of the app> --no-mac-metadata --no-xattrs -czf "${stem}-\${TAG#v}.app.tar.gz" "${app}.app"`,
+    "  3. add its line to checksums.txt beside the other files (sha256sum), before the attestation step",
+    "  4. attest it: actions/attest-build-provenance with subject-checksums: checksums.txt covers it once its line is there",
+    "  5. attach it to the same draft as the other files, and ring the hub's doorbell once, after every file is attached",
+  ].join("\n");
+}
+
+// A new package of a repository the hub lists already rides on the releases the repository's workflow makes; tapster
+// writes no workflow over that one and says what it must add instead.
+async function prepareSibling(dir: string, repo: string, name: string, s: Sibling, mac: boolean, opts: AddOptions, write: Write): Promise<Prepared> {
+  if (!mac) throw new TapsterError("the hub has no Apple credentials, which a Mac app needs", "Run tapster init --rotate certificate and tapster init --rotate notary in the hub clone, then tapster add again.");
+  const { app } = s;
+  const file = appFile(app);
+  const stem = file.replace(/[^A-Za-z0-9._-]+/g, "-");
+  const flow = `.github/workflows/${s.workflow}`;
+  const others = s.others.join(" and ");
+  const notes = [
+    `- ${name} is a new package of ${repo}, beside ${others}${app.at ? `; tapster found ${file}.app in ${app.at}` : ""}. The packages share the repository's releases: every release must carry the files of all of them, and the hub holds a draft until it does`,
+  ];
+  const files: string[] = [];
+  if (existsSync(join(dir, flow))) notes.push(`- kept ${flow}, which makes the releases of ${others}; tapster does not rewrite it`, shareSteps(flow, file, stem));
+  else {
+    const build = app.build ? (app.at ? `cd "${app.at}" && ${app.build}` : app.build) : `echo "Set the build command in ${flow}" && exit 1`;
+    const appPath = `${app.at ? `${app.at}/` : ""}${app.appPath ?? `build/${file}.app`}`;
+    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: "macos-15", carry: [], archive: stem }, pinsJson), opts.force, write));
+    notes.push(`  It builds only ${file}.app; add the files of ${others} to it, since every release carries them too`);
+    if (!app.build) notes.push("- set the build command in that file; the build must sign the app ad hoc");
+    files.push(flow);
+  }
+  if (app.guessed) notes.push(`- ${app.at}/Package.swift names neither the bundle id nor the Sparkle feed; fill in bundle_id, public_key and, unless the app reads appcast.xml, sparkle.feed in the entry`);
+  notes.push("- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag");
+  notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${name.replace(/[^a-z0-9]/g, "")} (add --new to create one)`);
+  const entry = `${appEntry(name, repo, app, stem)}${s.workflow === "release.yml" ? "" : `\n    workflow: ${s.workflow}`}`;
+  return { kind: "app", entry, reason: null, notes, goreleaser: null, files, appDir: join(dir, app.at), flow };
+}
+
+export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), branch?: string, sibling: Sibling | null = null): Promise<Prepared> {
   const writes = new Map<string, string>();
-  const prepared = await prepareRelease(dir, repo, name, opts, mac || Boolean(opts.certificate), async (rel, content) => void writes.set(rel, content));
+  const record: Write = async (rel, content) => void writes.set(rel, content);
+  const prepared = sibling ? await prepareSibling(dir, repo, name, sibling, mac || Boolean(opts.certificate), opts, record) : await prepareRelease(dir, repo, name, opts, mac || Boolean(opts.certificate), record);
   if (opts.auto) {
     if (!branch) throw new TapsterError("the default branch is needed for automatic releases", "Read the repository's default branch from GitHub first.");
-    const release = writes.get(`.github/workflows/${opts.workflow}`) ?? writes.get(".github/workflows/release.yml");
+    const release = writes.get(`.github/workflows/${opts.workflow}`) ?? writes.get(".github/workflows/release.yml") ?? (sibling ? readSmall(join(dir, ".github/workflows", sibling.workflow)) : null);
     if (!release) throw new TapsterError("the release workflow could not be read", "Set up the release workflow first.");
     if (opts.auto !== "off") checkAutoReleaseWorkflow(release);
     const existing = readSmall(join(dir, AUTO_FILE));
@@ -472,16 +594,17 @@ async function committedFile(dir: string, rel: string): Promise<Buffer | null> {
 }
 
 function localSources(gh: GitHub, dir: string, repo: string, prepared: Prepared, apple: boolean, opts: AddOptions): EntrySources {
-  const flow = `.github/workflows/${prepared.kind === "go" ? opts.workflow : "release.yml"}`;
+  const flow = prepared.flow ?? `.github/workflows/${prepared.kind === "go" ? opts.workflow : "release.yml"}`;
   const text = readSmall(join(dir, flow));
+  const appDir = prepared.appDir ?? dir;
   return {
     kind: prepared.kind,
     apple,
     goreleaser: async () => prepared.original ?? null,
     plists: async () => localPlists(dir),
     app: async () => {
-      const found = findApp(dir);
-      const yml = readSmall(join(dir, "project.yml"));
+      const found = findApp(appDir);
+      const yml = readSmall(join(appDir, "project.yml"));
       return found ? { feed: found.feed, helpers: yml === null ? [] : helpersOf(yml) } : null;
     },
     workflow: text === null ? null : { name: flow, text },
@@ -518,13 +641,12 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
 export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"] };
 
 export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void): Promise<Added> {
-  const name = projectName(repo);
   const { slug } = facts;
-  const existing = (await hubEntries(gh, hub)).find((e) => e.name === name || e.repo.toLowerCase() === repo.toLowerCase());
+  const { name, existing, sibling } = addTarget(dir, repo, await hubEntries(gh, hub));
   if (existing && opts.certificate) throw new TapsterError(`${name} already has a hub entry`, "Change its signing certificate under Configuration in tapster setup, or edit its hub entry. Release settings do not change an existing entry's certificate.");
   const apple = facts.apple || Boolean(opts.certificate || existing?.certificate);
   const project = await gh.getRepo(repo);
-  const prepared = await prepare(dir, repo, name, opts, apple, undefined, project.default_branch);
+  const prepared = await prepare(dir, repo, name, opts, apple, undefined, project.default_branch, sibling);
   for (const n of prepared.notes) say(n);
   if (opts.autoTag) say(await setupAutoTag(gh, repo, project.default_branch));
   say(await protectProject(gh, repo, opts.autoTag, opts.dependabot));
