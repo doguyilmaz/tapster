@@ -1,11 +1,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { useGhWrite } from "../src/cli/gh";
+import { GitHub } from "../src/github";
+import { handle } from "../src/mcp/server";
 import type { FollowView, ProjectStatus, ReachView, StatusView } from "../src/web/contract";
 import { projectSteps } from "../src/web/status";
 import { listAims, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 import { type Call, webApp } from "./helpers/web";
+import type { Deps } from "../src/web/server";
 
 const fake = new FakeHub("octo");
 const HUB = "octo/homebrew-tap";
@@ -90,4 +94,38 @@ test("reach and follow answer for the package named", async () => {
   expect((await call("GET", `/api/projects/reach?hub=${HUB}&repo=octo/aims&name=nope`)).status).toBe(400);
   const follow = await call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&name=aims-usage&tag=v0.2.2`);
   expect((follow.data as unknown as FollowView).draft).toMatchObject({ url: "https://github.com/octo/aims/releases/tag/v0.2.2" });
+});
+
+const mcp = async (name: string, args: Record<string, unknown>) => {
+  const gh = new GitHub("t", (url, init) => fake.fetch(url, init), async () => {}, "user");
+  const deps = { github: async () => gh, fetch: fake.fetch as typeof fetch, home, cwd: home, pin: null, log: () => {}, open: () => {}, notary: async () => false, keychain: async () => null, gpg: async () => null, store: () => null, platform: "darwin", where: { exec: "", script: "", sha: null }, run: async () => ({ code: 1, stdout: "", stderr: "" }), exit: () => {} } as unknown as Deps;
+  const res = (await handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, { deps, gh: async () => gh })) as { result: { structuredContent: Record<string, unknown> } };
+  return res.result.structuredContent;
+};
+
+test("release_status reports both packages of a shared repository and the draft that waits for one", async () => {
+  const s = await mcp("release_status", { hub: HUB, repo: "octo/aims" });
+  expect(s.inHub).toBe("aims");
+  expect((s.packages as { name: string; kind: string }[]).map((p) => [p.name, p.kind])).toEqual([["aims", "go"], ["aims-usage", "app"]]);
+  expect(String(s.sharedReleases)).toContain("octo/aims publishes aims and aims-usage");
+  expect((s.releases as { tag: string; waitingFor?: string[] }[])[0]).toMatchObject({ tag: "v0.2.2", waitingFor: ["aims-usage"] });
+  expect((s.releases as { waitingFor?: string[] }[])[1]!.waitingFor).toBeUndefined();
+});
+
+test("local_projects names the new package a clone's unlisted app would add beside the listed one", async () => {
+  const dir = join(home, "Developer", "aims", "macos", "AimsBar");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "project.yml"), `name: AimsBar\ntargets:\n  AimsBar:\n    type: application\n    info:\n      properties:\n        SUFeedURL: https://github.com/octo/aims/releases/latest/download/aims-bar.xml\n    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.octo.aims.bar, PRODUCT_NAME: Aims Bar } }\n`);
+  const usage = join(home, "Developer", "aims", "macos", "AimsUsage");
+  mkdirSync(usage, { recursive: true });
+  writeFileSync(join(usage, "project.yml"), `name: AimsUsage\ntargets:\n  AimsUsage:\n    type: application\n    info:\n      properties:\n        SUFeedURL: https://github.com/octo/aims/releases/latest/download/appcast.xml\n    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.octo.aims.usage, PRODUCT_NAME: Aims Usage } }\n`);
+  try {
+    const projects = (await mcp("local_projects", { hub: HUB })).projects as { repo: string; inHub: boolean; adds?: string }[];
+    expect(projects.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: false, adds: "aims-bar" });
+    expect(projects.find((p) => p.repo === "octo/ebb")?.adds).toBeUndefined();
+  } finally {
+    rmSync(join(home, "Developer", "aims", "macos"), { recursive: true, force: true });
+  }
+  const after = (await mcp("local_projects", { hub: HUB })).projects as { repo: string; inHub: boolean; adds?: string }[];
+  expect(after.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: true });
 });
