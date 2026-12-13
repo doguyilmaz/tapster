@@ -96,16 +96,24 @@ try {
   await page.goto(app.s.link().replace("127.0.0.1", "tapster.localhost"));
   await page.clickText(HUB, ".choice");
   await page.click('nav a[href="/projects"]');
-  await has("Auto · daily"); await has("New commits");
-  assert(await page.eval("Boolean(document.querySelector('.project-change-dot'))"), "new commits dot");
+  await page.clickText("remoteonly", ".project-item button");
   assert(await page.eval("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Release settings') && b.disabled && b.title.includes('clone'))"), "no-clone explanation");
+  await page.clickText("aims", ".project-item button");
+  await has("Auto · daily"); await has("New commits");
+  assert(await page.eval("!document.querySelector('.sheet') && location.search === '?package=aims'"));
+  await page.click(".inspect");
+  await page.waitFor("document.activeElement?.dataset.step === 'app'");
+  await close();
+  check("project selection opens a read-only view and Review access focuses the App step");
+  assert(await page.eval("Boolean(document.querySelector('.project-change-dot'))"), "new commits dot");
   check("list shows Auto, new commits, dot and no-clone settings explanation");
   assert(await page.eval("document.querySelector('.appearance select').offsetHeight === document.querySelector('.appearance').offsetHeight"));
   await choose(".appearance select", "light");
   await page.waitFor("document.documentElement.dataset.theme === 'light'");
   await page.shot(join(out, "projects-light.png"));
   await choose(".appearance select", "dark");
-  await page.clickText("Needs attention", ".filters button");
+  await choose(".filter select", "attention");
+  await page.waitFor("!location.search && document.querySelector('#project-title')?.textContent === 'remoteonly'");
   assert.equal(await page.eval("document.querySelectorAll('.project-item').length"), 1);
   await page.type(".search input", "AIMS");
   await has("No matching projects");
@@ -119,8 +127,13 @@ try {
   await page.click('nav a[href="/health"]');
   await page.waitFor("document.querySelector('.health-grid details')");
   assert(await page.eval("document.querySelectorAll('.health-grid details .check-row').length > 0"));
+  await page.waitFor("document.querySelector('.diagnosis')?.textContent.includes('Missing hub credentials')");
   await page.shot(join(out, "health.png"), false);
+  await page.clickText("Fix it in Setup", ".diagnosis button");
+  await page.waitFor("location.search === '?step=certificate' && document.querySelector('.route .open')?.textContent.includes('Apple certificate')");
+  check("failed Health checks state the problem and link to the required setup step");
   await page.click('nav a[href="/projects"]');
+  await page.clickText("aims", ".project-item button");
   await has("Auto · daily");
   await page.waitFor("!document.querySelector('.actions button:disabled')");
   const from = await page.eval<number>("performance.getEntriesByType('resource').length");
@@ -133,14 +146,25 @@ try {
   for (const width of [1280, 1024, 900, 768, 390, 320]) {
     await page.size(width, 900);
     assert(await page.eval("document.documentElement.scrollWidth <= innerWidth"), `list overflow at ${width}`);
-    assert(await page.eval("Array.from(document.querySelectorAll('.filters button, .project-item')).every(e => e.scrollWidth <= e.clientWidth + 1)"), `row overflow at ${width}`);
+    assert(await page.eval("Array.from(document.querySelectorAll('.wiring button, .project-item')).every(e => e.scrollWidth <= e.clientWidth + 1)"), `row overflow at ${width}`);
     await page.shot(join(out, `projects-${width}.png`));
   }
   check("project list fits desktop, 390px and 320px");
+  await page.click(".all-projects");
+  await page.shot(join(out, "list-320.png"));
   await page.clickText("remoteonly", ".project-item button");
+  await page.clickText("Locate clone");
+  await page.waitFor("document.querySelector('#folder') && location.search === '?add&package=remoteonly'");
+  await has("No matching clone found");
+  assert(await page.eval("!document.querySelector('#ready')"));
+  await page.clickText("Close folders");
+  await page.waitFor("document.querySelector('#project-title')?.textContent === 'remoteonly'");
+  check("locating an existing package only offers the selected repository and returns to it");
+  await page.click(".full-project");
   await page.waitFor("document.querySelector('.sheet .config')");
   assert(await page.eval("!document.querySelector('.sheet .macos-signing, .sheet .certificate-assignment')"), "non-macOS projects have no certificate settings");
   await close();
+  await page.click(".all-projects");
   await page.clickText("Add project");
   await page.waitFor("location.search === '?add' && document.querySelector('#folder')");
   await page.eval("history.back()");
@@ -159,6 +183,7 @@ try {
   await page.clickText("Close folders");
   await page.waitFor("location.pathname === '/projects' && !location.search");
   check("Linux/Windows-only projects omit certificate settings in details and during setup");
+  await page.clickText("aims", ".project-item button");
   for (const mode of ["push", "off", "daily"] as const) {
     await page.click('[aria-label="Release settings for octo/aims"]');
     await page.waitFor("document.querySelector('#auto-release')");
@@ -170,7 +195,9 @@ try {
     await close();
   }
   check("direct release settings save push, manual and daily modes");
+  await page.click(".all-projects");
   await page.clickText("remoteonly", ".project-item button");
+  await page.click(".full-project");
   await page.clickText("Manage publishing", ".sheet summary");
   await page.clickText("Preview changes", ".sheet button");
   await has("Future hub checks skip this repository");
@@ -241,6 +268,7 @@ try {
   check("setup offers app-specific signing without requiring a default hub certificate");
   await page.click('nav a[href="/projects"]');
   await page.clickText("aims", ".project-item button");
+  await page.click(".full-project");
   await has("macOS signing");
   assert(await page.eval("document.querySelector('.macos-signing').textContent.includes('Certificate teamapp') && !document.querySelector('.macos-signing').textContent.includes('Credentials needed')"), "summary identifies the stored certificate");
   assert(await page.eval("!document.querySelector('#certificate-choice-aims')"), "project details keep the certificate editor closed");
@@ -263,6 +291,7 @@ try {
   assert(await page.eval("document.querySelector('.macos-signing').textContent.includes('Credentials needed')"), "summary keeps missing default credentials visible");
   assert(!repo.files!.get("tapster.yml")!.includes("certificate: teamapp"));
   await close();
+  await page.click(".all-projects");
   await page.clickText("Add project");
   await page.clickText("hafifpix", '[aria-labelledby="ready"] button');
   await page.waitFor("document.querySelector('#add-certificate')");
@@ -282,12 +311,14 @@ try {
   check("macOS projects show a concise signing summary, allow changes on demand and offer certificates during setup");
   await page.click('nav a[href="/setup"]');
   await page.clickText("Optional extras", ".route button");
+  await page.clickText("Sparkle keys", ".jump button");
   await has("Create a Sparkle key");
   await page.type('#sparkle-new-label', "fixture2");
   await page.clickText("Create in my keychain"); await confirm("Create the key");
   await has("Saved in your keychain as fixture2");
   assert(await store.exists({ service: "https://sparkle-project.org", account: "fixture2", label: "Private key for signing Sparkle updates" }));
   check("Sparkle key generation works before adding the first Mac app");
+  await page.clickText("Linux", ".jump button");
   await page.clickText("Rotate the Linux key"); await confirm("Rotate the key");
   await has("Finish Linux key rotation");
   assert(repo.env!.secrets.has("TAPSTER_LINUX_KEY_PREVIOUS"));
@@ -296,6 +327,7 @@ try {
   await page.waitFor("!document.body.textContent.includes('Finish Linux key rotation')");
   assert(!repo.env!.secrets.has("TAPSTER_LINUX_KEY_PREVIOUS"));
   check("Linux rotation retains the old key until the UI finish action");
+  await page.clickText("Doorbell", ".jump button");
   await page.clickText("Replace the doorbell key");
   await page.type('#token', cf.token);
   await page.clickText("Check the token");

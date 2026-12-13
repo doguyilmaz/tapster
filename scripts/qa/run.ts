@@ -96,6 +96,15 @@ const flashed = async (name: string) => {
 };
 const clickOut = (text: string) =>
   page.eval<string>(`(() => { const a = [...document.querySelectorAll('a')].find((e) => e.textContent.includes(${JSON.stringify(text)})); a.addEventListener('click', (e) => e.preventDefault(), { once: true }); a.click(); return a.getAttribute('href'); })()`);
+const openProject = async (name: string) => {
+  if (await page.eval("Boolean(document.getElementById('folder'))")) {
+    await page.clickText(`octo/${name}`, ".item button.link");
+    return;
+  }
+  if (await page.eval("Boolean(document.querySelector('.all-projects')?.getClientRects().length)")) await page.click(".all-projects");
+  await page.clickText(name, ".project-item button");
+  await page.click(".full-project");
+};
 const confirmWith = async (action: string, name = "") => {
   await page.waitFor("document.querySelector('.confirm')", 20000);
   if (name) {
@@ -209,6 +218,7 @@ try {
   await page.eval("location.reload()");
   await page.waitFor("document.querySelector('.route')");
   await page.clickText("Optional extras", ".route button");
+  await page.clickText("Sparkle keys", ".jump button");
   await shot("10b-extras");
   await colors("extras");
   await page.clickText("Read it from my keychain");
@@ -221,7 +231,7 @@ try {
   await shot("10d-sparkle-stored");
   listAims(fake);
   await page.clickText("Your projects", ".route button");
-  await page.waitFor("document.body.textContent.includes('Install the App')", 20000);
+  await page.waitFor("document.body.textContent.includes('App access needed')", 20000);
   await shot("10e-your-projects");
   await audit("your-projects");
   await page.clickText("Projects", "nav a");
@@ -237,7 +247,7 @@ try {
   await audit("saved-projects-checking");
   await page.waitFor("!document.querySelector('.checking:not(:empty)')", 60000);
   fake.lag = 0;
-  await page.clickText("octo/aims", ".item button.link");
+  await openProject("aims");
   await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await Bun.sleep(300);
   await shot("11b-aims");
@@ -261,7 +271,7 @@ try {
   await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release v0.2.2'))");
   await shot("11c-aims-ready");
   await relist();
-  await page.clickText("octo/aims", ".item button.link");
+  await openProject("aims");
   await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release v0.2.2'))", 5000);
   await page.clickText("Release v0.2.2", ".sheet button");
   await page.waitFor(`[...document.querySelectorAll('.sheet button[aria-busy="true"]')].some((b) => b.textContent.includes('Checking GitHub first')) && document.querySelector('.checking:not(:empty)')`, 2000);
@@ -291,7 +301,7 @@ try {
   await audit("aims-published");
   await page.eval("document.querySelector('.sheet-back').click()");
   await page.clickText("Add project", "main button");
-  await page.clickText("octo/ebb", ".item button.link");
+  await openProject("ebb");
   await page.waitFor("document.body.textContent.includes('Options')");
   await shot("12-sheet");
   await page.clickText("Add to octo/homebrew-tap");
@@ -321,7 +331,7 @@ try {
     fake.get(repo)!.head = head;
     return result;
   };
-  await page.clickText("octo/hafifpix", ".item button.link");
+  await openProject("hafifpix");
   await page.waitFor("document.body.textContent.includes('Options')");
   await page.clickText("Add, commit, push and merge in one go", ".sheet label");
   await page.clickText("Check the changes first", ".sheet button");
@@ -336,6 +346,7 @@ try {
   await page.eval("document.querySelector('.sheet-back').click()");
   await page.clickText("Setup", "nav a");
   await page.clickText("Optional extras", ".route button");
+  await page.clickText("Doorbell", ".jump button");
   cf.accounts.push({ id: "f".repeat(32), name: "Work" });
   await page.type("input[name=token]", cf.token);
   await page.clickText("Check the token");
@@ -380,6 +391,7 @@ try {
   await page.waitFor("document.body.textContent.includes('Address') && document.body.textContent.includes('tapster-doorbell.octo.workers.dev')", 20000);
   await shot("13g-doorbell-on");
   await audit("doorbell-on");
+  await page.clickText("Linux", ".jump button");
   await page.clickText("Make the signing key");
   await confirmWith("Make and store the key");
   await page.waitFor("document.body.textContent.includes('Fingerprint')", 60000);
@@ -404,6 +416,7 @@ try {
   await page.waitFor("document.querySelector('.route')");
   await shot("15-phone-setup");
   await page.clickText("Optional extras", ".route button");
+  await page.clickText("Linux", ".jump button");
   await shot("15b-phone-extras");
   await audit("phone-extras");
   await page.waitFor("document.body.textContent.includes('The signing key is stored')");
@@ -429,12 +442,12 @@ try {
   await page.clickText("Projects", "nav a");
   await page.waitFor("document.body.textContent.includes('Set up the release workflow')", 20000);
   await shot("16b-phone-projects-dark");
-  await page.clickText("octo/aims", ".item button.link");
+  await openProject("aims");
   await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await shot("16c-phone-aims-dark");
   await audit("phone-aims-dark");
   await page.eval("document.querySelector('.sheet-back').click()");
-  await page.clickText("octo/hafifpix", ".item button.link");
+  await openProject("hafifpix");
   await page.waitFor("document.body.textContent.includes('Where hafifpix stands')", 20000);
   await shot("16d-phone-pix-dark");
   await audit("phone-pix-dark");
@@ -444,6 +457,7 @@ try {
   await audit("projects-dark");
   await page.clickText("Setup", "nav a");
   await page.clickText("Optional extras", ".route button");
+  await page.clickText("Linux", ".jump button");
   await shot("17b-extras-dark");
   await audit("extras-dark");
   await colors("extras-dark");
@@ -453,7 +467,7 @@ try {
   await page.scheme(false);
   await Bun.sleep(400);
   await audit("projects-light");
-  await page.clickText("octo/ebb", ".item button.link");
+  await openProject("ebb");
   await page.waitFor("document.body.textContent.includes('Where ebb stands')", 20000);
   await audit("ebb-sheet-light");
   await page.eval("document.querySelector('.sheet-back').click()");
@@ -469,7 +483,7 @@ try {
   fake.blobs.set(701, appArchive);
   aims.releases.unshift({ id: 23, tag_name: "v0.2.3", draft: true, prerelease: false, created_at: new Date().toISOString(), published_at: null, assets: [{ id: 701, name: "aims_0.2.3_darwin_arm64.tar.gz", size: appArchive.length, digest: `sha256:${sha256(appArchive)}` }], body: withNote("", "aims_0.2.3_darwin_arm64.tar.gz holds aims.app/Contents/MacOS/aims, a Mach-O file not listed in binaries"), html_url: "https://github.com/octo/aims/releases/tag/v0.2.3" });
   const toConfig = "(() => { const s = document.querySelector('.sheet'); const h = document.querySelector('.sheet .config'); s.scrollTop = h.getBoundingClientRect().top + s.scrollTop - 90; })()";
-  await page.clickText("octo/aims", ".item button.link");
+  await openProject("aims");
   await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await page.clickText("Refresh", ".sheet button");
   await page.waitFor("document.body.textContent.includes('Review the proposed configuration')", 20000);
