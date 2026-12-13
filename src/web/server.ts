@@ -10,8 +10,9 @@ import type { Where } from "../cli/upgrade";
 import { scrub } from "../mask";
 import { TAPSTER } from "../version";
 import { COURIER_URI, LOGO_URI } from "../ui/images";
-import { logoPng, webScript } from "./assets";
+import { geist, logoPng, webScript } from "./assets";
 import { hostAllowed, json, problem, respond } from "./http";
+import fontLicense from "../../site/public/fonts/LICENSE-geist.txt" with { type: "text" };
 import css from "./client/app.css" with { type: "text" };
 
 export type Deps = {
@@ -86,6 +87,8 @@ const html = (extra: string) => `<!doctype html>
 <meta name="color-scheme" content="light dark">
 <title>tapster setup</title>
 <link rel="icon" href="/logo.webp">
+<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="license" href="/geist-license.txt" title="Geist font license">
 ${extra}<link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
@@ -215,6 +218,8 @@ export function handler(s: Session, routes: Routes, callback: (c: Ctx) => Promis
     if (req.method === "GET" && PAGES.has(path)) return respond(s.mode === "service" ? SERVICE_PAGE : PAGE, 200, "text/html; charset=utf-8");
     if (req.method === "GET" && s.mode === "service" && path === "/app.webmanifest") return respond(MANIFEST, 200, "application/manifest+json");
     if (req.method === "GET" && s.mode === "service" && path === "/icon.png") return respond(await logoPng(), 200, "image/png");
+    if (req.method === "GET" && path === "/geist.woff2") return respond(await geist(), 200, "font/woff2");
+    if (req.method === "GET" && path === "/geist-license.txt") return respond(fontLicense, 200, "text/plain; charset=utf-8");
     if (req.method === "GET" && path === "/app.css") return respond(css, 200, "text/css; charset=utf-8");
     if (req.method === "GET" && path === "/app.js") return respond(await webScript(), 200, "text/javascript; charset=utf-8");
     if (req.method === "GET" && IMAGES[path]) return respond(new Uint8Array(IMAGES[path]), 200, "image/webp");

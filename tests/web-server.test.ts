@@ -162,8 +162,16 @@ test("keys held in memory are forgotten after an hour", async () => {
   expect(s.sparkle.size).toBe(0);
 });
 
+test("setup serves its bundled typeface and license from the same origin", async () => {
+  const { call } = app();
+  const font = await call("/geist.woff2");
+  expect(font.headers.get("content-type")).toBe("font/woff2");
+  expect(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString()).toBe("wOF2");
+  expect(await (await call("/geist-license.txt")).text()).toContain("SIL OPEN FONT LICENSE");
+});
+
 test("the page keeps a strict CSP: no inline script, no eval and nothing from another origin", async () => {
-  expect(CSP).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'");
+  expect(CSP).toBe("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'");
   expect(PAGE).not.toMatch(/<script(?![^>]*\ssrc="\/app\.js")/);
   expect(PAGE).not.toMatch(/\son\w+=/);
   const script = await webScript();
