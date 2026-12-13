@@ -271,7 +271,7 @@ test("two packages on one draft both publish, and the release is published once,
   expect(lines.map((l) => l.name)).toEqual(["Aims-Usage-0.8.0.dmg", CLI_DARWIN, CLI_LINUX, "appcast.xml"]);
   for (const l of lines) expect(sha256(gh.byName(l.name)!)).toBe(l.sha256);
   expect(sha256(gh.byName(CLI_DARWIN)!)).not.toBe(sha256(unsignedTar));
-  expect(gh.commits).toEqual(["aims v0.8.0 publishing, aims-usage v0.8.0 publishing", "aims v0.8.0 published, aims-usage v0.8.0 published"]);
+  expect(gh.commits).toEqual(["publishing: aims, aims-usage v0.8.0", "published: aims, aims-usage v0.8.0"]);
   const state = parseState(gh.state);
   expect(state.packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
   expect(state.packages["aims-usage"]).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published", app: { macos: "sonoma", identifiers: ["com.o.aims.usage"] } }]);
@@ -304,7 +304,7 @@ test("a package alone in its repository publishes as before", async () => {
     "rename checksums.txt",
     "update draft=false",
   ]);
-  expect(gh.commits).toEqual(["aims v0.8.0 publishing", "aims v0.8.0 published"]);
+  expect(gh.commits).toEqual(["publishing: aims v0.8.0", "published: aims v0.8.0"]);
   const sums = gh.byName("checksums.txt")!;
   expect(parseChecksums(sums.toString("utf8")).map((l) => l.name)).toEqual([CLI_DARWIN, CLI_LINUX]);
   expect(parseState(gh.state).packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);

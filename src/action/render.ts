@@ -6,7 +6,7 @@ import { isMachO, readTarGz } from "../archive";
 import { type AppPackage, type CliPackage, type PackageConfig, type Platform, isApp, parseTag, versionOf } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
-import { commitToHub } from "../hubcommit";
+import { commitToHub, releaseMessage } from "../hubcommit";
 import { holdsExactly } from "../publish";
 import { readSecret } from "../mask";
 import { type AppRenderInput, type Download, caskPath, descProblems, downloadUrl, hasCask, renderAppCask, renderCask, renderScoop, scoopPath } from "../render";
@@ -123,7 +123,6 @@ export async function renderMode(ctx: Context): Promise<void> {
   const stateBefore = await readIfExists(join(ws, STATE_PATH));
   const state = await recoverPublishing(gh, ctx.config.packages, parseState(stateBefore));
   const changes: { path: string; content: string }[] = [];
-  const rendered: string[] = [];
   for (const pkg of ctx.config.packages) {
     const latest = latestPublished(state, pkg.name);
     if (!latest || parseTag(latest.tag) === null) continue;
@@ -145,7 +144,6 @@ export async function renderMode(ctx: Context): Promise<void> {
       if (isApp(pkg)) {
         const cask = renderAppCask(appCaskInput(pkg, latest, lines, text));
         if ((await readIfExists(join(ws, caskPath(pkg.name)))) !== cask) changes.push({ path: caskPath(pkg.name), content: cask });
-        rendered.push(`${pkg.name} ${latest.tag}`);
         continue;
       }
       const input = { pkg, version: versionOf(latest.tag), downloads: buildDownloads(pkg, latest.tag, lines), ...text, license: pkg.license ?? null };
@@ -159,7 +157,6 @@ export async function renderMode(ctx: Context): Promise<void> {
       }
       const scoop = renderScoop(input);
       if (scoop && (await readIfExists(join(ws, scoopPath(pkg.name)))) !== scoop) changes.push({ path: scoopPath(pkg.name), content: scoop });
-      rendered.push(`${pkg.name} ${latest.tag}`);
     } catch (e) {
       failure(pkg.name, e);
     }
@@ -173,11 +170,14 @@ export async function renderMode(ctx: Context): Promise<void> {
     ...(stateChanged ? [{ path: STATE_PATH, content: stateText }] : []),
     ...(heartbeat ? [{ path: ".tapster/heartbeat", content: `${new Date().toISOString().slice(0, 10)}\n` }] : []),
   ];
+  const paths = new Set(changes.map((c) => c.path));
   const message = changes.length
-    ? rendered.filter((r) => changes.some((c) => c.path.includes(`/${r.split(" ")[0]}.`))).join(", ")
+    ? releaseMessage(ctx.config.packages
+        .filter(({ name }) => paths.has(caskPath(name)) || paths.has(scoopPath(name)))
+        .map(({ name }) => ({ name, tag: latestPublished(state, name)!.tag, status: "update" })))
     : heartbeat
-      ? "Keep the tapster schedule active"
-      : "Record published releases";
+      ? "maintenance: keep the tapster schedule active"
+      : "published: recover release state";
   await commitToHub(gh, ctx.hub, message, async () => all);
   for (const c of changes) record({ item: c.path, result: "rendered", detail: "" });
 }
