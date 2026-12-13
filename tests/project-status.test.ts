@@ -236,7 +236,7 @@ test("a failed draft takes priority over unfinished setup and can never look pub
   const draft = { tag: "v0.2.2", url: "draft", note: null };
   const failure = { step: "Signing", reason: "Unexpected bundle identifier", url: "job", head: "abc", run: 7 };
   const s = aims({ app: reach(false), release: { ...aims().release, draft, failure } });
-  expect(projectSummary(s)).toMatchObject({ title: "Signing failed", detail: failure.reason, group: "attention" });
+  expect(projectSummary(s)).toMatchObject({ title: "Signing failed", detail: failure.reason, group: "attention", focus: "failure" });
   expect(projectSummary({ ...s, unreadable: "Not found" }).title).toBe("Repository unavailable");
   expect(projectSummary({ ...s, release: { ...s.release, unverified: true } }).title).toBe("Release status unverified");
 });
@@ -246,6 +246,8 @@ test("the project summary distinguishes a held draft, a tagged build and a publi
   const release = { ...aims().release, highest: draft.tag, atHead: draft.tag };
   expect(projectSummary(aims({ release: { ...release, draft } })).detail).toContain("companion");
   expect(projectSummary(aims({ release }))).toMatchObject({ group: "active", action: "Track release" });
+  const olderTag = { ...release, atHead: "v0.2.1" };
+  expect(projectSummary(aims({ release: olderTag }))).toMatchObject({ group: "next", title: "Tagged v0.2.1" });
   const published = { ...release, latest: { tag: draft.tag, url: "release", byHub: true } };
   expect(projectSummary(aims({ release: published }))).toMatchObject({ group: "current", title: "Published v0.2.2" });
   expect(projectSummary(aims({ release: published, paused: true }))).toMatchObject({ group: "paused", focus: "manage" });

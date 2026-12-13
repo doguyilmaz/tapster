@@ -39,7 +39,7 @@ export function Manage({ s }: { s: ProjectStatus }) {
     }
   };
   return (
-    <details class="more">
+    <details class="more" data-step="manage">
       <summary>Manage publishing and protection</summary>
       <div class="stack tight">
         {done ? <Note tone="info">{done} {plan?.impact}</Note> : <>

@@ -131,7 +131,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
   const h = hub.value;
   const certificateProject = h?.packages.find((p) => p.name === s.name && p.repo === s.repo && p.macos);
   return (
-    <section class="stack tight config" aria-labelledby={`config-${s.name}`}>
+    <section data-step="config" class="stack tight config" aria-labelledby={`config-${s.name}`}>
       <div class="spread">
         <h3 id={`config-${s.name}`} class="section-title">
           Configuration
@@ -143,7 +143,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
         )}
       </div>
       <p class="muted small">
-        This is the entry of {s.name} in {hubName.value}'s tapster.yml. It lives in the hub because only you can change what the hub signs. The App that writes to your projects cannot.
+        Only you can change what the hub signs. The GitHub App cannot edit the entry in {hubName.value}.
       </p>
       {editing ? (
         <Editor
@@ -157,9 +157,10 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
           }}
         />
       ) : (
-        <pre class="block" tabIndex={0} aria-label={`The entry of ${s.name}`}>
-          {c.entry}
-        </pre>
+        <details class="entry-source">
+          <summary><Icon name="file" /> View entry in tapster.yml</summary>
+          <pre class="block" tabIndex={0} aria-label={`The entry of ${s.name}`}>{c.entry}</pre>
+        </details>
       )}
       {!editing && p && (
         <Note tone="info" title="An update waits in a pull request">

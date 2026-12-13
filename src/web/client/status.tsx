@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { FollowView, Problem as ProblemView, ProjectStatus, ReachView } from "../contract";
-import { type ProjectStep, type ProjectStepId, bumps, canRelease, followSteps, projectNext, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
+import { type ProjectStep, type ProjectStepId, bumps, canRelease, followSteps, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
 import { get, post } from "./api";
 import { confirm } from "./confirm";
-import { hub, hubName, problemOf, say, statusOf, tilde } from "./state";
+import { hub, hubName, problemOf, say, statusOf } from "./state";
 import { Badge, Busy, Cmd, Icon, Note, Out, Problem, Spinner, ofProject } from "./ui";
 import { capFirst } from "../steps";
 import { Manage } from "./manage";
@@ -22,16 +22,6 @@ const q = (s: ProjectStatus) => `hub=${encodeURIComponent(hubName.value ?? "")}&
 // A repository that publishes several packages shows each by its package name too.
 export const projectTitle = (s: Pick<ProjectStatus, "repo" | "name" | "shares">) => (s.shares?.length ? `${s.repo} · ${s.name}` : s.repo);
 
-export function StatusBadge({ s }: { s: ProjectStatus }) {
-  if (s.paused) return <Badge>Publishing paused</Badge>;
-  if (s.release.unavailable || s.release.unverified) return <Badge tone="warn">Release status unverified</Badge>;
-  if (s.release.failure) return <Badge tone="error">{s.release.draft?.tag} · {s.release.failure.step} failed</Badge>;
-  if (s.release.draft?.note) return <Badge tone="error">Fix draft {s.release.draft.tag}</Badge>;
-  const next = projectNext(s);
-  if (!next) return <Badge tone="ok">{s.release.latest ? `Published ${s.release.latest.tag}` : "Ready"}</Badge>;
-  return <Badge tone={next.state === "attention" ? "error" : next.state === "wait" ? undefined : "next"}>{next.label}</Badge>;
-}
-
 export function ReleaseModeBadge({ s }: { s: ProjectStatus }) {
   const mode = releaseMode(s);
   return mode ? <Badge title={mode.detail}>{mode.label}</Badge> : null;
@@ -39,53 +29,6 @@ export function ReleaseModeBadge({ s }: { s: ProjectStatus }) {
 
 function UpdateBadges({ s }: { s: ProjectStatus }) {
   return <>{projectUpdates(s).map((update) => <Badge key={update.id} tone={update.tone} title={update.detail}>{update.label}</Badge>)}</>;
-}
-
-export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectStatus[]; paths: Map<string, string>; onOpen: (s: ProjectStatus) => void; onSettings?: (s: ProjectStatus) => void }) {
-  return (
-    <div class="card list releases">
-      <div class="columns" aria-hidden="true"><span>Repository</span><span>Release</span><span>Status</span></div>
-      {list.map((s) => {
-        const path = paths.get(s.repo.toLowerCase());
-        const r = s.release;
-        const title = projectTitle(s);
-        const mode = releaseMode(s);
-        const suggested = !r.draft && r.suggest ? bumps(r.highest)[r.suggest.kind] : null;
-        const settings = path ? `Release settings for ${title}` : "Add this project’s clone folder in Projects to edit release settings";
-        return (
-          <div class="item project-item" key={`${s.repo} ${s.name}`}>
-            <button type="button" class="link" onClick={() => onOpen(s)}>
-              <span class="project-name">
-                <span class={`kind ${s.kind}`} title={KIND[s.kind]}><Icon name={s.kind === "app" ? "screen" : s.kind === "go" ? "terminal" : "package"} /></span>
-                <span class="identity">
-                  <span class="name">{title}</span>
-                  <span class="path" title={path ? tilde(path) : undefined}>{path ? tilde(path) : "No local clone"}</span>
-                </span>
-              </span>
-              <span class="version">
-                <span class={r.latest ? "mono" : "muted small"}>{r.latest?.tag ?? "Not published"}</span>
-                {mode && <span class="path" title={mode.detail}>{mode.label}</span>}
-              </span>
-              <span class="project-meta">
-                <StatusBadge s={s} />
-                {projectUpdates(s).map((update) => (
-                  <span key={update.id} class="delta" title={update.detail}>
-                    <span class="project-change-dot" aria-hidden="true" />
-                    {update.label}
-                    {update.id === "commits" && suggested && <span title={r.suggest!.reason}>{r.estimate ? "Est." : "Next"} {suggested}</span>}
-                  </span>
-                ))}
-                {r.decision && !suggested && !r.draft && <span class="small muted">{r.decision}</span>}
-              </span>
-            </button>
-            {onSettings && <button type="button" class="settings" onClick={() => onSettings(s)} disabled={!path} title={settings} aria-label={`Release settings for ${title}`}>
-              <Icon name="sliders" /><span class="sr">Release settings</span>
-            </button>}
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 const MARK: Record<ProjectStep["state"], { icon: "check" | "alert" | "circle" | "loader"; cls: string; label: string }> = {
@@ -105,9 +48,9 @@ const sentence = (parts: string[]) => {
   return `${capFirst(text)}.`;
 };
 
-function Step({ state, title, children }: { state: ProjectStep["state"]; title: string; children: ComponentChildren }) {
+function Step({ id, state, title, children }: { id: ProjectStepId; state: ProjectStep["state"]; title: string; children: ComponentChildren }) {
   return (
-    <li>
+    <li data-step={id}>
       <Mark state={state} />
       <span class="stack tight" style="gap: 0.3rem; flex: 1; min-width: 0">
         <strong>{title}</strong>
@@ -534,14 +477,14 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           {s.release.changes && <span class="muted small">{s.release.changes.commits.toLocaleString()} new {s.release.changes.commits === 1 ? "commit" : "commits"} since {s.release.changes.since}.</span>}
         </div>
       )}
-      {r.failure && <><Note tone="error" title={r.failure.step}>{r.failure.reason} <Out href={r.failure.url}>Failed job</Out></Note><Configuration s={s} onStatus={onStatus} /></>}
+      {r.failure && <><div data-step="failure"><Note tone="error" title={r.failure.step}>{r.failure.reason} <Out href={r.failure.url}>Failed job</Out></Note></div><Configuration s={s} onStatus={onStatus} /></>}
       {s.unreadable ? (
         <Note tone="error" title={`GitHub did not show ${s.repo}`}>
           <span>{s.unreadable} If the repository was renamed or deleted, change or remove its entry in the hub's tapster.yml.</span>
         </Note>
       ) : (
       <ol class="checks status">
-        <Step state={state("setup")} title="Release workflow">
+        <Step id="setup" state={state("setup")} title="Release workflow">
           {s.setup.ok ? (
             <>
               <span class="muted">On {s.defaultBranch}, the release workflow opens drafts, attests the archives and leaves signing to the hub.</span>
@@ -560,7 +503,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("protect")} title="Protection">
+        <Step id="protect" state={state("protect")} title="Protection">
           {s.protection.off ? (
             <span class="muted">The hub entry sets protection: off, so a stolen App key could tag code the hub would sign.</span>
           ) : s.protection.ok ? (
@@ -572,7 +515,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("entry")} title="Hub entry">
+        <Step id="entry" state={state("entry")} title="Hub entry">
           {s.entry.state === "merged" ? (
             <span class="muted">In {hubName.value}'s tapster.yml.</span>
           ) : s.entry.state === "proposed" ? (
@@ -584,10 +527,10 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("app")} title="The hub's App">
+        <Step id="app" state={state("app")} title="The hub's App">
           <AppStep s={s} onStatus={onStatus} />
         </Step>
-        <Step state={state("release")} title="Releases">
+        <Step id="release" state={state("release")} title="Releases">
           {s.paused || r.unavailable ? null : r.draft ? (
             r.failure ? <Note tone="error" title={`${r.draft.tag} needs attention`}>Review the failed step and Configuration above.</Note> : r.draft.note ? (
               <Note tone="error" title={`The hub will not publish the draft ${r.draft.tag}`}>
@@ -613,7 +556,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
               <a href={r.latest.url} target="_blank" rel="noopener noreferrer">
                 {r.latest.tag}
               </a>
-              {r.latest.byHub ? ", published by the hub." : ". The hub did not publish it."}
+              {r.latest.byHub ? ", published by the hub." : ". No matching publication was found in the hub."}
             </span>
           ) : (
             <span class="muted">No release yet.</span>
@@ -622,7 +565,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           <ReleaseBox s={s} onStatus={onStatus} />
         </Step>
         {s.secrets.names.length > 0 && s.secrets.published && (
-          <Step state="open" title="Old release secrets">
+          <Step id="secrets" state="open" title="Old release secrets">
             <span class="muted">The hub has published a release of {s.name}, so these secrets are no longer needed. tapster shows their names only.</span>
             {remove.map((c) => (
               <Cmd key={c} text={c} />

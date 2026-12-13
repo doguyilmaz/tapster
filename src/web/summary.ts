@@ -9,7 +9,7 @@ export const groups = {
   paused: "Paused",
 };
 
-export type ProjectFocus = ProjectStepId | "config" | "manage";
+export type ProjectFocus = ProjectStepId | "failure" | "config" | "manage";
 
 export type ProjectSummary = {
   group: keyof typeof groups;
@@ -34,7 +34,7 @@ export function projectSummary(s: ProjectStatus): ProjectSummary {
 
   if (s.unreadable) return issue("Repository unavailable", s.unreadable, "Review project");
   if (r.unavailable || r.unverified) return issue("Release status unverified", "GitHub did not return enough information to verify this release. Check again before retrying.", "Review status", "release");
-  if (r.failure) return issue(`${r.failure.step} failed`, r.failure.reason, "Review failure");
+  if (r.failure) return issue(`${r.failure.step} failed`, r.failure.reason, "Review failure", "failure");
   if (draft?.note) return issue(`Draft ${draft.tag} blocked`, draft.note, config ? "Review configuration" : "Review draft", config ? "config" : "release");
   if (s.paused) return { group: "paused", title: "Publishing paused", detail: `The hub skips ${s.repo} until you resume publishing. Existing releases remain available.`, action: "Manage publishing", focus: "manage" };
   if (config) return issue(s.config?.pending ? "Review configuration changes" : "Update the hub entry", config.detail, "Review configuration", "config");
@@ -64,5 +64,6 @@ export function projectSummary(s: ProjectStatus): ProjectSummary {
     if (!gate.ok) return issue("Check the latest commit", gate.why ?? next.label, "Review commit", "release");
     return ready(r.latest ? "Review the next release" : "Prepare the first release", r.decision || r.suggest?.reason || `Choose a version for the latest commit on ${s.defaultBranch}. Review the tag before creating it on GitHub.`, "Review release", "release");
   }
-  return { group: "current", title: r.latest?.byHub ? `Published ${r.latest.tag}` : `Tagged ${r.atHead}`, detail: r.latest?.byHub ? "The hub published this release on GitHub." : `The latest commit on ${s.defaultBranch} already has a version tag.`, action: "View release", focus: "release" };
+  if (!r.latest || (r.atHead && r.atHead !== r.latest.tag)) return ready(`Tagged ${r.atHead}`, "This commit has a tag. Check the workflow before creating another release.", "Review tag", "release");
+  return { group: "current", title: `Published ${r.latest.tag}`, detail: r.latest.byHub ? "The hub published this release on GitHub." : `The latest commit on ${s.defaultBranch} already has this release on GitHub.`, action: "View release", focus: "release" };
 }

@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AddOptionsView, AddView, CommitResult, DiffView, InspectView, LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
 import { type OneGo, addInOneGo, oneGoRefusal } from "../oneclick";
+import type { ProjectFocus } from "../summary";
 import type { ProjectStepId } from "../status";
 import { notes } from "../steps";
 import { post } from "./api";
@@ -13,13 +14,22 @@ import { BranchSync } from "./sync";
 import { Badge, Busy, Cmd, DiffBlock, Icon, Note, Problem, Spinner, useTrap } from "./ui";
 
 // name: one package of a repository that publishes several; without it the sheet shows the repository's first.
-export type SheetTarget = { repo: string; name?: string; path: string | null; others: string[]; details?: LocalProject["details"]; listed: boolean; settings?: boolean };
+export type SheetTarget = { repo: string; name?: string; path: string | null; others: string[]; details?: LocalProject["details"]; listed: boolean; settings?: boolean; focus?: ProjectFocus };
 
-function Frame({ title, sub, onClose, children }: { title: string; sub: ComponentChildren; onClose: () => void; children: ComponentChildren }) {
+function Frame({ title, sub, onClose, children, focus }: { focus?: ProjectFocus; title: string; sub: ComponentChildren; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   useTrap(ref, () => close.current());
+  useEffect(() => {
+    if (!focus || !ref.current) return;
+    const region = ref.current.querySelector<HTMLElement>(`[data-step="${focus}"]`);
+    if (!region) return;
+    if (region instanceof HTMLDetailsElement) region.open = true;
+    region.tabIndex = -1;
+    region.focus({ preventScroll: true });
+    region.scrollIntoView({ block: "start" });
+  }, [focus]);
   return (
     <>
       <div class="sheet-back" onClick={onClose} />
@@ -539,7 +549,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   };
   const card = status && <StatusCard s={status} onStatus={setStatus} fix={fix} onSettings={info && !added ? () => setEditing(true) : undefined} />;
   return (
-    <Frame title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={applying || running ? () => say("info", "Wait for the current step to finish.") : onClose}>
+    <Frame focus={target.focus} title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={applying || running ? () => say("info", "Wait for the current step to finish.") : onClose}>
       {path && !info && !problem && (
         <p class="row muted" role="status">
           <Spinner /> Reading the clone and its repository
