@@ -46,6 +46,7 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   const match = (p: { repo: string | null }) => p.repo?.toLowerCase() === repo.toLowerCase();
   const pkgs = all.filter(match);
   const blockers = (parsed?.invalid.filter(match) ?? []).map(({ reason, fix }) => ({ reason, fix }));
+  if (pkgs.some((p) => p.paused)) blockers.push({ reason: "Publishing is paused.", fix: "Resume the repository in Projects." });
   if (!pkgs.length && !blockers.length) blockers.push({ reason: "Project missing from this hub.", fix: "Propose the entry through tapster setup or tapster add." });
   const branch = (await gh.getRepo(repo)).default_branch;
   const tip = await headOf(gh, repo, branch);

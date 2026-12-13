@@ -380,7 +380,7 @@ export function autoTagSteps(checkout: { sha: string; tag: string }): string {
 
 type FileInfo = { content: string; sha: string };
 
-async function hubFile(gh: GitHub, hub: string): Promise<{ text: string; sha: string }> {
+export async function hubFile(gh: GitHub, hub: string): Promise<{ text: string; sha: string }> {
   try {
     const f = await gh.json<FileInfo>("GET", `/repos/${hub}/contents/tapster.yml?ref=main`);
     return { text: Buffer.from(f.content, "base64").toString("utf8"), sha: f.sha };
@@ -390,19 +390,31 @@ async function hubFile(gh: GitHub, hub: string): Promise<{ text: string; sha: st
   }
 }
 
-type HubPull = { branch: string; title: string; text: string; sha: string; body: string; taken: string };
+type HubPull = { resume?: boolean; branch: string; title: string; text: string; sha: string; body: string; taken: string };
 
-async function openHubPull(gh: GitHub, hub: string, p: HubPull): Promise<{ url: string; head: string }> {
+export async function openHubPull(gh: GitHub, hub: string, p: HubPull): Promise<{ url: string; head: string }> {
   const head = (await gh.json<{ object: { sha: string } }>("GET", `/repos/${hub}/git/ref/heads/main`)).object.sha;
+  let prepared: string | null = null;
   try {
     await gh.json("POST", `/repos/${hub}/git/refs`, { ref: `refs/heads/${p.branch}`, sha: head });
   } catch (e) {
-    if (e instanceof GitHubError && e.status === 422) throw new TapsterError(`the hub already has a branch ${p.branch}`, p.taken);
-    throw e;
+    if (!(e instanceof GitHubError) || e.status !== 422) throw e;
+    const taken = new TapsterError(`the hub already has a branch ${p.branch}`, p.taken);
+    if (!p.resume) throw taken;
+    const ref = await gh.json<{ object: { sha: string } }>("GET", `/repos/${hub}/git/ref/heads/${p.branch}`);
+    if (ref.object.sha !== head) {
+      const sha = ref.object.sha;
+      const diff = await gh.json<{ total_commits: number; merge_base_commit: { sha: string }; files?: { filename: string; status: string }[] }>("GET", `/repos/${hub}/compare/${head}...${sha}`);
+      if (diff.total_commits !== 1 || diff.merge_base_commit.sha !== head || diff.files?.length !== 1 ||
+          diff.files[0]?.filename !== "tapster.yml" || diff.files[0].status !== "modified" || await readHubFile(gh, hub, "tapster.yml", sha) !== p.text) throw taken;
+      prepared = sha;
+    }
   }
-  const put = await gh.json<{ commit: { sha: string } }>("PUT", `/repos/${hub}/contents/tapster.yml`, { message: p.title, content: Buffer.from(p.text).toString("base64"), sha: p.sha, branch: p.branch });
+  const sha = prepared ?? (await gh.json<{ commit: { sha: string } }>("PUT", `/repos/${hub}/contents/tapster.yml`, {
+    message: p.title, content: Buffer.from(p.text).toString("base64"), sha: p.sha, branch: p.branch,
+  })).commit.sha;
   const pr = await gh.json<{ html_url: string }>("POST", `/repos/${hub}/pulls`, { title: p.title, head: p.branch, base: "main", body: p.body });
-  return { url: pr.html_url, head: put.commit.sha };
+  return { url: pr.html_url, head: sha };
 }
 
 export async function proposeEntry(gh: GitHub, hub: string, name: string, repo: string, entry: string): Promise<{ url: string; head: string }> {
@@ -432,7 +444,7 @@ export async function proposeUpdate(gh: GitHub, hub: string, name: string, entry
 
 // app: what tells the app an entry ships apart from the other packages of its repository.
 export type EntryApp = { name: string | null; bundleIds: string[]; feed: string | null };
-export type HubEntry = { name: string; repo: string; kind: "go" | "bun" | "app"; workflow: string; protection: string; description: string | null; certificate?: string; app?: EntryApp; state: "merged" | "proposed"; pr: string | null };
+export type HubEntry = { paused?: boolean; name: string; repo: string; kind: "go" | "bun" | "app"; workflow: string; protection: string; description: string | null; certificate?: string; app?: EntryApp; state: "merged" | "proposed"; pr: string | null };
 
 function entryApp(o: Record<string, unknown>): EntryApp | undefined {
   const nested = o.app && typeof o.app === "object" ? (o.app as Record<string, unknown>) : null;
@@ -461,6 +473,7 @@ export function entriesIn(text: string | null, owner: string): Omit<HubEntry, "s
     return [
       {
         name: o.name,
+        ...(o.paused === true ? { paused: true } : {}),
         repo: o.repo,
         kind: o.kind === "bun" || o.kind === "app" ? o.kind : "go",
         workflow: typeof o.workflow === "string" && /^[A-Za-z0-9._-]+\.ya?ml$/.test(o.workflow) ? o.workflow : "release.yml",

@@ -163,6 +163,7 @@ export type ProjectStatus = {
   protection: { ok: boolean; dependabot?: boolean; off: boolean; problems: string[] };
   entry: { state: "merged" | "proposed" | "missing"; pr: string | null; proposal: { head: string; entry: string } | null; blocked: string | null };
   app: ReachView & { installUrl: string };
+  paused?: boolean;
   release: {
     latest: { tag: string; url: string; byHub: boolean } | null;
     // waiting: the other packages of the repository whose files the draft still lacks; the hub holds it for them.

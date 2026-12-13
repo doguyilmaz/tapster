@@ -7,6 +7,7 @@ import { confirm } from "./confirm";
 import { hub, hubName, problemOf, say, statusOf, tilde } from "./state";
 import { Badge, Busy, Cmd, Icon, Note, Out, Problem, Spinner, ofProject } from "./ui";
 import { capFirst } from "../steps";
+import { Manage } from "./manage";
 import { Configuration } from "./config";
 
 export const KIND: Record<string, string> = { go: "Go with GoReleaser", bun: "Bun", app: "Mac app with Sparkle" };
@@ -22,6 +23,7 @@ const q = (s: ProjectStatus) => `hub=${encodeURIComponent(hubName.value ?? "")}&
 export const projectTitle = (s: Pick<ProjectStatus, "repo" | "name" | "shares">) => (s.shares?.length ? `${s.repo} · ${s.name}` : s.repo);
 
 export function StatusBadge({ s }: { s: ProjectStatus }) {
+  if (s.paused) return <Badge>Publishing paused</Badge>;
   const next = projectNext(s);
   if (!next) return <Badge tone="ok">{s.release.latest ? `Published ${s.release.latest.tag}` : "Ready"}</Badge>;
   return <Badge tone={next.state === "attention" ? "error" : next.state === "wait" ? undefined : "next"}>{next.label}</Badge>;
@@ -588,6 +590,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
       </ol>
       )}
       {!s.unreadable && <Configuration s={s} onStatus={onStatus} />}
+      {s.entry.state === "merged" && <Manage key={s.name} s={s} />}
       {s.secrets.names.length > 0 && !s.secrets.published && (
         <Note tone="info" title="Old release secrets">
           <span>

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { TapsterError } from "../errors";
+import { manage, manageHelp, managementCommands } from "./manage";
 import { add } from "./add";
 import { doctor } from "./doctor";
 import { init } from "./init";
@@ -15,6 +16,7 @@ const usage = `tapster: publish your projects' releases from one Homebrew tap
   tapster setup       same as tapster; kept for existing commands and scripts
   tapster service     keep tapster setup running on this computer: install, uninstall, status, logs
   tapster init        set up this hub clone; run it again to finish or repair the setup
+  tapster pause, resume, remove, disconnect, policy  review a hub change for a package
   tapster add         prepare this project clone and propose it to the hub
   tapster doctor      check the hub's setup and name the fix for each finding
   tapster mcp         serve tapster's tools to an AI assistant over MCP (stdio)
@@ -111,6 +113,10 @@ try {
   else if (cmd === "service") await service(args);
   else if (cmd === "mcp") await mcp(args);
   else if (cmd === "init") await init(args);
+  else if (managementCommands.some((key) => key === cmd)) {
+    if (args.includes("--help") || args.includes("-h")) console.log(manageHelp);
+    else await manage(cmd, args);
+  }
   else if (cmd === "add") await add(args);
   else if (cmd === "doctor") {
     if (args.length) throw new TapsterError(`unknown option ${args.join(" ")}`, "tapster doctor takes no options.");

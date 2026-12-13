@@ -127,6 +127,14 @@ try {
     await close();
   }
   check("direct release settings save push, manual and daily modes");
+  await page.clickText("remoteonly", ".project-item button");
+  await page.clickText("Manage publishing", ".sheet summary");
+  await page.clickText("Preview changes", ".sheet button");
+  await has("Future hub checks skip this repository");
+  await page.clickText("Cancel", ".sheet details[open] button");
+  assert(!repo.files!.get("tapster.yml")!.includes("paused: true"));
+  await close();
+  check("a pause preview can be cancelled without changing hub configuration");
   await page.click('nav a[href="/setup"]');
   await page.clickText("GitHub App", ".route button");
   await page.clickText("Replace the App key");

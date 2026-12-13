@@ -15,6 +15,7 @@ import { hubRoutes, appCallback, warmStart } from "./api/hub";
 import { doorbellRoutes } from "./api/doorbell";
 import { keyRoutes } from "./api/keys";
 import { linuxRoutes } from "./api/linux";
+import { manageRoutes } from "./api/manage";
 import { entryRoutes } from "./api/entry";
 import { projectRoutes } from "./api/projects";
 import { statusRoutes } from "./api/status";
@@ -56,6 +57,7 @@ export function routes(s: Session, quit: () => void): Routes {
     ...projectRoutes,
     ...statusRoutes,
     ...entryRoutes,
+    ...manageRoutes,
     ...updateRoutes,
     "GET /api/session": async (): Promise<SessionView> => {
       const repo = await currentRepo(s.deps.cwd).catch(() => null);

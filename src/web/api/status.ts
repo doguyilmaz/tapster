@@ -237,6 +237,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     repo: e.repo,
     url: project.html_url,
     kind: e.kind,
+    ...(e.paused || others.some((p) => p.paused) ? { paused: true } : {}),
     defaultBranch: branch,
     setup: { ok: setup.length === 0, problems: setup, triggers: workflow ? releaseTriggers(workflow) : [] },
     protection: { ok: problems.length === 0, dependabot: e.protection === "dependabot", off: e.protection === "off", problems },
@@ -333,9 +334,10 @@ const releaseBody = z.object({ hub: z.string(), repo: z.string().regex(REPO), ta
 
 // name: one package of the repository; without it, the first the hub lists, as tags and the doorbell serve them all.
 export async function hubProject(gh: GitHub, hub: string, repo: string, name?: string | null): Promise<HubEntry> {
-  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase() && (!name || e.name === name));
+  const entries = (await hubEntries(gh, hub)).filter((e) => e.repo.toLowerCase() === repo.toLowerCase());
+  const entry = entries.find((e) => !name || e.name === name);
   if (!entry) throw new TapsterError(`${name ? `${name} of ${repo}` : repo} is not in ${hub}`, "Add the project to the hub first.");
-  return entry;
+  return entries.some((p) => p.paused) ? { ...entry, paused: true } : entry;
 }
 
 async function release(c: Ctx) {
@@ -343,6 +345,7 @@ async function release(c: Ctx) {
   const { gh, login } = await me(c.s);
   const hub = checkHub(body.hub, login);
   const entry = await hubProject(gh, hub, body.repo);
+  if (entry.paused) throw new TapsterError("Publishing is paused", "Resume the project before tagging.");
   const branch = (await gh.getRepo(entry.repo)).default_branch;
   const head = await headOf(gh, entry.repo, branch);
   if (!head) throw new TapsterError(`GitHub did not show the latest commit on ${branch}`, "Try again in a moment.");

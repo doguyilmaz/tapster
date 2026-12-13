@@ -126,6 +126,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
   const releaseLabel = automatic ? "Automatic releases enabled" : r.autoTag ? "Check release settings" : `Release ${next}`;
   const release: ProjectStep = (() => {
     const step = (state: ProjectStep["state"], label: string): ProjectStep => ({ id: "release", state, label });
+    if (s.paused) return step("wait", "Publishing paused");
     if (r.draft?.note) return step("attention", `Fix the draft ${r.draft.tag}`);
     if (r.draft?.waiting?.length) return step("wait", `${r.draft.tag} waits for ${r.draft.waiting.join(" and ")}`);
     if (r.draft) return step("wait", `The hub publishes ${r.draft.tag} next`);
@@ -158,6 +159,7 @@ const ready = (s: ProjectStatus) => projectSteps(s).every((x) => !SETUP.includes
 
 export function canRelease(s: ProjectStatus): { ok: boolean; why: string | null } {
   if (s.unreadable) return { ok: false, why: s.unreadable };
+  if (s.paused) return { ok: false, why: "Publishing is paused." };
   if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases check each push to the default branch. Run tapster auto on GitHub to check again." : "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." };
   if (!s.setup.ok) return { ok: false, why: `First the release workflow on ${s.defaultBranch} must be tapster's.` };
   if (!s.release.head) return { ok: false, why: `GitHub did not show the latest commit on ${s.defaultBranch}. Check again in a moment.` };
