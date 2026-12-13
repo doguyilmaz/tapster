@@ -1,7 +1,7 @@
 import { post } from "./api";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
-import { addingProject, clones, go, hub, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, session, statusError, statuses, tilde } from "./state";
+import { addingProject, clones, go, hub, hubName, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, session, statusError, statuses, tilde } from "./state";
 import { type SheetTarget, ProjectSheet } from "./sheet";
 import { KIND, StatusRows } from "./status";
 import { projectNext, projectUpdates } from "../status";
@@ -43,9 +43,10 @@ function byStatus(listed: ProjectStatus[]) {
   const groups: ProjectStatus[][] = [[], [], []];
   for (const s of listed) {
     const step = projectNext(s);
-    const attention = s.unreadable || s.release.unavailable || s.release.unverified || s.release.failure || s.release.draft?.note || projectUpdates(s).some((u) => u.id === "config");
+    const updates = projectUpdates(s);
+    const attention = s.unreadable || s.release.unavailable || s.release.unverified || s.release.failure || s.release.draft?.note || updates.some((u) => u.id === "config");
     const rank = attention || step?.state === "attention" || s.app.reaches === false || !s.protection.ok && !s.protection.off
-      ? 0 : s.paused || step || projectUpdates(s).length ? 1 : 2;
+      ? 0 : s.paused || step || updates.length ? 1 : 2;
     groups[rank]!.push(s);
   }
   return [groups.flat(), ...groups];
@@ -91,6 +92,7 @@ function Directory({ list, local, open }: { list: ProjectStatus[]; local: Map<st
 
 export function Projects() {
   const h = hub.value;
+  const name = hubName.value;
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [roots, setRoots] = useState<string[]>(savedRoots());
   const [folder, setFolder] = useState("");
@@ -99,23 +101,27 @@ export function Projects() {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<SheetTarget | null>(null);
   const [scanning, setScanning] = useState(false);
-  const run = async (extra = roots) => {
-    if (!h) return;
+  const run = async (extra = roots, force = true) => {
+    if (!name) return;
     setScanning(true);
     setProblem(null);
     try {
-      const [folders] = await Promise.allSettled([loadClones(extra), loadStatuses()]);
+      const [folders] = await Promise.allSettled([loadClones(extra), loadStatuses(force)]);
       if (folders.status === "rejected") setProblem(problemOf(folders.reason));
     } finally {
       setScanning(false);
     }
   };
   useEffect(() => {
-    if (!h) return;
+    if (!name) return;
     const recent = lastChecked.value && Date.now() - lastChecked.value < 15_000 && !statusError.value;
-    if (!recent || clones.value?.hub !== h.name) void run();
-  }, [h?.name]);
-  if (!h) return null;
+    if (!recent) void run(roots, false);
+    else if (clones.value?.hub !== name) void loadClones(roots).catch((e) => setProblem(problemOf(e)));
+  }, [name]);
+  useEffect(() => {
+    if (statusError.value) setOpen(null);
+  }, [statusError.value]);
+  if (!h) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
   const browse = async () => {
     setPicking(true);
     setProblem(null);

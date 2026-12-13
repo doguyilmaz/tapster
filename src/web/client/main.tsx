@@ -8,7 +8,7 @@ import { HubChooser } from "./hubs";
 import { Projects } from "./projects";
 import { Back, Setup } from "./setup";
 import { landing } from "../steps";
-import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubName, loadAccount, loadHub, openStop, path, problemOf, recall, remember, restoreHub, say, session, statusCached, toast } from "./state";
+import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubName, loadAccount, loadHub, path, problemOf, recall, remember, restoreHub, say, session, statusCached, toast } from "./state";
 import { Icon, Note, Problem, Spinner } from "./ui";
 import { Confirm } from "./confirm";
 import { Banners, watchTapster } from "./update";
@@ -20,11 +20,10 @@ const choosing = signal(false);
 function readReturn(): void {
   const l = landing(location.search);
   if (!l) return;
-  history.replaceState(null, "", location.pathname);
+  go(`/setup?step=${l.open}`, true);
   if (l.hub && l.hub !== hubName.value) chooseHub(l.hub, false);
   appResult.value = l.app;
   doorbellResult.value = l.doorbell;
-  openStop.value = l.open;
   back.value = l;
 }
 
@@ -177,7 +176,7 @@ function Page() {
   }
   if (path.value === "/projects" || path.value === "/health") {
     if (hubError.value) return <div class="stack"><Problem problem={hubError.value} /><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div>;
-    if (!hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
+    if (path.value === "/health" && !hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
   }
   if (path.value === "/projects") return <Projects key={hubName.value} />;
   if (path.value === "/health") return <Health key={hubName.value} />;

@@ -27,6 +27,8 @@ export const remember = (key: string, value: string | null) => {
 export const recall = saved;
 
 export const path = signal(location.pathname);
+const stepFromUrl = () => location.pathname === "/setup" ? new URLSearchParams(location.search).get("step") : null;
+export const openStop = signal(stepFromUrl());
 export const addingProject = signal(location.pathname === "/projects" && location.search === "?add");
 export const session = signal<SessionView | null>(null);
 export const account = signal<AccountView | null>(null);
@@ -76,18 +78,26 @@ export function restoreHub(): void {
   hubCached.value = true;
 }
 
+function readRoute(): void {
+  path.value = location.pathname;
+  addingProject.value = location.pathname === "/projects" && location.search === "?add";
+  openStop.value = stepFromUrl();
+}
+
 export function go(to: string, replace = false): void {
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
-  path.value = location.pathname;
-  addingProject.value = to === "/projects?add";
+  readRoute();
   window.scrollTo({ top: 0 });
 }
 
-addEventListener("popstate", () => {
-  path.value = location.pathname;
-  addingProject.value = location.pathname === "/projects" && location.search === "?add";
-});
+export function pickStep(step: string): void {
+  if (step === openStop.value && location.pathname === "/setup") return;
+  history.pushState(null, "", `/setup?step=${encodeURIComponent(step)}`);
+  readRoute();
+}
+
+addEventListener("popstate", readRoute);
 
 export function say(tone: "ok" | "error" | "info", text: string): void {
   toast.value = { tone, text };
@@ -176,10 +186,10 @@ let hubRequest = 0;
 let scanRequest = 0;
 
 // The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
-export function loadStatuses(afterWrite = false): Promise<void> {
+export function loadStatuses(force = false): Promise<void> {
   const name = hubName.value;
   if (!name) return Promise.resolve();
-  if (!afterWrite && loading?.hub === name) return loading.done;
+  if (!force && loading?.hub === name) return loading.done;
   restoreStatuses(name);
   const request = { hub: name, done: Promise.resolve() };
   loading = request;
@@ -285,8 +295,6 @@ export function setMac(name: string, choice: MacChoice): void {
   remember(MAC_KEY(name), choice);
   macChoice.value = { ...macChoice.value, [name]: choice };
 }
-
-export const openStop = signal<string | null>(null);
 
 export const appResult = signal<Answer | null>(null);
 

@@ -6,7 +6,7 @@ import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
 import { clonePaths, targetOf } from "./projects";
 import { type SheetTarget, ProjectSheet } from "./sheet";
-import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
+import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
 import { StatusRows } from "./status";
 import { Extras } from "./extras";
 import { confirm } from "./confirm";
@@ -526,8 +526,8 @@ function Files({ h }: { h: HubView }) {
 function Projects({ h }: { h: HubView }) {
   const [open, setOpen] = useState<SheetTarget | null>(null);
   useEffect(() => {
-    void loadStatuses();
     if (clones.value?.hub !== h.name) void loadClones().catch(() => undefined);
+    void loadStatuses();
   }, [h.name]);
   const list = statuses.value?.hub === h.name ? statuses.value.list : null;
   const local = clonePaths(clones.value?.hub === h.name ? clones.value.scan.projects : []);
@@ -588,11 +588,6 @@ export function Back({ title }: { title: string }) {
 
 export function Setup() {
   const h = hub.value;
-  const [open, setOpen] = useState<StopId | "extras" | null>(() => {
-    const asked = openStop.value as StopId | null;
-    openStop.value = null;
-    return asked;
-  });
   const panelRef = useRef<HTMLDivElement>(null);
   const routeRef = useRef<HTMLOListElement>(null);
   useEffect(() => {
@@ -642,11 +637,13 @@ export function Setup() {
   const first = appResult.value?.kind === "created" ? "app" : firstOpen(list);
   if (hubCached.value || statusCached.value) kept.current = first;
   else if (kept.current === first) kept.current = null;
+  const requested = openStop.value;
+  const open = requested === "extras" ? requested : list.find((s) => s.id === requested)?.id;
   const current = open ?? kept.current ?? first;
   const done = list.filter((s) => s.state === "done" || s.state === "skipped").length;
   const next = list.find((s) => s.state === "now" || s.state === "attention");
   const pick = (id: StopId | "extras") => {
-    setOpen(id);
+    pickStep(id);
     if (window.matchMedia("(max-width: 900px)").matches) {
       requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" }));
     }

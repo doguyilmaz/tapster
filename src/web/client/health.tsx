@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { HealthView, Problem as ProblemView } from "../contract";
 import { get, post } from "./api";
-import { go, hub, loadHub, openStop, problemOf, say } from "./state";
+import { go, hub, loadHub, problemOf, say } from "./state";
 import { Badge, Busy, Icon, Note, Out, Problem, Spinner } from "./ui";
 import { capFirst } from "../steps";
 
@@ -57,10 +57,7 @@ function FixButton({ name, fix, hub: hubName, onFixed }: { name: string; fix: st
       <button
         type="button"
         class="btn secondary small"
-        onClick={() => {
-          openStop.value = stop;
-          go("/setup");
-        }}
+        onClick={() => go(stop ? `/setup?step=${stop}` : "/setup")}
       >
         Fix it in Setup
         <Icon name="arrow" />

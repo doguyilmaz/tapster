@@ -77,7 +77,7 @@ button, input, select { font: inherit; color: inherit; }
 .checking:empty, .build { display: none; }
 .end { margin-left: auto; gap: 0.25rem; }
 .appearance, .quit, .settings { display: grid; place-items: center; position: relative; background: transparent; border-radius: 8px; color: var(--muted); border: 0; width: 36px; height: 36px; cursor: pointer; }
-.appearance select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.appearance select { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .appearance:focus-within { outline: 2px solid var(--focus); }
 .appearance:hover, .quit:hover, .settings:enabled:hover { color: var(--ink); background: var(--raised); }
 .who { font-weight: 550; font-size: 0.87rem; margin-right: auto; }
@@ -100,8 +100,10 @@ main:focus { outline: none; }
   .brand img { width: 30px; height: 30px; }
   .picker { max-width: 27vw; padding-block: 0.35rem; }
   .nav { order: 3; margin-left: auto; }
-  .end { order: 4; margin-left: 0; }
-  .checking { order: 5; width: 100%; }
+  .end { order: 4; }
+  .nav ~ .end { margin-left: 0; }
+  .top { position: relative; }
+  .checking { position: absolute; top: 100%; right: 1rem; height: 1.25rem; font-size: 0.75rem; pointer-events: none; }
   .who { display: none; }
 }
 @media (max-width: 860px) {
