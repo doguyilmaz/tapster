@@ -184,6 +184,7 @@ export type ProjectStatus = {
 export type ConfigView = {
   entry: string;
   update: string | null;
+  identityChange?: string;
   from: string[];
   manual: string[];
   pending: { pr: string; head: string | null; entry: string | null; blocked: string | null } | null;
@@ -192,7 +193,7 @@ export type ConfigView = {
 export type EntryCheck = { before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 4;
+export const STATUS_VIEW_VERSION = 5;
 
 export type StatusView = { projects: ProjectStatus[] };
 

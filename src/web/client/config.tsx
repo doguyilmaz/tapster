@@ -183,8 +183,9 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
         </Note>
       )}
       {!editing && !p && c.update && (
-        <Note tone="info" title="The entry lacks what the project ships now">
-          <span>tapster read this from {c.from.join("; ")}. Proposing it adds these lines and changes no other.</span>
+        <Note tone="info" title="Review the proposed configuration">
+          <span>tapster read this from {c.from.join("; ")}. Check the changes below before opening a pull request.</span>
+          {c.identityChange && <strong>{c.identityChange}</strong>}
           <DiffBlock before={c.entry} after={c.update} label={`The update tapster proposes for ${s.name}`} />
           <div class="row">
             <Busy busy={busy} holds={ofProject(s, (p) => p.config)} class="btn primary small" onClick={propose}>

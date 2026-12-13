@@ -1,6 +1,6 @@
 import { appFromProjectYml, feedName, helpersOf, plistDict } from "../../appsource";
 import { hasHomebrew } from "../../cli/hubpr";
-import { type EntrySources, deriveUpdate, refusedDraftApp } from "../../entryupdate";
+import { type EntrySources, deriveUpdate, draftApp } from "../../entryupdate";
 import { GitHubError, TapsterError } from "../../errors";
 import type { GitHub, Release } from "../../github";
 import { readHubFile } from "../../hubcommit";
@@ -99,7 +99,7 @@ export function remoteSources(gh: GitHub, o: ConfigInput): EntrySources {
     }),
     workflow: o.workflow,
     file: (path) => bytesAt(gh, o.repo, path, o.ref),
-    draft: (assets, commands) => refusedDraftApp(gh, o.repo, assets, o.releases, commands, o.memo),
+    draft: (assets, commands, purpose) => draftApp(gh, o.repo, assets, o.releases, commands, o.memo, purpose),
   };
 }
 
@@ -128,5 +128,7 @@ export async function configOf(gh: GitHub, o: ConfigInput): Promise<ConfigView |
     }
   }
   const found = await deriveUpdate(entry, remoteSources(gh, o)).catch((e) => (e instanceof GitHubError ? { entry: null, from: [], manual: [] } : Promise.reject(e)));
-  return { entry, update: found.entry, from: found.from, manual: found.manual, pending: null };
+  const view: ConfigView = { entry, update: found.entry, from: found.from, manual: found.manual, pending: null };
+  if ("identityChange" in found) view.identityChange = found.identityChange;
+  return view;
 }

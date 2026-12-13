@@ -462,7 +462,7 @@ try {
   await page.clickText("octo/aims", ".item button.link");
   await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await page.clickText("Refresh", ".sheet button");
-  await page.waitFor("document.body.textContent.includes('The entry lacks what the project ships now')", 20000);
+  await page.waitFor("document.body.textContent.includes('Review the proposed configuration')", 20000);
   await page.eval(toConfig);
   await shot("18-aims-update");
   await audit("aims-update");

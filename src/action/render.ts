@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ChecksumLine, parseChecksums, sha256 } from "../checksums";
 import { dmgName } from "../appcheck";
+import { isMachO, readTarGz } from "../archive";
 import { type AppPackage, type CliPackage, type PackageConfig, type Platform, isApp, parseTag, versionOf } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
@@ -91,6 +92,31 @@ export async function recoverPublishing(gh: GitHub, packages: PackageConfig[], s
   return next;
 }
 
+// A configuration PR can land before its draft is signed. Check changed links
+// against the published archives before rewriting a working cask for that tag.
+export async function publishedLinksAvailable(
+  gh: Pick<GitHub, "downloadAsset">, pkg: CliPackage, release: Release, lines: ChecksumLine[], current: string | null,
+): Promise<boolean> {
+  const app = pkg.app;
+  const version = versionOf(release.tag_name);
+  if (!app?.binaries.length || !current?.includes(`  version "${version}"\n`)) return true;
+  const links = new Set(current.split("\n").map((line) => line.trim()));
+  const added = app.binaries.filter((path) => !links.has(`binary "#{appdir}/${app.name}/${path}"`));
+  if (!added.length) return true;
+  for (const [platform, template] of Object.entries(pkg.assets)) {
+    if (!platform.startsWith("darwin")) continue;
+    const name = template.replaceAll("{version}", version);
+    const asset = release.assets.find((a) => a.name === name);
+    const checksum = lines.find((line) => line.name === name);
+    if (!asset || !checksum) return false;
+    const data = await gh.downloadAsset(pkg.repo, asset.id);
+    if (sha256(data) !== checksum.sha256) throw new TapsterError(`${name} differs from its published checksum`, "Check the published archive.");
+    const entries = readTarGz(data);
+    if (!added.every((path) => entries.some((e) => e.name === `${app.name}/${path}` && e.type === "file" && (e.mode & 0o111) !== 0 && isMachO(e.data)))) return false;
+  }
+  return true;
+}
+
 export async function renderMode(ctx: Context): Promise<void> {
   const gh = new GitHub(readSecret("GITHUB_TOKEN"));
   const ws = ctx.workspace;
@@ -124,7 +150,13 @@ export async function renderMode(ctx: Context): Promise<void> {
       }
       const input = { pkg, version: versionOf(latest.tag), downloads: buildDownloads(pkg, latest.tag, lines), ...text, license: pkg.license ?? null };
       const cask = renderCask(input);
-      if (cask && (await readIfExists(join(ws, caskPath(pkg.name)))) !== cask) changes.push({ path: caskPath(pkg.name), content: cask });
+      if (cask) {
+        const current = await readIfExists(join(ws, caskPath(pkg.name)));
+        if (current !== cask) {
+          if (await publishedLinksAvailable(gh, pkg, r, lines, current)) changes.push({ path: caskPath(pkg.name), content: cask });
+          else record({ item: pkg.name, result: "skipped", detail: `Keeping the current cask until a release contains the new app command paths. ${latest.tag} lacks them.` });
+        }
+      }
       const scoop = renderScoop(input);
       if (scoop && (await readIfExists(join(ws, scoopPath(pkg.name)))) !== scoop) changes.push({ path: scoopPath(pkg.name), content: scoop });
       rendered.push(`${pkg.name} ${latest.tag}`);

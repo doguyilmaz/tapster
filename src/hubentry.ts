@@ -1,4 +1,4 @@
-import { isMap, isSeq, parse, parseDocument, type YAMLMap } from "yaml";
+import { isMap, isScalar, isSeq, parse, parseDocument, type YAMLMap } from "yaml";
 import { parseHub } from "./config";
 import { TapsterError } from "./errors";
 import { CERT_LABEL } from "./certificates";
@@ -123,6 +123,36 @@ export function changedEntry(before: string, after: string, name: string, owner:
   if (entry === null) return null;
   try {
     return withEntryText(before, name, entry, owner) === after ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+// A reviewed migration changes only the literal bundle id and existing CLI paths.
+// Keep the owner's comments, quoting, list style and custom settings intact.
+export function withAppMigration(entry: string, id: string, paths: string[]): string | null {
+  const doc = parseDocument(entry);
+  const app = doc.getIn([0, "app"], true);
+  if (doc.errors.length || !isMap(app)) return null;
+  const binaries = app.get("binaries", true);
+  if (!isSeq(binaries) || binaries.items.length !== paths.length) return null;
+  const edits: { start: number; end: number; value: string }[] = [];
+  const nodes = [app.get("bundle_id", true), ...binaries.items];
+  const values = [id, ...paths];
+  for (const [i, node] of nodes.entries()) {
+    if (!isScalar(node) || !node.range || node.anchor || node.tag || typeof node.value !== "string") return null;
+    const value = values[i]!;
+    if (value === node.value) continue;
+    const [start, end] = node.range;
+    const quote = entry[start] === '"' || entry[start] === "'" ? entry[start] : "";
+    edits.push({ start, end, value: quote + value + quote });
+  }
+  let out = entry;
+  for (const { start, end, value } of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, start) + value + out.slice(end);
+  const wanted = oneEntry(entry);
+  wanted.app = { ...(wanted.app as Plain), bundle_id: id, binaries: paths };
+  try {
+    return same(oneEntry(out), wanted) ? out : null;
   } catch {
     return null;
   }
