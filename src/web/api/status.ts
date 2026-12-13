@@ -14,7 +14,7 @@ import { type HubEntry, type TagRef, hubEntries, hubFacts, installLink, releaseS
 import type { CommitView, FollowView, ProjectStatus, StatusView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { changesRelease, highestTag, nextTag, skipFix, skipMarker, suggestBump, tagProblem } from "../status";
-import { configOf } from "./config";
+import { configOf, fileAt } from "./config";
 import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
@@ -183,8 +183,11 @@ const begin = (gh: GitHub, repo: string, project = gh.getRepo(repo)): Start => (
 
 async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<ProjectStatus> {
   const { gh } = sh;
-  // HEAD is the default branch, so these reads need not wait for the repository's details.
-  const read = (path: string) => readHubFile(gh, e.repo, path, "HEAD");
+  const read = (path: string) => start.tip.then((tip) =>
+    tip && /^[0-9a-f]{40,64}$/.test(tip.sha)
+      ? fileAt(gh, e.repo, path, tip.sha, sh.memo)
+      : readHubFile(gh, e.repo, path, "HEAD"),
+  );
   const reads = early(
     Promise.all([
       e.kind === "go" ? read(".goreleaser.yaml").then((t) => t ?? read(".goreleaser.yml")) : Promise.resolve(null),

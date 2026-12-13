@@ -25,7 +25,7 @@ async function bytesAt(gh: GitHub, repo: string, path: string, ref: string): Pro
 }
 
 // A file at a commit never changes, so the session keeps it by the commit's sha.
-function fileAt(gh: GitHub, repo: string, path: string, sha: string, memo?: Map<string, unknown>): Promise<string | null> {
+export function fileAt(gh: GitHub, repo: string, path: string, sha: string, memo?: Map<string, unknown>): Promise<string | null> {
   const key = `file:${repo}:${path}@${sha}`;
   const known = memo?.get(key) as Promise<string | null> | undefined;
   if (known) return known;

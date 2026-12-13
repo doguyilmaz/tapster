@@ -67,14 +67,22 @@ test("status counts commits once, keeps the count for large ranges and never mar
 test("project status distinguishes automatic releases from manual mode even when the key remains", async () => {
   const repo = fake.get("octo/aims")!;
   const before = repo.files!.get(AUTO_FILE);
+  const initial = repo.head;
   const keys = repo.keys.slice();
   try {
     repo.keys.push({ title: "tapster tags", read_only: false });
+    repo.head = "d".repeat(40);
     repo.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
     expect((await aims()).release).toMatchObject({ auto: "daily", autoTag: true });
+    const start = fake.calls.length;
+    expect((await aims()).release.auto).toBe("daily");
+    expect(fake.calls.slice(start)).not.toContain(`GET /repos/octo/aims/contents/${AUTO_FILE}`);
+    expect(fake.calls.slice(start)).toContain("GET /repos/octo/aims/commits/HEAD");
+    repo.head = "e".repeat(40);
     repo.files!.set(AUTO_FILE, autoWorkflow("off", "main"));
     expect((await aims()).release).toMatchObject({ auto: "off", autoTag: false });
   } finally {
+    repo.head = initial;
     repo.keys.splice(0, repo.keys.length, ...keys);
     if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);
   }
