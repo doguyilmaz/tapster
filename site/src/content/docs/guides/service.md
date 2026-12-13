@@ -86,6 +86,9 @@ tapster service restart
 
 ## Update the hub
 
+**Update and review hub** verifies the local version after restart and opens a separate review for the hub.
+**Update this Mac only** leaves the hub untouched. If the hub moves after review, inspect the new diff before approving it.
+
 The hub keeps running the tapster version its workflow pins until you move it. After an update the page says
 `The hub runs tapster 1.7.4` and whether the new version changes the code that runs in the hub. **Update the hub** lists
 the files it changes and writes them to `main` in one commit, as the Hub files step does. You confirm first.

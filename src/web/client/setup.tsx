@@ -380,14 +380,20 @@ function Files({ h }: { h: HubView }) {
   const [written, setWritten] = useState(false);
   const others = h.protect.others.map((o) => o.file);
   useEffect(() => {
-    void load(async () => setView(await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove, readme })));
+    let stale = false;
+    setView(null);
+    void load(async () => {
+      const next = await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove, readme });
+      if (!stale) setView(next);
+    });
+    return () => { stale = true; };
   }, [h.name, every, remove.join(","), readme]);
   const changes = view?.files.filter((f) => f.change !== "same") ?? [];
   const write = async () => {
     const n = changes.length;
     if (!(await confirm(`Write ${n === 1 ? "the change" : `the ${n} changes`} to main?`, <p>tapster writes them to {h.name}'s main in one commit.</p>, "Write to main"))) return;
     await run(async () => {
-      const res = await post<{ result: string }>("/api/hub/files", { hub: h.name, every, remove, readme });
+      const res = await post<{ result: string }>("/api/hub/files", { hub: h.name, every, remove, readme, approval: view?.approval });
       setWritten(true);
       await loadHub();
       setView(await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove: [], readme: false }));

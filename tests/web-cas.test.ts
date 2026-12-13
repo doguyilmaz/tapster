@@ -80,7 +80,7 @@ test("the owner's own push in between gets a fresh check, then the change is pla
 
 test("the hub files write refuses the same race", async () => {
   between(() => push(".github/workflows/evil.yml", "jobs: {}\n", "mallory"));
-  const raced = await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false });
+  const raced = await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false, approval: (await call("POST", "/api/hub/files/preview", { hub: HUB, every: null, remove: [], readme: false })).data.approval });
   fake.fetch = real;
   expect(reason(raced)).toStartWith("main changed in ways only you may change it: .github/workflows/evil.yml changed after your last push");
   expect(hub().files!.has(".github/workflows/tapster.yml")).toBe(false);
@@ -126,4 +126,12 @@ test("moving main with force: false takes any fast-forward and lets a rewind to 
   expect((await api("PATCH", "/git/refs/heads/main", { sha: side, force: false })).status).toBe(422);
   hub().head = start;
   expect((await api("PATCH", "/git/refs/heads/main", { sha: b, force: false })).status).toBe(200);
+});
+
+test("a new owner commit invalidates an approved workflow plan", async () => {
+  const q = { hub: HUB, every: null, remove: [], readme: false };
+  const { approval } = (await call("POST", "/api/hub/files/preview", q)).data;
+  await push("NOTES.md", "new owner edit\n", "octo");
+  const result = await call("POST", "/api/hub/files", { ...q, approval });
+  expect(reason(result)).toBe("The hub changed after your review");
 });

@@ -178,7 +178,7 @@ test("the person's merge lands the entry on main, deletes the branch and passes 
   expect(hub().history!.activity[0]).toMatchObject({ actor: "octo", type: "push", after: hub().head });
   expect(await hubCheck()).toEqual([]);
   expect((await status("octo/ebb")).entry).toEqual({ state: "merged", pr: null, proposal: null, blocked: null });
-  expect((await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false })).status).toBe(200);
+  expect((await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false, approval: (await call("POST", "/api/hub/files/preview", { hub: HUB, every: null, remove: [], readme: false })).data.approval })).status).toBe(200);
 });
 
 test("the same merge by anyone else is what the hub's check stops", async () => {

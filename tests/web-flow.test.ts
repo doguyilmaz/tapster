@@ -130,7 +130,7 @@ test("hub files are previewed, then written in one commit that removes the old w
   ]);
   expect(view.readme).toBe(true);
   expect(view.foreign).toEqual([]);
-  expect((await call("POST", "/api/hub/files", body)).data).toEqual({ result: "committed" });
+  expect((await call("POST", "/api/hub/files", { ...body, approval: (await call("POST", "/api/hub/files/preview", body)).data.approval })).data).toEqual({ result: "committed" });
   const files = fake.get("octo/homebrew-tap")!.files!;
   expect(files.get("README.md")).toBe("# mine\n");
   expect(files.has(".github/workflows/tests.yml")).toBe(false);
@@ -232,7 +232,7 @@ test("a new tap starts empty, gets protected and receives tapster's README as it
   const body = { hub: "octo/homebrew-fresh", every: null, remove: [], readme: false };
   const preview = (await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView;
   expect(preview.files.map((f) => f.path)).toEqual(["tapster.yml", ".tapster/state.json", "README.md", ".github/workflows/tapster.yml"]);
-  expect((await call("POST", "/api/hub/files", body)).data).toEqual({ result: "committed" });
+  expect((await call("POST", "/api/hub/files", { ...body, approval: (await call("POST", "/api/hub/files/preview", body)).data.approval })).data).toEqual({ result: "committed" });
   const files = fake.get("octo/homebrew-fresh")!.files!;
   expect(files.get("README.md")).toContain("brew trust octo/fresh");
   expect(files.has(".github/workflows/tapster.yml")).toBe(true);

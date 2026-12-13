@@ -69,7 +69,7 @@ export type AppStart = { action: string; manifest: string; permissions: string[]
 export type FilePlan = { path: string; content: string; before: string | null; change: "create" | "update" | "same" | "remove" };
 
 export type HubCode = { from: string; to: string; changed: string[]; compare: string };
-export type FilesView = { files: FilePlan[]; kept: string[]; pin: string; notes: string[]; foreign: string[]; readme: boolean; hubCode: HubCode | null };
+export type FilesView = { approval?: string; files: FilePlan[]; kept: string[]; pin: string; notes: string[]; foreign: string[]; readme: boolean; hubCode: HubCode | null };
 
 export type ProjectKind = "go" | "bun" | "app";
 

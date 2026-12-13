@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { parse } from "yaml";
+import { digest } from "../git";
 import { z } from "zod";
 import { type HubConfig, isApp, macosCode, parseHub } from "../../config";
 import { GitHubError, TapsterError } from "../../errors";
@@ -481,21 +482,29 @@ export async function filePlan(pin: string | null, gh: GitHub, hub: string, ever
 async function filesPreview(c: Ctx): Promise<FilesView> {
   const q = await readJson(c.req, filesQuery);
   const { gh, hub, login } = await hubFrom(c, q.hub);
-  const view = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, (p) => readHubFile(gh, hub, p, "main"));
+  const head = await mainRef(gh, hub);
+  const view = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, (p) => head ? readHubFile(gh, hub, p, head) : Promise.resolve(null));
   const foreign = await foreignWrites(gh, hub, login).catch(() => []);
-  return { ...view, foreign: foreign.filter((w) => !w.startsWith("GitHub shows no push by")) };
+  return { ...view, approval: digest([q, head, view.files]), foreign: foreign.filter((w) => !w.startsWith("GitHub shows no push by")) };
 }
 
 async function filesCommit(c: Ctx) {
-  const q = await readJson(c.req, filesQuery);
+  const { approval, ...q } = await readJson(c.req, filesQuery.extend({ approval: z.string().length(64) }));
   const { gh, hub, login } = await hubFrom(c, q.hub);
-  if ((await mainRef(gh, hub)) === null) {
+  const changed = () => new TapsterError("The hub changed after your review", "Preview the new diff and approve it again.");
+  const empty = await mainRef(gh, hub) === null;
+  let seed: string | null = null;
+  if (empty) {
+    const first = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, async () => null);
+    if (approval !== digest([q, null, first.files])) throw changed();
     const readme = starterFiles(hub).find((f) => f.path === "README.md")!;
-    await gh.json("PUT", `/repos/${hub}/contents/README.md`, { message: "Start the tap", content: Buffer.from(readme.content).toString("base64"), branch: "main" });
+    const made = await gh.json<{ commit: { sha: string } }>("PUT", `/repos/${hub}/contents/README.md`, { message: "Start the tap", content: Buffer.from(readme.content).toString("base64"), branch: "main" });
+    seed = made.commit.sha;
     if ((await gh.json<{ default_branch: string }>("GET", `/repos/${hub}`)).default_branch !== "main") await gh.json("PATCH", `/repos/${hub}`, { default_branch: "main" });
   }
-  const result = await writeMain(gh, hub, login, async (_, read) => {
+  const result = await writeMain(gh, hub, login, async (head, read) => {
     const plan = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, read);
+    if (empty ? head !== seed : approval !== digest([q, head, plan.files])) throw changed();
     return { message: "Set up tapster", files: plan.files.filter((f) => f.change !== "same").map((f) => ({ path: f.path, content: f.change === "remove" ? null : f.content })) };
   });
   return { result };

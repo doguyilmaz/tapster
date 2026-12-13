@@ -1,9 +1,10 @@
+import { useEffect, useRef } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { FilesView, HubView, Problem as ProblemView, TapsterView } from "../contract";
 import { ApiError, FOREIGN, get, hello, post } from "./api";
 import { confirm } from "./confirm";
 import { hub, loadHub, say, session } from "./state";
-import { Busy, Cmd, Note, Out, Problem, Spinner, useAction } from "./ui";
+import { Busy, Cmd, DiffBlock, Note, Out, Problem, Spinner, useAction } from "./ui";
 
 const CHECK_EVERY = 60_000;
 const tapster = signal<TapsterView | null>(null);
@@ -40,9 +41,19 @@ async function waitFor(version: string): Promise<void> {
   restarting.value = { version, lost: { reason: `tapster ${version} did not come back`, fix: "Run tapster service status in a terminal. tapster service logs shows why it stopped." } };
 }
 
+const REVIEW = "tapster.reviewHub";
+function reviewAfterRestart(value?: string | null): string | null {
+  try {
+    if (value === null) sessionStorage.removeItem(REVIEW);
+    else if (value) sessionStorage.setItem(REVIEW, value);
+    return sessionStorage.getItem(REVIEW);
+  } catch { return null; }
+}
+
 function TapsterBanner({ t }: { t: TapsterView & { latest: string } }) {
   const [busy, problem, run] = useAction();
-  const update = async () => {
+  const h = hub.value;
+  const update = async (review: boolean) => {
     const ok = await confirm(
       `Update tapster to ${t.latest}?`,
       <>
@@ -55,7 +66,9 @@ function TapsterBanner({ t }: { t: TapsterView & { latest: string } }) {
     );
     if (!ok) return;
     void run(async () => {
-      await post("/api/tapster/update", { version: t.latest });
+      reviewAfterRestart(review && h ? `${h.name}@${t.latest}` : null);
+      try { await post("/api/tapster/update", { version: t.latest }); }
+      catch (e) { reviewAfterRestart(null); throw e; }
       restarting.value = { version: t.latest, lost: null };
       void waitFor(t.latest);
     });
@@ -63,12 +76,11 @@ function TapsterBanner({ t }: { t: TapsterView & { latest: string } }) {
   return (
     <div class="banner">
       <Note tone="info" title={`tapster ${t.latest} is available`}>
-        <span>This setup runs {t.running}.</span>
+        <span>Local {t.running}{h && ` · Hub ${hubVersion(h)} · Review workflow changes after restart. GitHub needs separate approval.`}</span>
         {t.update === "here" ? (
           <div class="row">
-            <Busy busy={busy} class="btn primary small" onClick={update}>
-              Update
-            </Busy>
+            {h && <Busy busy={busy} class="btn primary small" onClick={() => update(true)}>Update and review hub</Busy>}
+            <Busy busy={busy} class="btn secondary small" onClick={() => update(false)}>Update this {session.value?.platform === "darwin" ? "Mac" : "computer"} only</Busy>
             <Out class="btn secondary small" href={`https://github.com/doguyilmaz/tapster/releases/tag/v${t.latest}`}>
               What changed
             </Out>
@@ -137,6 +149,7 @@ function HubBanner({ h }: { h: HubView }) {
             {changes.map((f) => (
               <li key={f.path}>
                 <code>{f.path}</code>
+                <DiffBlock before={f.before ?? ""} after={f.change === "remove" ? "" : f.content} />
               </li>
             ))}
           </ul>
@@ -144,11 +157,21 @@ function HubBanner({ h }: { h: HubView }) {
         "Update the hub",
       );
       if (!ok) return;
-      await post("/api/hub/files", body);
+      await post("/api/hub/files", { ...body, approval: view.approval });
       await loadHub();
       say("ok", `${h.name} now runs tapster ${running}.`);
     });
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || reviewAfterRestart() !== `${h.name}@${running}`) return;
+    opened.current = true;
+    reviewAfterRestart(null);
+    say("ok", `Local update to ${running} verified. Review the hub separately.`);
+    void update();
+  }, [h.name, running]);
   const needed = h.files.update === "needed";
+  if (!needed) return <div class="row banner"><span class="muted small">Hub {hubVersion(h)} · No hub code changes</span>
+    <Busy busy={busy} class="btn quiet small" onClick={update}>Review optional update</Busy><Problem problem={problem} /></div>;
   return (
     <div class="banner">
       <Note tone={needed ? "warn" : "info"} title={`The hub runs tapster ${hubVersion(h)}`}>
@@ -170,7 +193,7 @@ export function Banners() {
   return (
     <>
       {restarting.value ? <Restarting r={restarting.value} /> : t?.installed ? <InstalledBanner t={{ ...t, installed: t.installed }} /> : t?.latest ? <TapsterBanner t={{ ...t, latest: t.latest }} /> : null}
-      {h && h.files.workflow === "older" && h.files.update && <HubBanner h={h} />}
+      {!restarting.value && !t?.installed && !t?.latest && h && h.files.workflow === "older" && h.files.update && <HubBanner h={h} />}
     </>
   );
 }
