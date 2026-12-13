@@ -159,7 +159,7 @@ export async function fetchMode(ctx: Context): Promise<void> {
       }
       manifest.items.push(fetched);
     } catch (e) {
-      failure(`${item.package} ${item.tag}`, e);
+      failure(`${item.package} ${item.tag}`, e, item.releaseId);
     } finally {
       await tok?.revoke();
       await attTok?.revoke();

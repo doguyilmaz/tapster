@@ -57,7 +57,7 @@ export async function signMode(ctx: Context, deps: SignDeps = {}): Promise<void>
   const apps = deps.apps ?? appSteps;
   const failed = (item: Fetched, e: unknown) => {
     item.status = "failed";
-    failure(`${item.package} ${item.tag}`, e);
+    failure(`${item.package} ${item.tag}`, e, item.releaseId);
   };
   await withApple(
     todo,

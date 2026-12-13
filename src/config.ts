@@ -49,6 +49,7 @@ const common = {
   homepage: z.url().optional(),
   license: z.string().regex(/^[A-Za-z0-9.+-]+$/).optional(),
   attestation: z.enum(["auto", "off"]).default("auto"),
+  paused: z.boolean().optional(),
   protection: z.enum(["on", "off", "dependabot"]).default("on"),
   certificate: z
     .string()
