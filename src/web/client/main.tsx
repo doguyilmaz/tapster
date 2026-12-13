@@ -47,6 +47,7 @@ async function start(): Promise<void> {
   }
   readReturn();
   if (!back.value) restoreHub();
+  if (path.value === "/" && hub.value?.packages.length && !back.value) go("/projects", true);
   boot.value = { kind: "ready" };
   const signedIn = loadAccount();
   const here = session.value.here.hub;
@@ -173,8 +174,8 @@ function Page() {
     if (hubError.value) return <div class="stack"><Problem problem={hubError.value} /><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div>;
     if (!hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
   }
-  if (path.value === "/projects") return <Projects />;
-  if (path.value === "/health") return <Health />;
+  if (path.value === "/projects") return <Projects key={hubName.value} />;
+  if (path.value === "/health") return <Health key={hubName.value} />;
   return <Setup />;
 }
 

@@ -92,7 +92,9 @@ export function insideHome(path: string, home: string): boolean {
 
 export type ScanResult = { found: (LocalProject & { owner: string })[]; truncated: boolean };
 
-export function scanClones(roots: string[], o: { depth?: number; maxDirs?: number; deadline?: number } = {}): ScanResult {
+type ScanOptions = { depth?: number; maxDirs?: number; deadline?: number };
+
+function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult> {
   const depth = o.depth ?? 3;
   const maxDirs = o.maxDirs ?? 4000;
   const deadline = o.deadline ?? Date.now() + 3000;
@@ -100,7 +102,7 @@ export function scanClones(roots: string[], o: { depth?: number; maxDirs?: numbe
   const found: ScanResult["found"] = [];
   let visited = 0;
   let truncated = false;
-  const walk = (dir: string, level: number) => {
+  function* walk(dir: string, level: number): Generator<void> {
     if (visited >= maxDirs || Date.now() > deadline) {
       truncated = true;
       return;
@@ -114,13 +116,14 @@ export function scanClones(roots: string[], o: { depth?: number; maxDirs?: numbe
     if (seen.has(canonical)) return;
     seen.add(canonical);
     visited++;
-    let entries: string[];
+    if (visited % 32 === 0) yield;
+    let entries;
     try {
-      entries = readdirSync(canonical);
+      entries = readdirSync(canonical, { withFileTypes: true });
     } catch {
       return;
     }
-    if (entries.includes(".git")) {
+    if (entries.some((e) => e.name === ".git")) {
       let git: ReturnType<typeof lstatSync> | null = null;
       try {
         git = lstatSync(join(canonical, ".git"));
@@ -129,22 +132,35 @@ export function scanClones(roots: string[], o: { depth?: number; maxDirs?: numbe
       }
       const config = git?.isDirectory() ? readSmall(join(canonical, ".git", "config"), 64 * 1024) : null;
       const repo = config ? originRepo(config) : null;
-      if (repo) found.push({ path: dir, repo, owner: repo.split("/")[0]!, inHub: false, proposed: null, others: [], ...projectKind(canonical, entries) });
+      if (repo) found.push({ path: dir, repo, owner: repo.split("/")[0]!, inHub: false, proposed: null, others: [], ...projectKind(canonical, entries.map((e) => e.name)) });
       return;
     }
     if (level >= depth) return;
-    for (const name of entries) {
-      if (name.startsWith(".") || SKIP.has(name)) continue;
-      try {
-        if (!lstatSync(join(canonical, name)).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      walk(join(dir, name), level + 1);
+    for (const entry of entries) {
+      if (truncated) return;
+      if (!entry.isDirectory() || entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
+      yield* walk(join(dir, entry.name), level + 1);
     }
-  };
-  for (const root of roots) walk(root, 0);
+  }
+  for (const root of roots) yield* walk(root, 0);
   return { found, truncated };
+}
+
+export function scanClones(roots: string[], options: ScanOptions = {}): ScanResult {
+  const walk = walkRoots(roots, options);
+  let step = walk.next();
+  while (!step.done) step = walk.next();
+  return step.value;
+}
+
+export async function scanFolders(roots: string[], options: ScanOptions = {}): Promise<ScanResult> {
+  const walk = walkRoots(roots, options);
+  let step = walk.next();
+  while (!step.done) {
+    await new Promise<void>((resume) => setImmediate(resume));
+    step = walk.next();
+  }
+  return step.value;
 }
 
 export type CloneFacts = { branch: string | null; defaultBranch: string | null; changed: number };

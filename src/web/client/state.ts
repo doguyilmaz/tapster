@@ -116,6 +116,10 @@ export function chooseHub(name: string | null, load = true): void {
     doorbellResult.value = null;
     dropView();
   }
+  loading = null;
+  hubRequest++;
+  scanRequest++;
+  hubLoading.value = false;
   hubName.value = name;
   remember(HUB_KEY, name);
   hub.value = null;
@@ -165,34 +169,37 @@ function restoreStatuses(name: string): void {
 }
 
 let loading: { hub: string; done: Promise<void> } | null = null;
+let hubRequest = 0;
+let scanRequest = 0;
 
 // The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
-export function loadStatuses(): Promise<void> {
+export function loadStatuses(afterWrite = false): Promise<void> {
   const name = hubName.value;
   if (!name) return Promise.resolve();
-  if (loading?.hub === name) return loading.done;
+  if (!afterWrite && loading?.hub === name) return loading.done;
   restoreStatuses(name);
-  const done = (async () => {
+  const request = { hub: name, done: Promise.resolve() };
+  loading = request;
+  request.done = (async () => {
     try {
       const view = await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}`);
-      if (hubName.value !== name) return;
+      if (loading !== request) return;
       statuses.value = { hub: name, list: view.projects };
       statusError.value = null;
       lastChecked.value = Date.now();
       saveStatuses(name, view.projects);
       if (statusCached.value) settleStatuses(view.projects);
     } catch (e) {
-      if (hubName.value === name) {
+      if (loading === request) {
         statusError.value = problemOf(e);
         remember(STATUS_KEY, null);
         if (statusCached.value) settleStatuses(null);
       }
     } finally {
-      if (loading?.hub === name) loading = null;
+      if (loading === request) loading = null;
     }
   })();
-  loading = { hub: name, done };
-  return done;
+  return request.done;
 }
 
 // Reads every package of the repository and answers the one named or else the first; each replaces its own row.
@@ -231,24 +238,26 @@ export const clones = signal<{ hub: string; scan: ScanView } | null>(null);
 export async function loadClones(extra = savedRoots()): Promise<void> {
   const name = hubName.value;
   if (!name) return;
+  const id = ++scanRequest;
   const scan = await post<ScanView>("/api/projects/scan", { hub: name, extra });
-  if (hubName.value === name) clones.value = { hub: name, scan };
+  if (scanRequest === id) clones.value = { hub: name, scan };
 }
 
 export async function loadHub(): Promise<void> {
   const name = hubName.value;
   if (!name) return;
+  const id = ++hubRequest;
   hubLoading.value = true;
   try {
     const view = await get<HubView>(`/api/hub?hub=${encodeURIComponent(name)}`);
-    if (hubName.value === name) {
+    if (hubRequest === id) {
       hub.value = view;
       hubError.value = null;
       saveView(view);
       if (hubCached.value) settle(view);
     }
   } catch (e) {
-    if (hubName.value === name) {
+    if (hubRequest === id) {
       hubError.value = problemOf(e);
       if (hubCached.value) {
         hub.value = null;
@@ -257,7 +266,7 @@ export async function loadHub(): Promise<void> {
       }
     }
   } finally {
-    hubLoading.value = false;
+    if (hubRequest === id) hubLoading.value = false;
   }
 }
 

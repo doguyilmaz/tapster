@@ -52,19 +52,16 @@ export function Projects() {
     setScanning(true);
     setProblem(null);
     try {
-      try {
-        await loadClones(extra);
-      } finally {
-        if (hub.value?.name === h.name) await loadStatuses();
-      }
-    } catch (e) {
-      setProblem(problemOf(e));
+      const [folders] = await Promise.allSettled([loadClones(extra), loadStatuses()]);
+      if (folders.status === "rejected") setProblem(problemOf(folders.reason));
     } finally {
       setScanning(false);
     }
   };
   useEffect(() => {
-    void run();
+    if (!h) return;
+    const recent = lastChecked.value && Date.now() - lastChecked.value < 15_000 && !statusError.value;
+    if (!recent || clones.value?.hub !== h.name) void run();
   }, [h?.name]);
   if (!h) return null;
   const browse = async () => {
@@ -82,7 +79,7 @@ export function Projects() {
   const addFolder = (e: Event) => {
     e.preventDefault();
     const path = folder.trim().replace(/^['"]|['"]$/g, "");
-    if (!path) return;
+    if (!path || scanning) return;
     const next = [path, ...roots.filter((r) => r !== path)].slice(0, 10);
     setRoots(next);
     saveRoots(next);
@@ -128,7 +125,7 @@ export function Projects() {
         </label>
         <input id="folder" class="input mono" placeholder="A folder, such as /Users/you/Documents/code" value={folder} onInput={(e) => setFolder((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" />
         {session.value?.platform === "darwin" && <Busy type="button" class="btn secondary" busy={picking} onClick={browse}>Choose folder</Busy>}
-        <button class="btn secondary" type="submit">
+        <button class="btn secondary" type="submit" disabled={scanning || !folder.trim()}>
           <Icon name="folder" />
           Look there too
         </button>
