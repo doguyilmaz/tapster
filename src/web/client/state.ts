@@ -122,6 +122,7 @@ export function chooseHub(name: string | null, load = true): void {
   if (hubCached.value) settle(null);
   hubError.value = null;
   statuses.value = null;
+  lastChecked.value = null;
   if (statusCached.value) settleStatuses(null);
   statusError.value = null;
   clones.value = null;
@@ -132,6 +133,7 @@ export function chooseHub(name: string | null, load = true): void {
 }
 
 export const statuses = signal<{ hub: string; list: ProjectStatus[] } | null>(null);
+export const lastChecked = signal<number | null>(null);
 export const statusError = signal<Problem | null>(null);
 export const statusCached = signal(false);
 
@@ -164,7 +166,7 @@ function restoreStatuses(name: string): void {
 
 let loading: { hub: string; done: Promise<void> } | null = null;
 
-// The last list paints at once while GitHub is asked again; a failed answer drops it, so nothing stale stays on the page.
+// The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
 export function loadStatuses(): Promise<void> {
   const name = hubName.value;
   if (!name) return Promise.resolve();
@@ -176,19 +178,17 @@ export function loadStatuses(): Promise<void> {
       if (hubName.value !== name) return;
       statuses.value = { hub: name, list: view.projects };
       statusError.value = null;
+      lastChecked.value = Date.now();
       saveStatuses(name, view.projects);
       if (statusCached.value) settleStatuses(view.projects);
     } catch (e) {
       if (hubName.value === name) {
         statusError.value = problemOf(e);
-        if (statusCached.value) {
-          statuses.value = null;
-          remember(STATUS_KEY, null);
-          settleStatuses(null);
-        }
+        remember(STATUS_KEY, null);
+        if (statusCached.value) settleStatuses(null);
       }
     } finally {
-      loading = null;
+      if (loading?.hub === name) loading = null;
     }
   })();
   loading = { hub: name, done };
@@ -200,14 +200,16 @@ export async function statusOf(repo: string, name?: string): Promise<ProjectStat
   const hub = hubName.value;
   if (!hub) return null;
   const list = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
-  const s = list.find((x) => x.name === name) ?? list[0] ?? null;
+  if (hubName.value !== hub) return null;
+  const s = name ? list.find((x) => x.name === name && x.entry.state !== "missing") ?? null : list[0] ?? null;
   const now = statuses.value;
   const listed = list.filter((x) => x.entry.state !== "missing");
-  if (listed.length && now?.hub === hub) {
+  if (now?.hub === hub) {
     const same = (a: ProjectStatus, b: ProjectStatus) => a.name === b.name && a.repo.toLowerCase() === b.repo.toLowerCase();
-    statuses.value = { hub, list: [...now.list.map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
+    statuses.value = { hub, list: [...now.list.filter((x) => x.repo.toLowerCase() !== repo.toLowerCase() || listed.some((y) => same(x,y))).map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
     if (!statusCached.value) saveStatuses(hub, statuses.value.list);
   }
+  if (name && !s) throw new ApiError({ reason: "This package is no longer listed", fix: "Close the project and refresh the list." }, 0);
   return s;
 }
 

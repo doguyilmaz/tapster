@@ -1,9 +1,11 @@
+import { post } from "./api";
 import { useEffect, useState } from "preact/hooks";
 import type { LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
-import { clones, hub, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, statusError, statuses, tilde } from "./state";
+import { clones, hub, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, session, statusError, statuses, tilde } from "./state";
 import { type SheetTarget, ProjectSheet } from "./sheet";
 import { KIND, StatusRows } from "./status";
-import { Badge, Icon, Problem, Spinner } from "./ui";
+import { projectNext, projectUpdates } from "../status";
+import { Badge, Busy, Icon, Problem, Spinner } from "./ui";
 
 function Row({ p, onOpen }: { p: LocalProject; onOpen: (p: LocalProject) => void }) {
   return (
@@ -32,7 +34,7 @@ export const clonePaths = (list: LocalProject[]) => new Map(list.map((p) => [p.r
 
 export function targetOf(s: ProjectStatus, local: Map<string, LocalProject>, settings = false): SheetTarget {
   const c = local.get(s.repo.toLowerCase());
-  return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], listed: true, settings };
+  return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], details: c?.details, listed: true, settings };
 }
 
 export function Projects() {
@@ -40,6 +42,8 @@ export function Projects() {
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [roots, setRoots] = useState<string[]>(savedRoots());
   const [folder, setFolder] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<SheetTarget | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -48,7 +52,11 @@ export function Projects() {
     setScanning(true);
     setProblem(null);
     try {
-      await Promise.all([loadClones(extra), loadStatuses()]);
+      try {
+        await loadClones(extra);
+      } finally {
+        if (hub.value?.name === h.name) await loadStatuses();
+      }
     } catch (e) {
       setProblem(problemOf(e));
     } finally {
@@ -59,6 +67,18 @@ export function Projects() {
     void run();
   }, [h?.name]);
   if (!h) return null;
+  const browse = async () => {
+    setPicking(true);
+    setProblem(null);
+    try {
+      const result = await post<{ path: string | null }>("/api/projects/folder");
+      if (result.path) setFolder(result.path);
+    } catch (e) {
+      setProblem(problemOf(e));
+    } finally {
+      setPicking(false);
+    }
+  };
   const addFolder = (e: Event) => {
     e.preventDefault();
     const path = folder.trim().replace(/^['"]|['"]$/g, "");
@@ -71,6 +91,15 @@ export function Projects() {
   };
   const scan = clones.value?.hub === h.name ? clones.value.scan : null;
   const listed = statuses.value?.hub === h.name ? statuses.value.list : null;
+  const showAdd = adding || listed?.length === 0;
+  const groups = ["Needs attention", "In progress", "Up to date"].map((title) => ({ title, items: [] as ProjectStatus[] }));
+  for (const s of listed ?? []) {
+    const step = projectNext(s);
+    const attention = s.unreadable || s.release.unavailable || s.release.unverified || s.release.failure || s.release.draft?.note || projectUpdates(s).some((u) => u.id === "config");
+    const rank = attention || step?.state === "attention" || s.app.reaches === false || !s.protection.ok && !s.protection.off
+      ? 0 : s.paused || step || projectUpdates(s).length ? 1 : 2;
+    groups[rank]!.items.push(s);
+  }
   const projects = scan?.projects ?? [];
   const local = clonePaths(projects);
   const known = new Set((listed ?? []).map((s) => s.repo.toLowerCase()));
@@ -78,45 +107,46 @@ export function Projects() {
   const inHub = (p: LocalProject) => !p.adds && (known.has(p.repo.toLowerCase()) || p.inHub || p.proposed !== null);
   const ready = projects.filter((p) => p.kind && !inHub(p));
   const other = projects.filter((p) => !p.kind && !inHub(p));
-  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, listed: inHub(p) });
+  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, details: p.details, listed: inHub(p) });
   return (
     <div class="stack" style="gap: 1.5rem">
       <div class="spread">
         <div class="stack tight">
-          <p class="eyebrow">Projects on this computer</p>
-          <h1 class="title">Add your projects to {h.name}</h1>
-          <p class="lead">tapster looks for clones of your own repositories here. It reads each clone's <code>.git/config</code> and checks which build files exist. Nothing leaves this computer.</p>
+          <h1 class="title">Projects</h1>
+          <p class="muted small">{listed ? `${listed.length} packages in ${h.name}` : statusError.value ? "Could not refresh projects" : "Checking GitHub…"}{lastChecked.value && ` · Last checked ${new Date(lastChecked.value).toLocaleTimeString()}`}{scanning && listed ? " · Refreshing…" : ""}</p>
         </div>
+        <div class="row">
+        {!!listed?.length && <button type="button" class="btn primary" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? "Close folders" : "Add project"}</button>}
         <button type="button" class="btn secondary" onClick={() => void run()} disabled={scanning}>
           <Icon name="refresh" spin={scanning} />
-          Look again
-        </button>
+          Refresh
+        </button></div>
       </div>
-      <form class="row" onSubmit={addFolder} style="flex-wrap: nowrap">
+      {showAdd && <form class="row" onSubmit={addFolder}>
         <label class="sr" for="folder">
           A folder to look in
         </label>
         <input id="folder" class="input mono" placeholder="A folder, such as /Users/you/Documents/code" value={folder} onInput={(e) => setFolder((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" />
+        {session.value?.platform === "darwin" && <Busy type="button" class="btn secondary" busy={picking} onClick={browse}>Choose folder</Busy>}
         <button class="btn secondary" type="submit">
           <Icon name="folder" />
           Look there too
         </button>
-      </form>
+      </form>}
       <Problem problem={problem ?? statusError.value} />
       {scanning && !scan && (
         <p class="row muted" role="status">
           <Spinner /> Looking through your folders
         </p>
       )}
-      {(listed?.length ?? 0) > 0 && (
-        <section class="stack tight" aria-labelledby="in-hub">
-          <h2 id="in-hub" class="section-title">
-            In the hub ({listed!.length})
-          </h2>
-          <StatusRows list={listed!} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} />
+      {listed && statusError.value && <p role="status">Showing the last available projects. Refresh before making changes.</p>}
+      {!showAdd && groups.filter((g) => g.items.length).map((g) => (
+        <section class="stack tight" key={g.title}>
+          <h2 class="section-title">{g.title} ({g.items.length})</h2>
+          <div inert={!!statusError.value}><StatusRows list={g.items} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} /></div>
         </section>
-      )}
-      {scan && (
+      ))}
+      {showAdd && scan && (
         <>
           <section class="stack tight" aria-labelledby="ready">
             <h2 id="ready" class="section-title">
@@ -157,7 +187,7 @@ export function Projects() {
       )}
       {open && (
         <ProjectSheet
-          key={open.repo}
+          key={`${h.name}:${open.repo}:${open.name}`}
           target={open}
           hubName={h.name}
           onClose={() => setOpen(null)}

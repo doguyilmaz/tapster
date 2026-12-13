@@ -8,8 +8,8 @@ import { HubChooser } from "./hubs";
 import { Projects } from "./projects";
 import { Back, Setup } from "./setup";
 import { landing } from "../steps";
-import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hubCached, hubName, loadAccount, loadHub, openStop, path, problemOf, restoreHub, say, session, statusCached, toast } from "./state";
-import { Icon, Note, Spinner } from "./ui";
+import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubName, loadAccount, loadHub, openStop, path, problemOf, restoreHub, say, session, statusCached, toast } from "./state";
+import { Icon, Note, Problem, Spinner } from "./ui";
 import { Confirm } from "./confirm";
 import { Banners, watchTapster } from "./update";
 
@@ -50,9 +50,14 @@ async function start(): Promise<void> {
   boot.value = { kind: "ready" };
   const signedIn = loadAccount();
   const here = session.value.here.hub;
-  if (!hubName.value && here) chooseHub(here);
-  else if (hubName.value) void loadHub();
+  if (!hubName.value && here) chooseHub(here, false);
+  const chosen = hubName.value;
+  const loading = chosen ? loadHub() : Promise.resolve();
   await signedIn;
+  if (path.value === "/" && hubName.value && !back.value) {
+    await loading;
+    if (path.value === "/" && hub.value?.name === chosen && hub.value.packages.length) go("/projects", true);
+  }
   watchTapster();
 }
 
@@ -163,6 +168,10 @@ function Page() {
         onCancel={hubName.value ? () => (choosing.value = false) : null}
       />
     );
+  }
+  if (path.value === "/projects" || path.value === "/health") {
+    if (hubError.value) return <div class="stack"><Problem problem={hubError.value} /><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div>;
+    if (!hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
   }
   if (path.value === "/projects") return <Projects />;
   if (path.value === "/health") return <Health />;

@@ -110,14 +110,16 @@ try {
   await page.waitFor("document.querySelector('.sheet .config')");
   assert(await page.eval("!document.querySelector('.sheet .macos-signing, .sheet .certificate-assignment')"), "non-macOS projects have no certificate settings");
   await close();
+  await page.clickText("Add project");
   await page.clickText("linuxonly", '[aria-labelledby="ready"] button');
   await page.waitFor("document.querySelector('#auto-release')");
   assert(await page.eval("!document.querySelector('#add-certificate')"), "Linux/Windows-only new projects have no Developer ID selector");
   assert(await page.eval("!document.querySelector('.sheet').textContent.includes('The hub has no default Apple credentials')"), "non-macOS projects do not ask for Apple credentials");
   await close();
+  await page.clickText("Close folders");
   check("Linux/Windows-only projects omit certificate settings in details and during setup");
   for (const mode of ["push", "off", "daily"] as const) {
-    await page.clickText("Release settings", ".project-item button");
+    await page.click('[aria-label="Release settings for octo/aims"]');
     await page.waitFor("document.querySelector('#auto-release')");
     await choose("#auto-release", mode);
     await page.clickText("Update the project", ".sheet button");
@@ -202,6 +204,7 @@ try {
   assert(await page.eval("document.querySelector('.macos-signing').textContent.includes('Credentials needed')"), "summary keeps missing default credentials visible");
   assert(!repo.files!.get("tapster.yml")!.includes("certificate: teamapp"));
   await close();
+  await page.clickText("Add project");
   await page.clickText("hafifpix", '[aria-labelledby="ready"] button');
   await page.waitFor("document.querySelector('#add-certificate')");
   await choose("#add-certificate", "__new");
