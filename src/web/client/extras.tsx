@@ -5,10 +5,10 @@ import { NewSparkleKey } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
 import { CertificateAssignment } from "./certificates";
 import { ApiError, post } from "./api";
-import { doorbellResult, loadHub, problemOf, say, setCloud } from "./state";
+import { doorbellResult, loadHub, openExtra, pickStep, problemOf, say, setCloud } from "./state";
 import { KIND } from "./status";
 import { confirm } from "./confirm";
-import { Badge, Busy, Cmd, Copy, DiffBlock, Done, Field, FileDrop, Head, Icon, ManifestForm, Note, Out, Password, Problem, Spinner, savedFor, useAction, useInstall } from "./ui";
+import { Badge, Busy, Cmd, Copy, DiffBlock, Done, Field, FileDrop, Icon, ManifestForm, Note, Out, Password, Problem, Spinner, savedFor, useAction, useInstall } from "./ui";
 
 const GUIDE = "https://tapster.doguyilmaz.com/guides/";
 
@@ -722,27 +722,39 @@ export function Extras({ h }: { h: HubView }) {
   const [sparkleLabel, setSparkleLabel] = useState("");
   const missing = h.extras.sparkle.filter((s) => !s.stored);
   const keyLabel = h.extras.sparkle.some((s) => s.label === sparkleLabel) ? sparkleLabel : missing[0]?.label ?? h.extras.sparkle[0]?.label ?? null;
+  const tools = {
+    certificates: "Certificates",
+    doorbell: "Doorbell",
+    linux: "Linux",
+    sparkle: "Sparkle keys",
+  };
+  const current = Object.keys(tools).find((id) => id === openExtra.value) ?? "certificates";
   return (
     <div class="panel extras">
-      <Head title="Optional extras" lead="Choose what to configure for this hub." />
-      <div class="jump" role="group" aria-label="Jump to a setting">
-        {Object.entries({ certificates: "Certificates", doorbell: "Doorbell", linux: "Linux", sparkle: "Sparkle keys" }).map(([id, text]) => (
-          <button type="button" key={id} onClick={() => {
-            const section = document.getElementById(id);
-            if (!section) return;
-            section.tabIndex = -1;
-            section.focus({ preventScroll: true });
-            section.scrollIntoView({ block: "start" });
+      <div class="stack tight">
+        <h2 class="title">Optional extras</h2>
+        <p class="muted">Choose what to configure for this hub. The other settings stay as they are.</p>
+      </div>
+      <div class="jump" role="group" aria-label="Choose a setting">
+        {Object.entries(tools).map(([id, text]) => (
+          <button type="button" aria-pressed={current === id} key={id} onClick={() => {
+            pickStep("extras", id);
+            requestAnimationFrame(() => {
+              const section = document.getElementById(id);
+              if (!section) return;
+              section.tabIndex = -1;
+              section.focus({ preventScroll: true });
+            });
           }}>{text}</button>
         ))}
       </div>
-      <Certificates key={h.name} h={h} />
-      <Doorbell key={h.name} h={h} />
-      <Linux key={h.name} h={h} />
-      <section class="stack tight" id="sparkle">
+      {current === "certificates" && <Certificates key={h.name} h={h} />}
+      {current === "doorbell" && <Doorbell key={h.name} h={h} />}
+      {current === "linux" && <Linux key={h.name} h={h} />}
+      {current === "sparkle" && <section class="stack tight" id="sparkle">
           <div class="spread">
             <h3 class="section-title">Sparkle keys</h3>
-            <Badge tone={missing.length ? "warn" : "ok"}>{missing.length ? `${missing.length} missing` : h.extras.sparkle.length ? "All stored" : "Not configured"}</Badge>
+            <Badge tone={missing.length ? "warn" : h.extras.sparkle.length ? "ok" : undefined}>{missing.length ? `${missing.length} missing` : h.extras.sparkle.length ? "All stored" : "Not configured"}</Badge>
           </div>
           <p class="muted">Each Mac app signs its update feed with a Sparkle key. tapster keeps it in your keychain and in the hub.</p>
           {h.extras.sparkle.length > 0 && <>
@@ -755,7 +767,7 @@ export function Extras({ h }: { h: HubView }) {
           </>}
           <NewSparkleKey key={h.name} h={h} />
           <a href={`${GUIDE}sparkle/`} target="_blank" rel="noopener noreferrer" class="small">Read the Sparkle guide</a>
-        </section>
+        </section>}
     </div>
   );
 }

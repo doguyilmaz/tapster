@@ -29,7 +29,11 @@ export const recall = saved;
 export const path = signal(location.pathname);
 const stepFromUrl = () => location.pathname === "/setup" ? new URLSearchParams(location.search).get("step") : null;
 export const openStop = signal(stepFromUrl());
-export const addingProject = signal(location.pathname === "/projects" && location.search === "?add");
+const extraFromUrl = () => stepFromUrl() === "extras" ? new URLSearchParams(location.search).get("tool") : null;
+export const openExtra = signal(extraFromUrl());
+const packageFromUrl = () => location.pathname === "/projects" ? new URLSearchParams(location.search).get("package") : null;
+export const selectedPackage = signal(packageFromUrl());
+export const addingProject = signal(location.pathname === "/projects" && new URLSearchParams(location.search).has("add"));
 export const session = signal<SessionView | null>(null);
 export const account = signal<AccountView | null>(null);
 export const accountError = signal<Problem | null>(null);
@@ -80,8 +84,10 @@ export function restoreHub(): void {
 
 function readRoute(): void {
   path.value = location.pathname;
-  addingProject.value = location.pathname === "/projects" && location.search === "?add";
+  addingProject.value = location.pathname === "/projects" && new URLSearchParams(location.search).has("add");
   openStop.value = stepFromUrl();
+  openExtra.value = extraFromUrl();
+  selectedPackage.value = packageFromUrl();
 }
 
 export function go(to: string, replace = false): void {
@@ -91,9 +97,11 @@ export function go(to: string, replace = false): void {
   window.scrollTo({ top: 0 });
 }
 
-export function pickStep(step: string): void {
-  if (step === openStop.value && location.pathname === "/setup") return;
-  history.pushState(null, "", `/setup?step=${encodeURIComponent(step)}`);
+export function pickStep(step: string, tool?: string): void {
+  if (step === openStop.value && (!tool || tool === openExtra.value)) return;
+  const query = new URLSearchParams({ step });
+  if (tool) query.set("tool", tool);
+  history.pushState(null, "", `/setup?${query}`);
   readRoute();
 }
 

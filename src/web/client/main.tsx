@@ -20,7 +20,7 @@ const choosing = signal(false);
 function readReturn(): void {
   const l = landing(location.search);
   if (!l) return;
-  go(`/setup?step=${l.open}`, true);
+  go(l.open === "extras" ? "/setup?step=extras&tool=doorbell" : "/setup?step=app", true);
   if (l.hub && l.hub !== hubName.value) chooseHub(l.hub, false);
   appResult.value = l.app;
   doorbellResult.value = l.doorbell;
@@ -84,7 +84,7 @@ const applyTheme = (t: Theme) => {
 };
 applyTheme(theme.value);
 
-function Link({ to, icon, children }: { to: string; icon: "projects" | "sliders" | "pulse"; children: string }) {
+function Link({ to, icon, children }: { to: string; icon: "package" | "sliders" | "pulse"; children: string }) {
   const current = !choosing.value && (path.value === to || (to === "/setup" && path.value === "/"));
   return (
     <a href={to} aria-current={current ? "page" : undefined} onClick={(e) => {
@@ -106,18 +106,17 @@ function Header() {
     <header class="top">
       <a href="#main" class="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <div class="bar">
-        <div class="brand">
+        <div class="brand" title={session.value ? `tapster ${session.value.version}` : "tapster"}>
           <img src="/logo.webp" alt="" width="36" height="36" />
           tapster
         </div>
         {name && <>
           <button type="button" class="picker" onClick={() => (choosing.value = !choosing.value)} aria-label={`Hub: ${name}. Choose another hub`} aria-expanded={choosing.value} title={name}>
-            <Icon name="package" />
-            <span><small>{name.split("/")[0]}</small>{name.split("/")[1]}</span>
+            <span><small>{name.split("/")[0]} / </small>{name.split("/")[1]}</span>
             <Icon name="down" />
           </button>
           <nav class="nav" aria-label="Sections">
-            <Link to="/projects" icon="projects">Projects</Link>
+            <Link to="/projects" icon="package">Projects</Link>
             <Link to="/health" icon="pulse">Health</Link>
             <Link to="/setup" icon="sliders">Setup</Link>
           </nav>
@@ -142,7 +141,6 @@ function Header() {
               <Icon name="power" />
             </button>
           )}
-          {session.value && <small class="build">tapster {session.value.version}</small>}
         </div>
       </div>
     </header>
