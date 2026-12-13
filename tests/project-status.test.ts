@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { HubView, ProjectStatus } from "../src/web/contract";
 import { bumps, canRelease, followSteps, highestTag, nextTag, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
+import { projectSummary } from "../src/web/summary";
 import { stops } from "../src/web/steps";
 
 const reach = (reaches: boolean | null): ProjectStatus["app"] => ({
@@ -229,4 +230,39 @@ test("the suggested bump follows Conventional Commits since the highest tag", ()
   expect(suggestBump(["feat!: drop it"], "v0.4.2")).toEqual({ kind: "minor", reason: "1 commit marks a breaking change; before 1.0.0 that bumps the minor version" });
   expect(suggestBump(["Say in setup whether moving the pin changes the hub"], "v1.6.3")).toEqual({ kind: "patch", reason: "no commit since v1.6.3 uses Conventional Commits types, so pick the bump yourself" });
   expect(suggestBump([], null).kind).toBe("patch");
+});
+
+test("a failed draft takes priority over unfinished setup and can never look published", () => {
+  const draft = { tag: "v0.2.2", url: "draft", note: null };
+  const failure = { step: "Signing", reason: "Unexpected bundle identifier", url: "job", head: "abc", run: 7 };
+  const s = aims({ app: reach(false), release: { ...aims().release, draft, failure } });
+  expect(projectSummary(s)).toMatchObject({ title: "Signing failed", detail: failure.reason, group: "attention" });
+  expect(projectSummary({ ...s, unreadable: "Not found" }).title).toBe("Repository unavailable");
+  expect(projectSummary({ ...s, release: { ...s.release, unverified: true } }).title).toBe("Release status unverified");
+});
+
+test("the project summary distinguishes a held draft, a tagged build and a published version", () => {
+  const draft = { tag: "v0.2.2", url: "draft", note: null, waiting: ["companion"] };
+  const release = { ...aims().release, highest: draft.tag, atHead: draft.tag };
+  expect(projectSummary(aims({ release: { ...release, draft } })).detail).toContain("companion");
+  expect(projectSummary(aims({ release }))).toMatchObject({ group: "active", action: "Track release" });
+  const published = { ...release, latest: { tag: draft.tag, url: "release", byHub: true } };
+  expect(projectSummary(aims({ release: published }))).toMatchObject({ group: "current", title: "Published v0.2.2" });
+  expect(projectSummary(aims({ release: published, paused: true }))).toMatchObject({ group: "paused", focus: "manage" });
+});
+
+test("project actions follow setup, access and automatic tagging", () => {
+  expect(projectSummary(aims({ setup: { ok: false, problems: ["Workflow missing"], triggers: [] } }))).toMatchObject({ focus: "setup", detail: "Workflow missing" });
+  expect(projectSummary(aims({ app: reach(null) }))).toMatchObject({ group: "next", focus: "app" });
+  expect(projectSummary(aims({ app: reach(false) }))).toMatchObject({ group: "attention", focus: "app" });
+  expect(projectSummary(aims({ release: { ...aims().release, autoTag: true, auto: "daily" } })).action).toBe("Review automation");
+  expect(projectSummary(aims()).action).toBe("Review release");
+});
+
+test("the summary separates reviews from running jobs and gives skip markers priority over automation", () => {
+  const s = aims();
+  expect(projectSummary(s).group).toBe("next");
+  expect(projectSummary(aims({ app: { ...reach(null), running: true } })).group).toBe("active");
+  const release = { ...s.release, autoTag: true, auto: "push" as const, head: { ...s.release.head!, skip: "[skip ci]" } };
+  expect(projectSummary(aims({ release })).detail).toContain("[skip ci]");
 });
