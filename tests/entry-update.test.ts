@@ -313,7 +313,7 @@ test("tapster add in a terminal prints what GoReleaser's Homebrew section adds a
   const lines: string[] = [];
   await addProject(gh, dir, "octo/aims", HUB, { slug: "tapster-octo-tap", apple: true }, addOptions([]), (l) => lines.push(l));
   const said = lines.join("\n");
-  expect(said).toContain(`- ${HUB} has an entry for aims that lacks what the project ships now. tapster read it from GoReleaser's Homebrew section. The change to tapster.yml:\n`);
+  expect(said).toContain(`- ${HUB} has a proposed update for aims. tapster read it from GoReleaser's Homebrew section. The change to tapster.yml:\n`);
   expect(said).toContain("  +   license: MIT\n");
   expect(said).toMatch(/- proposed the update in https:\/\/github\.com\/octo\/homebrew-tap\/pull\/\d+; merge it on GitHub or under Projects in tapster setup/);
   expect(said).not.toContain("leaves it as it is");

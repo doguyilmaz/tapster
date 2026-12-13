@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { isMap, isSeq, parse, parseDocument, type Scalar, YAMLMap } from "yaml";
 import { appFromProjectYml, bundleIdOf, feedName, helpersOf, literal } from "../appsource";
-import { type EntrySources, deriveUpdate, refusedDraftApp } from "../entryupdate";
+import { type EntrySources, deriveUpdate, draftApp } from "../entryupdate";
 import { readHubFile } from "../hubcommit";
 import { entryText, entryWithCertificate } from "../hubentry";
 import { CERT_LABEL } from "../certificates";
@@ -623,13 +623,13 @@ function localSources(gh: GitHub, dir: string, repo: string, prepared: Prepared,
     },
     workflow: text === null ? null : { name: flow, text },
     file: (path) => committedFile(dir, path),
-    draft: async (assets, commands) => refusedDraftApp(gh, repo, assets, await gh.listReleases(repo).catch(() => []), commands),
+    draft: async (assets, commands, purpose) => draftApp(gh, repo, assets, await gh.listReleases(repo).catch(() => []), commands, undefined, purpose),
   };
 }
 
 const byHand = (m: string) => `- write this in the hub entry by hand: ${m.replace(/\n/g, "\n  ")}`;
 
-// An entry the hub already has gains only what it lacks; with nothing missing, add says what it always said.
+// The owner reviews additions and any changes from an app draft before merging.
 async function updateExisting(gh: GitHub, hub: string, name: string, sources: EntrySources, opts: AddOptions, say: (line: string) => void): Promise<void> {
   const pull = await openPull(gh, hub, "update", name).catch(() => null);
   if (pull) return say(`- an update of the hub entry for ${name} waits in ${pull.html_url}; merge it to apply it`);
@@ -638,7 +638,8 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
   const found = entry === null ? null : await deriveUpdate(entry, sources);
   if (!found?.entry) say(`- ${hub} already has the entry for ${name}; tapster leaves it as it is`);
   else {
-    say(`- ${hub} has an entry for ${name} that lacks what the project ships now. tapster read it from ${found.from.join("; ")}. The change to tapster.yml:\n${changeText(entry!, found.entry).replace(/^/gm, "  ")}`);
+    say(`- ${hub} has a proposed update for ${name}. tapster read it from ${found.from.join("; ")}. The change to tapster.yml:\n${changeText(entry!, found.entry).replace(/^/gm, "  ")}`);
+    if (found.identityChange) say(`  ${found.identityChange}`);
     if (opts.update === "show") say("  Propose it under Configuration below.");
     else {
       try {

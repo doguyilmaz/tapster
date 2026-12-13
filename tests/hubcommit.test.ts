@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
-import { commitToHub } from "../src/hubcommit";
+import { commitToHub, releaseMessage } from "../src/hubcommit";
 import { GitHub } from "../src/github";
+
+test("hub subjects share versions, sort packages and preserve overflow in the body", () => {
+  const update = (name: string, tag = "v0.2.0") => ({ name, tag, status: "update" as const });
+  expect(releaseMessage([update("ebb")])).toBe("update: ebb v0.2.0");
+  expect(releaseMessage([update("z"), update("a"), update("a")])).toBe("update: a, z v0.2.0");
+  expect(releaseMessage([update("z"), update("a", "v1.0.0")])).toBe("update: 2 packages\n\nupdate: a v1.0.0\nupdate: z v0.2.0");
+  const long = "a".repeat(60);
+  const message = releaseMessage([update(long), update("ebb")]);
+  expect(message.split("\n")[0]!.length).toBeLessThanOrEqual(64);
+  expect(message).toContain(long + " v0.2.0");
+  expect(message).toContain("ebb v0.2.0");
+});
 
 function hubFake(conflicts: number) {
   const calls: { method: string; url: string; body?: unknown }[] = [];

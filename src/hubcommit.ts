@@ -3,6 +3,23 @@ import type { GitHub } from "./github";
 
 export type FileChange = { path: string; content: string | null };
 
+type ReleaseChange = { name: string; tag: string; status: "publishing" | "published" | "update" };
+
+// A shared release has one version. Keep the subject short, with the complete
+// list in the body when one line would hide a package or its exact version.
+export function releaseMessage(changes: ReleaseChange[]): string {
+  if (!changes.length) throw new Error("Missing release commit details");
+  const lines = [...new Set(changes.map((c) => `${c.status}: ${c.name} ${c.tag}`))].sort();
+  const { status, tag } = changes[0]!;
+  const phase = changes.every((c) => c.status === status) ? status : "release";
+  const names = [...new Set(changes.map((c) => c.name))].sort();
+  if (phase !== "release" && changes.every((c) => c.tag === tag)) {
+    const subject = `${phase}: ${names.join(", ")} ${tag}`;
+    if (subject.length <= 64) return subject;
+  }
+  return `${phase}: ${names.length} ${names.length === 1 ? "package" : "packages"}\n\n${lines.join("\n")}`;
+}
+
 export async function readHubFile(gh: GitHub, hub: string, path: string, ref: string): Promise<string | null> {
   try {
     const file = await gh.json<{ content: string }>("GET", `/repos/${hub}/contents/${path}?ref=${ref}`);

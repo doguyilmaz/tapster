@@ -8,7 +8,7 @@ import { readTree } from "../extract";
 import { type AppPackage, type PackageConfig, invalidSibling, invalidSiblingDetail, isApp, siblings, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub } from "../github";
-import { commitToHub, readHubFile } from "../hubcommit";
+import { commitToHub, readHubFile, releaseMessage } from "../hubcommit";
 import { readSecret, requireVar } from "../mask";
 import { type Outgoing, assertFinal, assertPublished, makeLatest, resumeSwap, sameAssets, stageAndSwap, waitDownloadable } from "../publish";
 import { failure, info, record, warn } from "../report";
@@ -18,7 +18,8 @@ import { type DarwinArchive, type Fetched, loadManifest, workdir } from "../work
 import type { Context } from "./context";
 
 async function recordState(gh: GitHub, hub: string, entries: [string, StateEntry][]): Promise<void> {
-  await commitToHub(gh, hub, entries.map(([pkg, e]) => `${pkg} ${e.tag} ${e.status}`).join(", "), async (read) => {
+  const message = releaseMessage(entries.map(([name, { tag, status }]) => ({ name, tag, status })));
+  await commitToHub(gh, hub, message, async (read) => {
     const before = await read(STATE_PATH);
     const next = serializeState(entries.reduce((s, [pkg, e]) => upsert(s, pkg, e), parseState(before)));
     return next === before ? [] : [{ path: STATE_PATH, content: next }];

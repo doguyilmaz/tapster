@@ -235,10 +235,14 @@ tapster commits nothing. When it ends with
   wrong commit. It stops when that commit's message carries a skip marker such as `[skip ci]`, because GitHub would
   start no release workflow for its tag. A project whose workflow tags by itself (`--auto-tag`) gets no command.
 
-If you run `tapster add` again later, it changes no file that is already right. When the hub entry lacks what the
-project ships now, such as an app in its macOS archives, it prints the lines it would add and proposes them in a pull
-request on the hub that changes no other line. It never removes or rewrites what you wrote. What it cannot derive,
-such as entitlements, it lists for you to write by hand.
+Run `tapster add` again to see the proposed changes to the hub entry and open a pull request.
+You can also review the diff under **Projects → Configuration** in setup.
+
+For an existing app, tapster checks the SHA-256 digest of the newest macOS draft archive
+and reads the app's `Info.plist` without waiting for a failed signing run.
+For a single macOS archive with the same app name, it can propose a changed bundle ID and move
+an existing command between `Contents/MacOS` and `Contents/Helpers`. Check the identity before merging.
+macOS may ask for permissions again. The hub keeps the published cask if its archive lacks the new command.
 
 :::note[Where your keys go]{icon="padlock"}
 The project holds no keys. If it still has old release secrets such as `MACOS_*` or `HOMEBREW_TAP_*`, tapster lists

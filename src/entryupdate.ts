@@ -7,7 +7,7 @@ import { APP_MAX, BUNDLE_ID, TAG, appName, compareSemver, parseTag } from "./con
 import { noteIn } from "./draftnote";
 import { GitHubError, TapsterError } from "./errors";
 import type { GitHub, Release } from "./github";
-import { asYaml, merged, missing, withAdditions } from "./hubentry";
+import { asYaml, merged, missing, withAdditions, withAppMigration } from "./hubentry";
 import { defaultIdentifier } from "./identity";
 
 type Plain = Record<string, unknown>;
@@ -16,6 +16,7 @@ const isPlain = (v: unknown): v is Plain => typeof v === "object" && v !== null 
 export type ToolApp = { name: string; bundle_id: string; binaries?: string[] };
 export type DraftApp = { asset: string; tag: string; app: ToolApp | null; manual: string[] };
 
+type DraftPurpose = "discover" | "migrate";
 export type EntrySources = {
   kind: "go" | "bun" | "app";
   apple: boolean;
@@ -24,11 +25,11 @@ export type EntrySources = {
   app(): Promise<{ feed: string | null; helpers: Helper[] } | null>;
   workflow: { name: string; text: string } | null;
   file(path: string): Promise<Buffer | null>;
-  draft(assets: Record<string, string>, commands: string[]): Promise<DraftApp | null>;
+  draft(assets: Record<string, string>, commands: string[], purpose: DraftPurpose): Promise<DraftApp | null>;
 };
 
-// entry: the current entry with what tapster derived added to it (null when nothing is missing).
-export type EntryUpdate = { entry: string | null; from: string[]; manual: string[] };
+// The complete entry for review, or null when there is no proposal.
+export type EntryUpdate = { entry: string | null; from: string[]; manual: string[]; identityChange?: string };
 
 const FORBIDDEN = ["SUFeedURL", "SUPublicEDKey", "SUPublicDSAKey", "SUPublicDSAKeyFile", "NSUpdateSecurityPolicy"];
 const CARRY = /^\s*cp "([A-Za-z0-9._\/-]+)" "dist\/([A-Za-z0-9._-]+)"\s*$/gm;
@@ -47,29 +48,60 @@ export function appInArchive(entries: TarEntry[], asset: string, commands: strin
   const id = typeof dict?.CFBundleIdentifier === "string" ? dict.CFBundleIdentifier : null;
   if (!dict || !id || !BUNDLE_ID.test(id)) return { app: null, manual: [`app: ${asset} holds ${name}, but its Info.plist names no bundle id the hub accepts. Write app with the name ${name} and its CFBundleIdentifier by hand.`] };
   const exe = typeof dict.CFBundleExecutable === "string" && /^[A-Za-z0-9._-]+$/.test(dict.CFBundleExecutable) ? dict.CFBundleExecutable : null;
-  const main = exe ? entries.find((e) => e.type === "file" && e.name === `${name}/Contents/MacOS/${exe}`) : undefined;
   const manual = FORBIDDEN.filter((k) => k in dict).map((k) => `${name} sets ${k} in its Info.plist, which the hub refuses for a tool's app. Remove it from the app.`);
-  const runs = main && isMachO(main.data) ? `Contents/MacOS/${exe}` : null;
-  if (runs && !commands.includes(exe!)) manual.push(unlinkedNote(name, runs));
-  return { app: { name, bundle_id: id, ...(runs && commands.includes(exe!) ? { binaries: [runs] } : {}) }, manual };
+  const executable = (path: string) => entries.some((e) => e.type === "file" && e.name === `${name}/${path}` && (e.mode & 0o111) !== 0 && isMachO(e.data));
+  const binaries: string[] = [];
+  if (exe && executable(`Contents/MacOS/${exe}`)) {
+    for (const command of new Set(commands)) {
+      if (!/^[A-Za-z0-9._-]+$/.test(command) || command === "." || command === "..") continue;
+      const helper = `Contents/Helpers/${command}`;
+      if (command === exe && executable(helper)) {
+        manual.push(`app.binaries: ${name} has two executables named ${command}. Choose the command path in the entry.`);
+      } else if (command === exe) binaries.push(`Contents/MacOS/${exe}`);
+      else if (executable(helper)) binaries.push(helper);
+    }
+    if (!binaries.length && !commands.includes(exe)) manual.push(unlinkedNote(name, `Contents/MacOS/${exe}`));
+  }
+  return { app: { name, bundle_id: id, ...(binaries.length ? { binaries } : {}) }, manual };
+}
+
+// Only move commands already linked by the owner. An unrelated helper or a
+// custom command path must never become a new command on PATH.
+function migrateApp(entry: string, current: Plain, app: ToolApp): string | null {
+  if (current.name !== app.name || !Array.isArray(current.binaries) || !current.binaries.length) return null;
+  const paths: string[] = [];
+  for (const old of current.binaries) {
+    if (typeof old !== "string" || !/^Contents\/(MacOS|Helpers)\/[A-Za-z0-9._-]+$/.test(old)) return null;
+    const command = old.split("/").pop();
+    const match = app.binaries?.find((path) => path.split("/").pop() === command);
+    if (!match) return null;
+    paths.push(match);
+  }
+  return withAppMigration(entry, app.bundle_id, paths);
 }
 
 const MAX_ARCHIVE = 128 << 20;
 
-// The app in the macOS archive of the newest draft the hub refused, read with the hub's own tar reader. A read that
-// fails on the archive itself is remembered by its digest like one that works, so a broken archive is fetched once.
-export async function refusedDraftApp(gh: GitHub, repo: string, assets: Record<string, string>, releases: Release[], commands: string[], memo?: Map<string, unknown>): Promise<DraftApp | null> {
+// Only inspect the newest matching release. A changed bundle ID fails during fetch,
+// after check clears the draft note. For an existing app use the uploaded asset's digest instead.
+export async function draftApp(
+  gh: GitHub, repo: string, assets: Record<string, string>, releases: Release[], commands: string[],
+  memo?: Map<string, unknown>, purpose: DraftPurpose = "discover",
+): Promise<DraftApp | null> {
+  const templates = Object.entries(assets).flatMap(([platform, template]) => platform.startsWith("darwin") ? [template] : []);
+  const holdsApp = (r: Release) => r.assets.some((asset) => templates.some((t) => asset.name === t.replaceAll("{version}", r.tag_name.slice(1))));
   const draft = releases
-    .filter((r) => r.draft && TAG.test(r.tag_name) && noteIn(r.body) !== null)
+    .filter((r) => TAG.test(r.tag_name) && holdsApp(r))
     .sort((a, b) => compareSemver(parseTag(b.tag_name)!, parseTag(a.tag_name)!))[0];
-  if (!draft) return null;
+  if (!draft?.draft || (purpose === "discover" && noteIn(draft.body) === null)) return null;
   const version = draft.tag_name.slice(1);
-  const names = Object.entries(assets).flatMap(([p, a]) => (p.startsWith("darwin") ? [a.replaceAll("{version}", version)] : []));
+  const names = templates.map((template) => template.replaceAll("{version}", version));
   const asset = draft.assets.find((a) => names.includes(a.name));
   if (!asset) return null;
+  if (purpose === "migrate" && (asset.state !== "uploaded" || !/^sha256:[0-9a-f]{64}$/.test(asset.digest ?? ""))) return null;
   const base = { asset: asset.name, tag: draft.tag_name };
   if (asset.size > MAX_ARCHIVE) return { ...base, app: null, manual: [`app: ${asset.name} is larger than tapster reads here. If it holds an app, describe it under app by hand.`] };
-  const key = asset.digest ? `draft:${repo}:${asset.digest}:${commands.join(",")}` : null;
+  const key = asset.digest ? `draft:${repo}:${draft.tag_name}:${asset.name}:${asset.digest}:${commands.join(",")}` : null;
   if (key && memo?.has(key)) return memo.get(key) as DraftApp | null;
   let found: DraftApp | null;
   try {
@@ -101,9 +133,26 @@ export async function deriveUpdate(entry: string, s: EntrySources): Promise<Entr
   const tool = s.kind !== "app";
   const wantsApp = tool && s.apple && current.app === undefined;
   const commands = tool && Array.isArray(current.binaries) ? current.binaries.map((b) => String(b).split("/").pop()!) : [];
-  if (wantsApp && Object.keys(assets).some((p) => p.startsWith("darwin"))) {
-    const d = await s.draft(assets, commands);
-    if (d?.app) take({ app: d.app }, `${d.app.name} in ${d.asset}, the macOS archive of the draft ${d.tag}`);
+  const macAssets = Object.keys(assets).filter((p) => p.startsWith("darwin"));
+  if (tool && s.apple && macAssets.length) {
+    const d = await s.draft(assets, commands, wantsApp ? "discover" : "migrate");
+    if (d?.app) {
+      const source = `${d.app.name} in ${d.asset}, the macOS archive of the draft ${d.tag}`;
+      if (wantsApp) take({ app: d.app }, source);
+      else if (isPlain(current.app) && d.manual.length === 0 && d.app.binaries?.length) {
+        const next = macAssets.length === 1 ? migrateApp(entry, current.app, d.app) : null;
+        if (next && next !== entry) {
+          const update: EntryUpdate = { entry: next, from: [source], manual: [] };
+          if (current.app.bundle_id !== d.app.bundle_id) {
+            update.identityChange = `The bundle ID changes from ${current.app.bundle_id} to ${d.app.bundle_id}. Verify the new identity before merging. macOS may ask for permissions again.`;
+          }
+          return update;
+        }
+        if (!next && current.app.bundle_id !== d.app.bundle_id) {
+          manual.push(`app: verify the bundle id and command paths in every macOS archive of ${d.tag} before updating ${d.app.name}.`);
+        }
+      }
+    }
     if (d) manual.push(...d.manual);
   }
   const goreleaser = s.kind === "go" ? await s.goreleaser() : null;
