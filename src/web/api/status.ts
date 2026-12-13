@@ -104,6 +104,7 @@ export function setupProblems(o: { kind: string; branch: string; workflowName: s
 type Shared = {
   gh: GitHub;
   hub: string;
+  scans: Session["scans"];
   memo: Map<string, unknown>;
   hubText: Promise<string | null>;
   pulls: Promise<Pull[]>;
@@ -124,7 +125,7 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
   const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
-  return { gh, hub, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+  return { gh, hub, scans: s.scans, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
 }
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
@@ -218,7 +219,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const comparisonP = early(atHeadP.then(async (atHead) => {
     let changes: ProjectStatus["release"]["changes"] = null;
     if (!tip || !highest || atHead) return { changes, suggest: null };
-    const clones = (sh.memo.get(`clones:${sh.hub}`) as { repo: string; path: string }[] | undefined) ?? [];
+    const clones = await sh.scans.get(sh.hub) ?? [];
     const paths = clones.filter((c) => c.repo.toLowerCase() === e.repo.toLowerCase()).map((c) => c.path);
     const ref = refs.find((r) => r.name === highest);
     if (paths.length && ref) {

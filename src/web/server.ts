@@ -52,6 +52,7 @@ export type Session = {
   cloudflare: Map<string, { token: string; accounts: CloudflareAccount[]; target: CloudflareTarget | null; at: number }>;
   sparkle: Map<string, { seed: string; at: number }>;
   dispatched: Map<string, { at: number; known: number[] }>;
+  scans: Map<string, Promise<{ repo: string; path: string }[]>>;
   memo: Map<string, unknown>;
   warm: Map<string, { at: number; value: Promise<unknown> }>;
   touched: number;
@@ -124,6 +125,7 @@ export function newSession(deps: Deps, port: number, mode: Mode = "once"): Sessi
     cloudflare: new Map(),
     sparkle: new Map(),
     dispatched: new Map(),
+    scans: new Map(),
     memo: new Map(),
     warm: new Map(),
     touched: Date.now(),

@@ -64,6 +64,32 @@ test("status counts commits once, keeps the count for large ranges and never mar
   } finally { fake.fetch = fetch; }
 });
 
+test("status starts GitHub reads but waits for the active clone scan before estimating a release", async () => {
+  const fetch = fake.fetch;
+  let finish!: (paths: { repo: string; path: string }[]) => void;
+  app.s.scans.set(HUB, new Promise((resolve) => { finish = resolve; }));
+  let compared = false;
+  let started = false;
+  fake.fetch = async (input, init) => {
+    if (String(input).includes("/repos/octo/aims/commits/HEAD")) started = true;
+    if (String(input).includes("/repos/octo/aims/compare/")) compared = true;
+    return fetch(input, init);
+  };
+  try {
+    const result = aims();
+    await Bun.sleep(0);
+    expect(started).toBe(true);
+    expect(compared).toBe(false);
+    finish([]);
+    await result;
+    expect(compared).toBe(true);
+  } finally {
+    finish([]);
+    app.s.scans.delete(HUB);
+    fake.fetch = fetch;
+  }
+});
+
 test("project status distinguishes automatic releases from manual mode even when the key remains", async () => {
   const repo = fake.get("octo/aims")!;
   const before = repo.files!.get(AUTO_FILE);
