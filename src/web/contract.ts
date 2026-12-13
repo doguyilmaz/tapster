@@ -165,15 +165,21 @@ export type ProjectStatus = {
   app: ReachView & { installUrl: string };
   paused?: boolean;
   release: {
+    failure?: ReleaseFailure | null;
+    unavailable?: boolean;
+    unverified?: boolean;
+    multiple?: boolean;
     latest: { tag: string; url: string; byHub: boolean } | null;
     // waiting: the other packages of the repository whose files the draft still lacks; the hub holds it for them.
-    draft: { tag: string; url: string; note: string | null; waiting?: string[] } | null;
+    draft: { id?: number; tag: string; url: string; note: string | null; waiting?: string[] } | null;
     highest: string | null;
     next: string;
     autoTag: boolean;
     auto?: "daily" | "push" | "off" | null;
     changes?: { since: string; commits: number } | null;
     atHead: string | null;
+    decision?: string;
+    estimate?: boolean;
     suggest: { kind: "patch" | "minor" | "major"; reason: string } | null;
     head: CommitView | null;
   };
@@ -195,14 +201,19 @@ export type ConfigView = {
   pending: { pr: string; head: string | null; entry: string | null; blocked: string | null } | null;
 };
 
-export type EntryCheck = { before: string; problem: Problem | null; same: boolean };
+export type EntryCheck = { identityChange?: string; before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 5;
+export const STATUS_VIEW_VERSION = 6;
 
 export type StatusView = { projects: ProjectStatus[] };
 
+export type ReleaseFailure = { reason: string; step: string; url: string; head: string; run: number };
 export type FollowView = {
+  unverified?: boolean;
+  multiple?: boolean;
+  failure?: ReleaseFailure | null;
+  draftId?: number;
   run: { status: string; conclusion: string | null; url: string } | null;
   draft: { url: string; note: string | null } | null;
   published: { url: string; byHub: boolean } | null;

@@ -108,7 +108,7 @@ export async function claim(code: string): Promise<void> {
   keep(held, body.service === true);
 }
 
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   await trust();
   const headers: Record<string, string> = { authorization: `Bearer ${held?.token ?? ""}` };
   let payload: BodyInit | undefined;
@@ -119,8 +119,9 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   let res: Response;
   try {
-    res = await fetch(path, { method, credentials: "omit", headers, body: payload });
+    res = await fetch(path, { method, credentials: "omit", headers, body: payload, signal });
   } catch {
+    if (signal?.aborted) throw signal.reason;
     trusted = null;
     throw new ApiError({ reason: "tapster setup is not answering", fix: "Check that tapster setup still runs. If it stopped, run tapster setup in a terminal again." }, 0);
   }
@@ -130,5 +131,5 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
   return data;
 }
 
-export const get = <T>(path: string) => send<T>("GET", path);
+export const get = <T>(path: string, signal?: AbortSignal) => send<T>("GET", path, undefined, signal);
 export const post = <T>(path: string, body?: unknown) => send<T>("POST", path, body ?? {});

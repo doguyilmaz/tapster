@@ -516,7 +516,7 @@ export class FakeHub {
     }
     if (rest === "/actions/workflows/tapster.yml") return r.files?.has(".github/workflows/tapster.yml") ? json({ state: "active" }) : json({}, 404);
     if (rest.startsWith("/actions/workflows/tapster.yml/runs")) return json({ workflow_runs: r.runs.filter((x) => !x.head_branch && (x.listedAt ?? 0) <= Date.now()).map(({ listedAt: _, ...x }) => x) });
-    if (rest === "/actions/runs") return json({ workflow_runs: r.runs.filter((x) => x.head_branch !== undefined && (!q.get("branch") || x.head_branch === q.get("branch"))) });
+    if (rest === "/actions/runs" || /^\/actions\/workflows\/[^/]+\/runs$/.test(rest)) return json({ workflow_runs: r.runs.filter((x) => x.head_branch !== undefined && (!q.get("branch") || x.head_branch === q.get("branch"))) });
     if (rest === "/actions/workflows/tapster.yml/dispatches") {
       r.dispatches++;
       const id = this.nextId++;

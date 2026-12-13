@@ -24,6 +24,9 @@ export const projectTitle = (s: Pick<ProjectStatus, "repo" | "name" | "shares">)
 
 export function StatusBadge({ s }: { s: ProjectStatus }) {
   if (s.paused) return <Badge>Publishing paused</Badge>;
+  if (s.release.unavailable || s.release.unverified) return <Badge tone="warn">Release status unverified</Badge>;
+  if (s.release.failure) return <Badge tone="error">{s.release.draft?.tag} · {s.release.failure.step} failed</Badge>;
+  if (s.release.draft?.note) return <Badge tone="error">Fix draft {s.release.draft.tag}</Badge>;
   const next = projectNext(s);
   if (!next) return <Badge tone="ok">{s.release.latest ? `Published ${s.release.latest.tag}` : "Ready"}</Badge>;
   return <Badge tone={next.state === "attention" ? "error" : next.state === "wait" ? undefined : "next"}>{next.label}</Badge>;
@@ -52,10 +55,11 @@ export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectS
                 {updates.length > 0 && <span class="project-change-dot" aria-hidden="true" />}
                 <span class="name">{projectTitle(s)}</span>
               </span>
-              <span class="path">{path ? tilde(path) : "No clone on this computer"}</span>
+              {s.release.decision && !s.release.suggest && !s.release.draft && <span class="small muted">{s.release.decision}</span>}
+              <span class="path">{s.release.latest?.tag ?? "No published version"} · {path ? tilde(path) : "No local clone"}</span>
+              {s.release.suggest && !s.release.draft && <span class="small muted">{s.release.estimate ? "Commit message estimate" : "Suggested"} {bumps(s.release.highest)[s.release.suggest.kind]} · {s.release.suggest.reason}</span>}
             </button>
             <span class="row project-meta" id={id}>
-              <Badge>{KIND[s.kind] ?? s.kind}</Badge>
               <ReleaseModeBadge s={s} />
               <UpdateBadges s={s} />
               <StatusBadge s={s} />
@@ -279,55 +283,69 @@ function EntryStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSta
 
 function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus: (s: ProjectStatus) => void }) {
   const [view, setView] = useState<FollowView | null>(null);
-  const [kick, setKick] = useState<{ started: boolean; doorbell: boolean } | null>(null);
+  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const [pending, setPending] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const retried = useRef<{ run?: number; at: number } | null>(null);
+  const [checking, setChecking] = useState(true);
+  const hubAtStart = hubName.value;
+  const draftId = s.release.draft?.tag === tag ? s.release.draft.id : undefined;
   useEffect(() => {
     let timer = 0;
-    let wait = 5000;
-    let kicked = false;
+    const abort = new AbortController();
+    let cancelled = false;
+    let count = 0;
     const tick = async () => {
+      if (cancelled || hubName.value !== hubAtStart) return;
       if (!document.hidden) {
         try {
-          const v = await get<FollowView>(`/api/projects/follow?${q(s)}&tag=${encodeURIComponent(tag)}`);
+          const v = await get<FollowView>(`/api/projects/follow?${q(s)}&tag=${encodeURIComponent(tag)}${draftId ? `&draftId=${draftId}` : ""}`, abort.signal);
+          if (cancelled) return;
           setView(v);
-          wait = 5000;
-          if (v.draft && !v.draft.note && !kicked) {
-            kicked = true;
-            setKick(await post<{ started: boolean; doorbell: boolean }>("/api/projects/publish", { hub: hubName.value, repo: s.repo }));
-          }
-          const failed = v.run?.status === "completed" && v.run.conclusion !== "success" && !v.draft && !v.published;
-          if (v.published || v.draft?.note || failed) {
-            const next = await statusOf(s.repo, s.name).catch(() => null);
-            if (next) onStatus(next);
+          setProblem(null);
+          const failed = v.run?.status === "completed" && v.run.conclusion !== "success" && !v.published;
+          const sent = retried.current;
+          const waiting = sent && (!v.failure || v.failure.run === sent.run) && (v.hubRun || Date.now() - sent.at < 60_000);
+          if (v.published || v.unverified || (!waiting && (v.failure || v.draft?.note || failed)) || ++count >= 60) {
+            retried.current = null;
+            setChecking(false);
+            const next = await statusOf(s.repo, s.name);
+            if (!cancelled && next) onStatus(next);
             return;
           }
-        } catch {
-          wait = Math.min(wait * 2, 30000);
+        } catch (e) {
+          if (!cancelled) { setProblem(problemOf(e)); setChecking(false); }
+          return;
         }
       }
-      timer = window.setTimeout(tick, wait);
+      if (!cancelled) timer = window.setTimeout(tick, 5000);
     };
-    timer = window.setTimeout(tick, 1000);
-    return () => clearTimeout(timer);
-  }, [tag, s.repo]);
+    setChecking(true);
+    void tick();
+    return () => { cancelled = true; abort.abort(); clearTimeout(timer); };
+  }, [tag, draftId, s.repo, s.name, hubAtStart, retry]);
+  const publish = async () => {
+    if (!view?.draftId || !(await confirm(`Recheck ${tag}?`, <p>Run the hub for {s.name} and any packages sharing this draft. No new tag is created.</p>, "Recheck draft"))) return;
+    setPending(true);
+    try {
+      const result = await post<{ started: boolean }>("/api/projects/retry", { hub: hubAtStart, repo: s.repo, name: s.name, tag, draftId: view.draftId });
+      say("info", result.started ? "Requested a hub check." : "A hub check is already pending. Check its result before retrying.");
+      retried.current = { run: view.failure?.run, at: Date.now() };
+      setRetry((n) => n + 1);
+    } catch (e) { setProblem(problemOf(e)); }
+    finally { setPending(false); }
+  };
   const run = view?.run ?? null;
   const ran = run?.status === "completed";
   const runOk = ran && run.conclusion === "success";
   const draftOpen = Boolean(view?.draft || view?.published);
-  const hubRun = kick ? (view?.hubRun ?? null) : null;
-  const seen = useRef(false);
-  if (hubRun && hubRun.status !== "completed") seen.current = true;
-  const hubBusy = (hubRun !== null && hubRun.status !== "completed") || Boolean(kick?.started && !seen.current);
-  const publishing = view?.published
-    ? "Published"
-    : view?.draft?.note
-      ? "The hub will not publish it until the draft is fixed"
-      : hubBusy
-        ? kick?.doorbell
-          ? "The doorbell started the hub; it signs and publishes it now"
-          : "The hub signs and publishes it now"
-        : kick?.doorbell
-          ? "The doorbell starts the hub"
-          : "The hub signs and publishes it on its next run";
+  const hubRun = view?.hubRun;
+  const failure = view ? view.failure : s.release.failure;
+  const hubBusy = !!hubRun;
+  const publishing = view?.published ? "Published" : view?.unverified ? "GitHub could not verify this draft’s result." : retried.current && checking ? "Rechecking this draft…" : failure ? `${failure.step}: ${failure.reason}`
+    : view?.draft?.note ? "Review the draft before retrying"
+    : hubBusy ? "The hub is busy. This package’s result is still unverified."
+    : !checking ? "No confirmed result for this tag" : "Waiting for the hub to publish this tag";
   const states = followSteps({
     run: !run ? "none" : !ran ? "running" : runOk ? "ok" : "failed",
     draft: view?.draft?.note ? "note" : view?.draft ? "open" : "none",
@@ -353,11 +371,16 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
         <strong>Tagged {tag}</strong> <span class="muted">on {s.defaultBranch}.</span>
       </p>
       <ol class="checks" aria-live="polite">
-        {item(states[0]!, !run ? "The release workflow starts" : !ran ? "The release workflow runs" : runOk || draftOpen ? "The release workflow finished" : `The release workflow ended: ${run.conclusion ?? "unknown"}`, run ? { href: run.url, label: "Open the run" } : undefined)}
+        {item(states[0]!, !run ? "The release workflow starts" : !ran ? "The release workflow runs" : runOk ? "The release workflow finished" : `The release workflow ended: ${run.conclusion ?? "unknown"}`, run ? { href: run.url, label: "Open the run" } : undefined)}
         {item(states[1]!, view?.draft?.note ? view.draft.note : draftOpen ? "The workflow opened the draft" : "The workflow opens a draft", view?.draft ? { href: view.draft.url, label: "Open the draft" } : undefined)}
-        {item(states[2]!, publishing, view?.published ? { href: view.published.url, label: "Open the release" } : hubBusy && hubRun ? { href: hubRun.url, label: "Open the hub's run" } : { href: view?.hub ?? "#", label: "Hub runs" })}
+        {item(failure ? "attention" : states[2]!, publishing, failure ? { href: failure.url, label: "Open failed job" } : view?.published ? { href: view.published.url, label: "Open the release" } : hubBusy && hubRun ? { href: hubRun.url, label: "Open the hub's run" } : { href: view?.hub ?? "#", label: "Hub runs" })}
       </ol>
-      {!view?.published && <p class="muted small">Without this page open, the hub publishes it on its next scheduled run. GitHub can start those hours late; the doorbell starts the hub right away.</p>}
+      <Problem problem={problem} />
+      <div class="row">
+        {!checking && !view?.published && <button class="btn secondary small" onClick={() => setRetry((n) => n + 1)}>Check again</button>}
+        {view?.multiple && <Note tone="warn">The hub checks all drafts for this repository. Resolve the other drafts on GitHub before retrying.</Note>}
+        {view?.draft && !view.multiple && !view.unverified && !s.paused && !s.release.draft?.waiting?.length && <Busy class="btn secondary small" busy={pending} disabled={hubBusy || !!retried.current && checking} onClick={publish}>Recheck existing draft</Busy>}
+      </div>
     </div>
   );
 }
@@ -369,8 +392,10 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [started, setStarted] = useState<string | null>(null);
   useEffect(() => setVersion(preferred), [preferred]);
-  const inFlight = started ?? (s.release.atHead && s.release.latest?.tag !== s.release.atHead ? s.release.atHead : null);
-  if (inFlight) return <Follow s={s} tag={inFlight} onStatus={onStatus} />;
+  const inFlight = s.release.draft?.tag ?? started ?? (s.release.atHead && s.release.latest?.tag !== s.release.atHead ? s.release.atHead : null);
+  if (s.release.unavailable) return <Note tone="warn">GitHub did not return a complete release list. Refresh before creating a tag.</Note>;
+  if (s.paused) return <p class="muted">Publishing is paused for this repository.</p>;
+  if (inFlight) return <Follow key={`${inFlight}:${s.release.draft?.id}`} s={s} tag={inFlight} onStatus={onStatus} />;
   const gate = canRelease(s);
   const parent = s.release.head?.skip ? releasableParent(s.release.head) : null;
   const before = parent ? tagCommand(s.repo, s.release.next, { sha: parent.sha }) : null;
@@ -430,7 +455,7 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
         <input id={id} class="input mono" value={version} onInput={(e) => setVersion((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" aria-invalid={bad ? "true" : undefined} aria-describedby={`${id}-hint`} />
         <span class={bad ? "hint bad" : "hint"} id={`${id}-hint`}>
           {bad ? `${bad}.` : !s.release.highest ? "GitHub has no version tag for this project yet." : `${tag === next.major ? "The next major" : tag === next.minor ? "The next minor" : tag === next.patch ? "The next patch" : "A version"} after ${s.release.highest}, the highest tag on GitHub.`}
-          {!bad && s.release.suggest && tag === preferred && ` Suggested because ${s.release.suggest.reason}.`}
+          {!bad && s.release.suggest && tag === preferred && ` ${s.release.estimate ? "Estimated from commit messages because" : "Suggested because"} ${s.release.suggest.reason}.`}
         </span>
       </div>
       {s.entry.state !== "merged" && <Note tone="info">The hub publishes it once you merge the hub entry.</Note>}
@@ -493,6 +518,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           {s.release.changes && <span class="muted small">{s.release.changes.commits.toLocaleString()} new {s.release.changes.commits === 1 ? "commit" : "commits"} since {s.release.changes.since}.</span>}
         </div>
       )}
+      {r.failure && <><Note tone="error" title={r.failure.step}>{r.failure.reason} <Out href={r.failure.url}>Failed job</Out></Note><Configuration s={s} onStatus={onStatus} /></>}
       {s.unreadable ? (
         <Note tone="error" title={`GitHub did not show ${s.repo}`}>
           <span>{s.unreadable} If the repository was renamed or deleted, change or remove its entry in the hub's tapster.yml.</span>
@@ -546,8 +572,8 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           <AppStep s={s} onStatus={onStatus} />
         </Step>
         <Step state={state("release")} title="Releases">
-          {r.draft ? (
-            r.draft.note ? (
+          {s.paused || r.unavailable ? null : r.draft ? (
+            r.failure ? <Note tone="error" title={`${r.draft.tag} needs attention`}>Review the failed step and Configuration above.</Note> : r.draft.note ? (
               <Note tone="error" title={`The hub will not publish the draft ${r.draft.tag}`}>
                 <span>{r.draft.note}</span>
                 {(s.config?.update || s.config?.pending) && <span>Configuration below has an update for the hub entry.</span>}
@@ -559,7 +585,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
               <span class="muted">
                 {r.draft.waiting?.length
                   ? `${r.draft.tag} waits as a draft for the files of ${r.draft.waiting.join(" and ")}: the packages of ${s.repo} share its releases, so the hub publishes the draft once it carries all of them.`
-                  : `${r.draft.tag} waits as a draft; the hub publishes it on its next run.`}{" "}
+                  : `${r.draft.tag} is still a draft. Check its status below.`}{" "}
                 <a href={r.draft.url} target="_blank" rel="noopener noreferrer">
                   Open the draft
                 </a>
@@ -589,7 +615,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
         )}
       </ol>
       )}
-      {!s.unreadable && <Configuration s={s} onStatus={onStatus} />}
+      {!s.unreadable && !r.failure && <Configuration s={s} onStatus={onStatus} />}
       {s.entry.state === "merged" && <Manage key={s.name} s={s} />}
       {s.secrets.names.length > 0 && !s.secrets.published && (
         <Note tone="info" title="Old release secrets">

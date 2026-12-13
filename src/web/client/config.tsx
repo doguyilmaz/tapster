@@ -42,11 +42,12 @@ function Editor({ s, c, onDone, onCancel }: { s: ProjectStatus; c: ConfigView; o
   const bad = !checking && check.problem;
   const ready = !checking && !check.problem && !check.same;
   const land = async () => {
+    if (check.identityChange && !(await confirm("Approve the new signing identity?", <p>{check.identityChange}</p>, "Approve identity"))) return;
     if (!(await confirm(`Merge the entry of ${s.name} into the hub?`, <p>tapster merges the change to the entry of {s.name} into the hub's main. The hub publishes from main on its next run.</p>, "Merge"))) return;
     setBusy(true);
     try {
       const opened = await post<Opened>("/api/projects/entry/propose", { ...target(s), entry: text, before: check.before });
-      await post("/api/projects/entry/merge", { ...target(s), entry: opened.entry, before: check.before, sha: opened.head });
+      await post("/api/projects/entry/merge", { ...target(s), entry: opened.entry, before: check.before, approveIdentity: !!check.identityChange, sha: opened.head });
       say("ok", `Merged the change to the entry of ${s.name}.`);
       onDone(null);
     } catch (e) {
@@ -120,9 +121,10 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
       say("ok", `Proposed the update of ${s.name}.`);
     });
   const merge = async () =>
+    (!c.identityChange || await confirm("Approve the new signing identity?", <p>{c.identityChange}</p>, "Approve identity")) &&
     (await confirm(`Merge the update of ${s.name} into the hub?`, <p>tapster merges the change to the entry of {s.name} into the hub's main. The hub publishes from main on its next run.</p>, "Merge")) &&
     act(async () => {
-      await post("/api/projects/entry/merge", { ...target(s), entry: c.pending!.entry, before: c.entry, sha: c.pending!.head });
+      await post("/api/projects/entry/merge", { ...target(s), entry: c.pending!.entry, before: c.entry, approveIdentity: !!c.identityChange, sha: c.pending!.head });
       say("ok", `Merged the update of ${s.name}.`);
     });
   const p = c.pending;
@@ -163,6 +165,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
         <Note tone="info" title="An update waits in a pull request">
           {p.entry ? (
             <>
+              {c.identityChange && <strong>{c.identityChange}</strong>}
               <span>It changes only these lines of the entry. tapster checks it again and merges it with your GitHub sign-in.</span>
               <DiffBlock before={c.entry} after={p.entry} label={`The update of ${s.name}`} />
             </>

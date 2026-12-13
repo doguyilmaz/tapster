@@ -360,3 +360,46 @@ test("the status reads the hub's tapster.yml once, lists its pull requests once 
   expect(urls.filter((u) => u.includes(`/repos/${HUB}/pulls?`))).toEqual([`https://api.github.com/repos/${HUB}/pulls?state=open&per_page=100`]);
   expect(peak).toBe(8);
 });
+
+test("an unannotated draft uses only a matching failed job and cannot be blindly retried or retagged", async () => {
+  const repo = fake.get("octo/aims")!;
+  const hub = fake.get(HUB)!;
+  const tag = "v0.9.0";
+  const draft = { id: 777, tag_name: tag, draft: true, prerelease: false, created_at: "2026-10-21T10:00:00Z", published_at: null, assets: [], body: "notes", html_url: "https://github.com/octo/aims/releases/tag/v0.9.0" };
+  repo.releases.unshift(draft);
+  const failed = (id: number, name: string) => {
+    const url = `https://github.com/${HUB}/actions/runs/${id}`;
+    const shared = { status: "completed", conclusion: "failure" };
+    const at = "2026-10-21T10:05:00Z";
+    return { id, event: "workflow_dispatch", created_at: at, head_sha: hub.head, html_url: url, ...shared,
+      jobs: [{ id: id + 100, name: "sign", completed_at: at, html_url: `${url}/job/${id + 100}`, ...shared,
+        annotations: [{ title: "", annotation_level: "failure", message: `${name} ${tag}: the app's bundle id is different` }] }] };
+  };
+  hub.runs.unshift(failed(9902, "other"), failed(9901, "aims"));
+  const count = hub.dispatches;
+  const follow = () => call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&name=aims&tag=${tag}`);
+  expect((await follow()).data.failure).toMatchObject({ run: 9901, step: "sign", url: hub.runs[1]!.jobs![0]!.html_url });
+  expect((await aims()).release.failure?.run).toBe(9901);
+  repo.releases.unshift({ ...draft, id: 778, tag_name: "v0.9.2" });
+  expect((await aims()).release).toMatchObject({ multiple: true, draft: { id: 777 }, failure: { run: 9901 } });
+  expect((await follow()).data.multiple).toBe(true);
+  repo.releases.shift();
+  expect((await call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&name=aims&tag=${tag}&draftId=778`)).status).toBe(400);
+  const original = fake.fetch;
+  fake.fetch = async (url, init) => String(url).includes("/actions/workflows/tapster.yml/runs") ? Response.json({}, { status: 403 }) : original(url, init);
+  try {
+    expect((await follow()).data.unverified).toBe(true);
+    expect((await aims()).release.unverified).toBe(true);
+  } finally { fake.fetch = original; }
+  const retry = (draftId: number) => call("POST", "/api/projects/retry", { hub: HUB, name: "aims", repo: "octo/aims", tag, draftId });
+  expect((await retry(776)).status).toBe(400);
+  expect((await retry(777)).status).toBe(400);
+  expect((await call("POST", "/api/projects/release", { hub: HUB, repo: "octo/aims", tag: "v0.9.1", sha: repo.head })).status).toBe(400);
+  expect(hub.dispatches).toBe(count);
+  expect(repo.tags.has("v0.9.1")).toBe(false);
+  hub.runs.splice(0, 2);
+  expect((await follow()).data.failure).toBeNull();
+  expect((await retry(777)).data.started).toBe(true);
+  expect((await retry(777)).data.started).toBe(false);
+  expect(hub.dispatches).toBe(count + 1);
+});

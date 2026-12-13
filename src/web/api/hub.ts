@@ -566,19 +566,22 @@ async function health(c: Ctx): Promise<HealthView> {
 
 export type HubRunState = { id: number; status: string; conclusion: string | null; created_at: string; updated_at?: string; html_url: string; head_sha: string };
 
-export const hubRunList = (gh: GitHub, hub: string) =>
-  gh.json<{ workflow_runs: HubRunState[] }>("GET", `/repos/${hub}/actions/workflows/tapster.yml/runs?per_page=10`).then((r) => r.workflow_runs, () => [] as HubRunState[]);
+export const hubRunList = (gh: GitHub, hub: string, required = false) =>
+  gh.json<{ workflow_runs: HubRunState[] }>("GET", `/repos/${hub}/actions/workflows/tapster.yml/runs?per_page=${required ? 100 : 10}`).then((r) => r.workflow_runs, (e) => {
+    if (required) throw e;
+    return [] as HubRunState[];
+  });
 
 // A dispatched run takes a few seconds to show in the list, so the session waits up to a minute for a run it has not seen yet.
-export async function startHubRun(s: Session, gh: GitHub, hub: string): Promise<{ started: boolean; run: string | null }> {
-  const runs = await hubRunList(gh, hub);
+export async function startHubRun(s: Session, gh: GitHub, hub: string, name?: string): Promise<{ started: boolean; run: string | null }> {
+  const runs = await hubRunList(gh, hub, true);
   const live = runs.find((r) => r.status !== "completed");
   if (live) return { started: false, run: live.html_url };
   const sent = s.dispatched.get(hub);
   if (sent && Date.now() - sent.at < 60_000 && runs.every((r) => sent.known.includes(r.id))) return { started: false, run: null };
   s.dispatched.set(hub, { at: Date.now(), known: runs.map((r) => r.id) });
   try {
-    await gh.json("POST", `/repos/${hub}/actions/workflows/tapster.yml/dispatches`, { ref: "main" });
+    await gh.json("POST", `/repos/${hub}/actions/workflows/tapster.yml/dispatches`, { ref: "main", ...(name ? { inputs: { package: name } } : {}) });
   } catch (e) {
     if (sent) s.dispatched.set(hub, sent);
     else s.dispatched.delete(hub);
