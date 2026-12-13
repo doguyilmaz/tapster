@@ -33,8 +33,9 @@ or `v[0-9]+.[0-9]+.[0-9]+` tags and refuses additional branch or path filters on
 
 ### How the version is chosen
 
-The analysis reads all commits since the highest version tag. It uses the same rules as the manual Release button's
-version suggestion, with additional checks before it may tag automatically:
+The workflow reads commits since the highest version tag and compares the two trees.
+It checks commit messages against the paths that still differ. A feature whose files were restored
+cannot promote an unrelated fix. Breaking changes still receive an explicit check.
 
 | Change | Automatic result |
 | --- | --- |
@@ -43,7 +44,7 @@ version suggestion, with additional checks before it may tag automatically:
 | `feat!:` or a `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer before `v1.0.0` | Minor |
 | Breaking change at `v1.0.0` or later | Stops until an explicit major decision |
 | `Release: minor` or `Release: major` trailer | At least that bump; it cannot hide a larger breaking change |
-| Only known documentation or automation paths or fully reverted changes | No release |
+| Only known documentation or automation paths or fully reverted changes | No release unless a commit trailer requests one |
 
 A trailer is a line in the last paragraph of a commit message, separated from the subject by a blank line:
 
@@ -56,7 +57,26 @@ Release: major
 `Release: patch` can deliberately release a build-workflow fix that would otherwise be skipped. Invalid trailer
 values stop the run. Normal merge commits also contribute the PR title when it uses Conventional Commits.
 The largest required bump wins across all accumulated commits. Explicit major means the next major even for a
-`v0.x.y` project. A project with no version tags starts at `v0.1.0` or `v1.0.0` with `Release: major`.
+`v0.x.y` project. A project with no version tags starts at `v0.1.0` or `v1.0.0` with an explicit major decision.
+
+### Choosing a minimum bump
+
+For one release, open **Actions → tapster auto → Run workflow** on the default branch. Leave
+**Minimum version bump** at `auto` or choose `patch`, `minor` or `major`. External callers can set
+the workflow dispatch input `bump` to the same values. An explicit `major` approves a breaking change
+for that commit only. Tapster stops if the branch has moved. An input cannot lower the detected bump,
+override an invalid trailer, bypass a pending draft or force a release with no changes.
+
+For a recurring rule, commit an optional `.github/tapster-release.json` in the project:
+
+```json
+{ "minorPaths": ["public-api/", "schema.json"] }
+```
+
+An otherwise ordinary fix that changes `schema.json` or a file under `public-api/` now gets a minor bump.
+Use up to 100 literal repository paths, with a trailing slash for a directory. Globs and parent paths
+are rejected. The file must be a regular file up to 16 KiB. Editing only this file skips the release.
+The rule applies to automatic tagging. The manual Release button bases its suggestion on commit messages.
 
 The skipped paths are `docs/`, `doc/`, `.github/`, `.agents/` and `.claude/`, plus root README, CHANGELOG,
 CONTRIBUTING, CODE_OF_CONDUCT and LICENSE files. Unknown paths, dependencies, build files and assets count as code.
@@ -69,7 +89,7 @@ or a breaking-change footer when they do. Unclassified code changes use patch; n
 ### When automation waits
 
 Auto mode creates no new tag while a version draft waits for the hub. It stops if the highest version tag is a
-prerelease, is outside the default branch's history or requires analyzing more than 1000 commits. Make a stable
+prerelease, is outside the default branch's history or requires analyzing more than 5000 commits. Make a stable
 manual release first in those cases. A tip with a GitHub skip-ci marker is also left untagged.
 
 The analysis job has a read token and no tag key. A separate job in the `release` environment checks the current
@@ -89,7 +109,7 @@ Running `tapster add` without an auto option keeps an existing automatic workflo
 
 ### Reading the project list
 
-The list and the project details show **Auto · daily**, **Auto · push**, **Workflow tags** for custom tagging workflows
+The list and the project details show **Auto · daily**, **Auto · push**, **Tag key** when a tag key exists and automatic tagging is unconfirmed
 or **Manual**. A dot beside the repository name marks changes to review. **New commits** means the default branch
 has commits after its highest version tag; documentation-only commits may still be skipped by automation.
 **Config update**, **Config PR** and **Review config** describe changes needed in the hub entry.

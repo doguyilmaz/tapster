@@ -101,7 +101,7 @@ export function releaseMode(s: ProjectStatus): { label: string; detail: string }
   if (s.unreadable) return null;
   if (s.release.auto === "daily") return { label: "Auto · daily", detail: "Checks the default branch daily at 03:23 UTC; no per-release approval unless the environment requires one." };
   if (s.release.auto === "push") return { label: "Auto · push", detail: "Checks each push to the default branch and picks the next version." };
-  if (s.release.auto !== "off" && s.release.autoTag) return { label: "Workflow tags", detail: "The project's own workflow chooses versions and pushes tags." };
+  if (s.release.auto !== "off" && s.release.autoTag) return { label: "Tag key", detail: "A deploy key is configured. Tapster could not confirm who creates version tags." };
   return { label: "Manual", detail: "You choose when to create the next release tag." };
 }
 
@@ -123,7 +123,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
   const tagged = r.highest && (!r.latest || compareSemver(parseTag(r.highest)!, parseTag(r.latest.tag)!) > 0) && (r.atHead === r.highest || r.changes?.since === r.highest);
   const next = r.suggest ? bumps(r.highest)[r.suggest.kind] : r.next;
   const automatic = r.auto === "daily" || r.auto === "push";
-  const releaseLabel = automatic ? "Automatic releases enabled" : r.autoTag ? "Release from the workflow" : `Release ${next}`;
+  const releaseLabel = automatic ? "Automatic releases enabled" : r.autoTag ? "Check release settings" : `Release ${next}`;
   const release: ProjectStep = (() => {
     const step = (state: ProjectStep["state"], label: string): ProjectStep => ({ id: "release", state, label });
     if (r.draft?.note) return step("attention", `Fix the draft ${r.draft.tag}`);
@@ -158,7 +158,7 @@ const ready = (s: ProjectStatus) => projectSteps(s).every((x) => !SETUP.includes
 
 export function canRelease(s: ProjectStatus): { ok: boolean; why: string | null } {
   if (s.unreadable) return { ok: false, why: s.unreadable };
-  if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases check each push to the default branch. Run tapster auto on GitHub to check again." : "The release workflow tags each release by itself." };
+  if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases check each push to the default branch. Run tapster auto on GitHub to check again." : "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." };
   if (!s.setup.ok) return { ok: false, why: `First the release workflow on ${s.defaultBranch} must be tapster's.` };
   if (!s.release.head) return { ok: false, why: `GitHub did not show the latest commit on ${s.defaultBranch}. Check again in a moment.` };
   if (s.release.atHead) return { ok: false, why: `Nothing new on ${s.defaultBranch} since ${s.release.atHead}.` };

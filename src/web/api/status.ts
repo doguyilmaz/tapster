@@ -17,6 +17,7 @@ import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
 import { AUTO_FILE, autoMode } from "../../cli/auto";
+import { MAX_RELEASE_COMMITS } from "../../release";
 
 const HOMEBREW_KEYS = ["notarize", "homebrew_casks", "brews", "scoops"];
 
@@ -26,21 +27,21 @@ const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeo
 // What starts the release workflow besides a version tag or a manual run; a merge that matches one starts a release.
 export async function sinceTag(gh: GitHub, repo: string, tag: string, sha: string, onRange?: (ahead: number) => void): Promise<string[]> {
   const messages: string[] = [];
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= MAX_RELEASE_COMMITS / 100; page++) {
     const cmp = await gh.json<{ status?: string; ahead_by?: number; total_commits?: number; commits?: { commit: { message: string } }[] }>("GET", `/repos/${repo}/compare/${encodeURIComponent(tag)}...${sha}?per_page=100&page=${page}`);
     const ahead = cmp.ahead_by ?? cmp.total_commits;
     // The count is known before pagination. Large ranges and a later API failure must not hide new commits.
     if (page === 1 && cmp.status === "ahead" && ahead !== undefined && Number.isSafeInteger(ahead) && ahead > 0) onRange?.(ahead);
     if (!Array.isArray(cmp.commits) || cmp.status === "diverged" || cmp.status === "behind") throw new Error("The version's commit range could not be read completely.");
     messages.push(...cmp.commits.map((c) => c.commit.message));
-    if (cmp.total_commits !== undefined && (!Number.isSafeInteger(cmp.total_commits) || cmp.total_commits < 0 || cmp.total_commits > 1000)) break;
+    if (cmp.total_commits !== undefined && (!Number.isSafeInteger(cmp.total_commits) || cmp.total_commits < 0 || cmp.total_commits > MAX_RELEASE_COMMITS)) break;
     if (cmp.commits.length < 100) {
       if (cmp.total_commits !== undefined && messages.length !== cmp.total_commits) throw new Error("GitHub returned an incomplete commit range.");
       return messages;
     }
     if (messages.length === cmp.total_commits) return messages;
   }
-  throw new Error("More than 1000 commits need analysis. Make a manual version decision.");
+  throw new Error(`Could not verify the full history within ${MAX_RELEASE_COMMITS} commits. Make a manual version decision.`);
 }
 
 export function releaseTriggers(workflow: string): string[] {

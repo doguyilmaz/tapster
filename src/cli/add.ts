@@ -785,7 +785,7 @@ export async function releaseHint(gh: GitHub, repo: string): Promise<string> {
   const keys = await gh.json<{ title: string }[]>("GET", `/repos/${repo}/keys`).catch(() => []);
   const auto = autoMode(await readHubFile(gh, repo, AUTO_FILE, "HEAD").catch(() => null));
   if (auto === "daily" || auto === "push") return `Automatic releases ${auto === "daily" ? "check daily at 03:23 UTC" : "check each push to the default branch"}. Run tapster auto on GitHub to check sooner.`;
-  if (auto !== "off" && keys.some((k) => k.title === "tapster tags")) return "Your release workflow tags each release by itself.";
+  if (auto !== "off" && keys.some((k) => k.title === "tapster tags")) return "A tag key is configured. Check for a custom tagging workflow before enabling tapster auto.";
   const branch = (await gh.getRepo(repo)).default_branch;
   const tag = nextTag(highestTag(await repoTags(gh, repo)));
   const cmd = tagCommand(repo, tag, { branch });

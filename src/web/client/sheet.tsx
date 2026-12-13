@@ -303,7 +303,7 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
             <option value="push">Automatic, after each push</option>
             <option value="off">Manual</option>
           </select>
-          <p class="muted small">Daily Auto checks at 03:23 UTC. Auto after each push checks the default branch immediately. Both choose the version from commits without per-release approval; any GitHub environment approval rules still apply. Documentation and CI changes are skipped. Major releases require a Release: major commit trailer.</p>
+          <p class="muted small">Daily checks at 03:23 UTC. Push checks each change on the default branch. Tapster picks the version from commits and project rules. GitHub environment approvals still apply. For a major release, choose major in Run workflow or add a Release: major trailer.</p>
         </div>
         {!automatic && auto !== "off" && (
           <Switch checked={autoTag} onChange={setAutoTag} title="Let the release workflow push tags">

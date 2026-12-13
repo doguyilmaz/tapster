@@ -3,6 +3,8 @@ import { parseTag } from "./semver";
 export type BumpKind = "patch" | "minor" | "major";
 export type Bump = { kind: BumpKind; reason: string };
 export type CommitChange = { message: string; files: string[] };
+export const MAX_RELEASE_COMMITS = 5000;
+export type AutoOptions = { bump?: BumpKind | "auto"; minorPaths?: string[] };
 
 const rank = { patch: 0, minor: 1, major: 2 };
 const count = (n: number) => `${n} ${n === 1 ? "commit" : "commits"}`;
@@ -48,20 +50,33 @@ export const releaseFile = (file: string) => !/^(?:docs?\/|\.github\/|\.agents\/
 
 export type AutoDecision = { tag: string | null; kind: BumpKind | null; reason: string; blocked: boolean };
 
-export function autoDecision(changes: CommitChange[], highest: string | null, netFiles: string[]): AutoDecision {
+export function autoDecision(changes: CommitChange[], highest: string | null, netFiles: string[], options: AutoOptions = {}): AutoDecision {
   const stop = (reason: string, blocked = false): AutoDecision => ({ tag: null, kind: null, reason, blocked });
   if (!changes.length) return stop("Nothing new since the highest version tag.");
   const version = highest ? parseTag(highest) : null;
   if (highest && (!version || version.pre !== null || ![version.major, version.minor, version.patch].every(Number.isSafeInteger))) {
     return stop("The highest tag is a prerelease or an unsupported version. Make a stable release manually first.", true);
   }
-  const relevant = changes.filter((c) => c.files.some(releaseFile) || releaseSignal(c.message).explicit || releaseSignal(c.message).invalid);
+  const remaining = new Set(netFiles.filter(releaseFile));
+  const relevant = changes.filter((c) => {
+    if (c.files.some((file) => remaining.has(file))) return true;
+    const signal = releaseSignal(c.message);
+    return signal.explicit || signal.invalid || (signal.breaking && c.files.some(releaseFile));
+  });
   const signals = relevant.map((c) => releaseSignal(c.message));
   if (signals.some((s) => s.invalid)) return stop("Invalid Release trailer. Use Release: patch, Release: minor or Release: major.", true);
-  if (!netFiles.some(releaseFile) && !signals.some((s) => s.explicit)) return stop("Only documentation or automation changed, or the changes were fully reverted.");
-  const bump = suggestBump(relevant.map((c) => c.message), highest);
-  if (bump.kind === "major" && !signals.some((s) => s.explicit === "major")) {
-    return stop("Breaking changes need an explicit Release: major trailer or a manual release.", true);
+  if (!remaining.size && !signals.some((s) => s.explicit)) return stop("Only documentation or automation changed, or the changes were fully reverted.");
+  let bump = suggestBump(relevant.map((c) => c.message), highest);
+  if (bump.kind === "patch" && options.minorPaths?.some((path) => path.endsWith("/")
+    ? [...remaining].some((file) => file.startsWith(path)) : remaining.has(path))) {
+    bump = { kind: "minor", reason: "A changed file matches the project's minorPaths rule." };
+  }
+  const requested = options.bump;
+  if (requested && requested !== "auto" && rank[requested] >= rank[bump.kind]) {
+    bump = { kind: requested, reason: `The workflow run requests a ${requested} bump.` };
+  }
+  if (bump.kind === "major" && requested !== "major" && !signals.some((s) => s.explicit === "major")) {
+    return stop("Breaking changes need a Release: major trailer or a manual run with major selected.", true);
   }
   const v = version ?? { major: 0, minor: 0, patch: 0 };
   const numbers = bump.kind === "major" ? [v.major + 1, 0, 0] : !version ? [0, 1, 0] : bump.kind === "minor" ? [v.major, v.minor + 1, 0] : [v.major, v.minor, v.patch + 1];

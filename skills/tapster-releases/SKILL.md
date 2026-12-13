@@ -20,7 +20,8 @@ and apt and dnf repositories. When the hub refuses a draft it writes the reason 
 - When you merge several pull requests in a row, put `[skip ci]` in the merge commit message of all but the last. Then
   tag the last one, which carries no marker.
 - Automatic releases skip documentation-only changes unless a commit explicitly requests a bump with a Release
-  trailer. Unclassified code uses patch, feat uses minor and a breaking change at 1.0.0 or later needs Release: major.
+  trailer. Unclassified code uses patch, feat uses minor and a breaking change at 1.0.0 or later needs a Release: major trailer or an explicit major workflow dispatch.
+  New workflows accept a minimum bump input. A project can set minorPaths in .github/tapster-release.json.
   Before 1.0.0 breaking changes bump minor. Prereleases, divergent version tags and pending drafts stop new tags.
   Use tapster add --auto off and commit the change to return to manual releases.
 - Keep push or paths triggers on `main` out of the build/release workflow; automatic tagging has its own workflow. To keep docs-only

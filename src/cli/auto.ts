@@ -23,6 +23,12 @@ export function autoWorkflow(mode: AutoMode, branch: string): string {
 name: tapster auto
 on:
 ${mode === "daily" ? '  schedule:\n    - cron: "23 3 * * *"\n' : mode === "push" ? `  push:\n    branches: [${JSON.stringify(branch)}]\n` : ""}  workflow_dispatch:
+    inputs:
+      bump:
+        description: Minimum version bump for this run
+        type: choice
+        default: auto
+        options: [auto, patch, minor, major]
 permissions: {}
 concurrency:
   group: tapster-auto

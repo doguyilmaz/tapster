@@ -29,6 +29,7 @@ test("generated workflows isolate the key, run on the default branch and pin eve
     expect(flow.permissions).toEqual({});
     expect(flow.concurrency).toEqual({ group: "tapster-auto", "cancel-in-progress": false });
     expect(flow.jobs.plan.permissions).toEqual({ contents: "read" });
+    expect(flow.on.workflow_dispatch.inputs.bump).toMatchObject({ type: "choice", default: "auto", options: ["auto", "patch", "minor", "major"] });
     expect(JSON.stringify(flow.jobs.plan)).not.toContain("secrets.");
     expect(flow.jobs.tag.environment).toBe("release");
     expect(flow.jobs.tag.permissions).toEqual({ contents: "read" });
