@@ -64,6 +64,33 @@ test("status counts commits once, keeps the count for large ranges and never mar
   } finally { fake.fetch = fetch; }
 });
 
+test("release comparison starts while the pinned workflow is still loading", async () => {
+  const fetch = fake.fetch;
+  app.s.memo.clear();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let waiting = false;
+  let compared = false;
+  fake.fetch = async (input, init) => {
+    const path = decodeURIComponent(String(input));
+    if (path.includes("/repos/octo/aims/contents/.github/workflows/")) {
+      waiting = true;
+      await pending;
+    }
+    if (path.includes("/repos/octo/aims/compare/")) compared = true;
+    return fetch(input, init);
+  };
+  const result = aims();
+  try {
+    await Bun.sleep(0);
+    expect(waiting).toBe(true);
+    expect(compared).toBe(true);
+  } finally {
+    release();
+    await result.finally(() => { fake.fetch = fetch; });
+  }
+});
+
 test("status starts GitHub reads but waits for the active clone scan before estimating a release", async () => {
   const fetch = fake.fetch;
   let finish!: (paths: { repo: string; path: string }[]) => void;

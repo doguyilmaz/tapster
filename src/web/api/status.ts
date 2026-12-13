@@ -190,13 +190,17 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       ? fileAt(gh, e.repo, path, tip.sha, sh.memo)
       : readHubFile(gh, e.repo, path, "HEAD"),
   );
+  // Comparing the tip and checking drafts need tags and releases, independent of the workflow files.
+  const versions = early(Promise.all([
+    gh.listReleases(e.repo).catch(() => null) as Promise<Release[] | null>,
+    tagRefs(gh, e.repo).catch(() => null),
+    start.tip,
+  ]));
   const reads = early(
     Promise.all([
       e.kind === "go" ? read(".goreleaser.yaml").then((t) => t ?? read(".goreleaser.yml")) : Promise.resolve(null),
       read(`.github/workflows/${e.workflow}`),
       gh.json<{ title: string }[]>("GET", `/repos/${e.repo}/keys`).catch(() => []),
-      gh.listReleases(e.repo).catch(() => null) as Promise<Release[] | null>,
-      tagRefs(gh, e.repo).catch(() => null),
       gh.json<{ secrets: { name: string }[] }>("GET", `/repos/${e.repo}/actions/secrets?per_page=100`).then((r) => releaseSecrets(r.secrets.map((x) => x.name)), () => []),
       e.state === "proposed"
         ? proposal(gh, sh.hub, e.name, "main", "add", sh.pulls).then(
@@ -210,7 +214,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const project = await start.project;
   const branch = project.default_branch;
   const problemsP = early(e.protection === "off" ? Promise.resolve([]) : protectionProblems(gh, e.repo, branch, "admin", e.protection === "dependabot").catch(() => ["GitHub did not show the repository's rulesets"]));
-  const [[goreleaser, workflow, keys, releaseList, listed, secrets, proposed, auto], tip] = await Promise.all([reads, start.tip]);
+  const [releaseList, listed, tip] = await versions;
   const releases = releaseList ?? [];
   const refs = listed ?? [];
   const latest = newest(releases.filter((r) => !r.draft));
@@ -253,6 +257,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       }
     } catch { unverified = true; }
   }
+  const [goreleaser, workflow, keys, secrets, proposed, auto] = await reads;
   const configP = early(
     e.state === "merged"
       ? Promise.all([sh.hubText, sh.facts]).then(([hubText, facts]) =>
