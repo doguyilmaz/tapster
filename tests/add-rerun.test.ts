@@ -144,7 +144,7 @@ test("tapster add ends with one gh command that tags GitHub's default branch wit
   expect(hint).toContain("carries a skip marker");
   expect(hint).not.toContain("git tag");
   aims.keys.push({ title: "tapster tags", read_only: false });
-  expect(await releaseHint(gh, "octo/aims")).toBe("Your release workflow tags each release by itself.");
+  expect(await releaseHint(gh, "octo/aims")).toBe("A tag key is configured. Check for a custom tagging workflow before enabling tapster auto.");
 });
 
 test("adding a project whose entry waits in a pull request points there and suggests the missing description", async () => {

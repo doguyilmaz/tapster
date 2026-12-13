@@ -91,7 +91,7 @@ test("the release mode distinguishes built-in automation, custom workflow tags a
   const s = aims();
   expect(releaseMode(s)?.label).toBe("Manual");
   s.release.autoTag = true;
-  expect(releaseMode(s)?.label).toBe("Workflow tags");
+  expect(releaseMode(s)?.label).toBe("Tag key");
   s.release.auto = "daily";
   expect(releaseMode(s)?.label).toBe("Auto · daily");
   s.release.auto = "push";
@@ -172,7 +172,7 @@ test("the release button waits for tapster's workflow but not for the App and ne
   expect(canRelease(aims())).toEqual({ ok: true, why: null });
   expect(canRelease(aims({ setup: { ok: false, problems: ["x"], triggers: [] } }))).toEqual({ ok: false, why: "First the release workflow on main must be tapster's." });
   expect(canRelease(aims({ app: reach(false) }))).toEqual({ ok: true, why: null });
-  expect(canRelease(aims({ release: { ...aims().release, autoTag: true } }))).toEqual({ ok: false, why: "The release workflow tags each release by itself." });
+  expect(canRelease(aims({ release: { ...aims().release, autoTag: true } }))).toEqual({ ok: false, why: "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." });
   expect(canRelease(aims({ release: { ...aims().release, head: null } })).ok).toBe(false);
 });
 

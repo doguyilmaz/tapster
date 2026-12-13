@@ -35,6 +35,19 @@ test("all accumulated commits contribute and a smaller trailer cannot hide a bre
   expect(suggestBump(["feat: add export", "Fix\n\nRelease: patch"], "v2.3.4").kind).toBe("minor");
 });
 
+test("dispatch and project rules set a floor without masking stronger signals or forcing empty releases", () => {
+  const pick = (message: string, bump: "auto" | "minor" | "patch" | "major", minorPaths: string[] = []) =>
+    autoDecision([change(message)], "v1.2.3", ["src/main.ts"], { bump, minorPaths });
+  expect(pick("fix: typo", "minor").tag).toBe("v1.3.0");
+  expect(pick("fix: typo", "auto", ["src/main.ts"]).tag).toBe("v1.3.0");
+  expect(pick("feat: new option", "patch").tag).toBe("v1.3.0");
+  expect(pick("fix!: removal", "minor", ["src/"]).blocked).toBe(true);
+  expect(pick("fix: typo\n\nRelease: invalid", "major").blocked).toBe(true);
+  expect(autoDecision([change("fix: typo")], "v1.2.3", [], { bump: "major" }).tag).toBeNull();
+  const changes = [change("feat: export", ["export.ts"]), change("fix: bug")];
+  expect(autoDecision(changes, "v1.2.3", ["src/main.ts"]).tag).toBe("v1.2.4");
+});
+
 test("Release directives must be trailers and invalid values stop automation", () => {
   expect(releaseSignal("Explain Release: major in the guide").explicit).toBeNull();
   expect(releaseSignal("Update\n\nRelease: major\n\nThat was an example.").explicit).toBeNull();
@@ -80,14 +93,14 @@ test("no commits, fully reverted changes, prereleases and unsafe numbers do not 
 
 test("the manual suggestion paginates the entire range so an early breaking change is not lost", async () => {
   const paths: string[] = [];
-  const messages = [...Array.from({ length: 250 }, () => "fix: crash"), "feat!: remove flag"];
+  const messages = [...Array.from({ length: 1147 }, () => "fix: crash"), "feat!: remove flag"];
   const gh = { json: async (_method: string, path: string) => {
     paths.push(path);
     const page = Number(new URL(`https://api.github.com${path}`).searchParams.get("page"));
     return { status: "ahead", total_commits: messages.length, commits: messages.slice((page - 1) * 100, page * 100).map((message) => ({ commit: { message } })) };
   } } as unknown as GitHub;
   expect(suggestBump(await sinceTag(gh, "o/tool", "v1.2.3", "a".repeat(40)), "v1.2.3").kind).toBe("major");
-  expect(paths).toHaveLength(3);
+  expect(paths).toHaveLength(12);
 });
 
 test("partial or divergent commit lists never supply an incomplete version suggestion", async () => {

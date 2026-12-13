@@ -182,6 +182,43 @@ test("push and manual dispatch events on the default branch run the same version
   for (const event of ["push", "workflow_dispatch"]) expect(f.run("plan", { extra: { GITHUB_EVENT_NAME: event } }).output.tag).toBe("v1.3.0");
 });
 
+test("only an explicit dispatch at the requested SHA can approve a major without a trailer", () => {
+  const f = fixture();
+  f.version();
+  const sha = f.commit("feat!: drop the legacy API");
+  const event = (bump: string) => writeFileSync(join(f.root, "event.json"), JSON.stringify({ repository: { default_branch: "main" }, inputs: { bump } }));
+  const extra = { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_SHA: sha };
+  event("major");
+  expect(f.run("plan", { extra }).output.tag).toBe("v2.0.0");
+  expect(f.run("plan", { extra: { ...extra, GITHUB_EVENT_NAME: "push" } }).status).toBe(1);
+  expect(f.run("plan", { extra: { ...extra, GITHUB_SHA: "a".repeat(40) } }).status).toBe(1);
+  expect(f.run("plan", { extra, releases: [{ draft: true, tag_name: "v1.2.4" }] }).output.tag).toBe("");
+  event("minor");
+  expect(f.run("plan", { extra }).status).toBe(1);
+  event("v9.9.9");
+  expect(f.run("plan", { extra }).stderr).toContain("Choose auto");
+});
+
+test("project rules read only committed literal paths and reject malformed settings", () => {
+  const f = fixture();
+  f.version();
+  const path = ".github/tapster-release.json";
+  const config = JSON.stringify({ minorPaths: ["api/", "public.json"] });
+  f.commit("Configure", { [path]: config });
+  expect(f.run("plan").output.tag).toBe("");
+  f.commit("Update", { "api-old/x": "test" });
+  expect(f.run("plan").output.tag).toBe("v1.2.4");
+  f.commit("Update", { "api/hello\nworld": "test" });
+  writeFileSync(join(f.repo, path), "{}");
+  expect(f.run("plan").output.tag).toBe("v1.3.0");
+  for (const text of ["{", '{"minorPaths":["../bad"]}', '{"major":["api/"]}']) {
+    f.commit("Configure", { [path]: text });
+    const run = f.run("plan");
+    expect(run.status).toBe(1);
+    expect(run.output.tag).toBe("");
+  }
+});
+
 test("a real Git revert leaves no release and a stable breaking change waits for explicit major authorization", () => {
   const f = fixture();
   f.version();

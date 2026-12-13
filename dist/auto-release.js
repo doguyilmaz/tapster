@@ -43,6 +43,7 @@ function compareSemver(a, b) {
 }
 
 // src/release.ts
+var MAX_RELEASE_COMMITS = 5000;
 var rank = { patch: 0, minor: 1, major: 2 };
 var count = (n) => `${n} ${n === 1 ? "commit" : "commits"}`;
 function releaseSignal(message) {
@@ -74,7 +75,7 @@ function suggestBump(messages, highest) {
   return explicit && rank[explicit] >= rank[natural.kind] ? { kind: explicit, reason: `a Release: ${explicit} trailer requests this version bump` } : natural;
 }
 var releaseFile = (file) => !/^(?:docs?\/|\.github\/|\.agents\/|\.claude\/|(?:README|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|LICEN[CS]E)(?:\.(?:[a-z-]+\.)?(?:md|mdx|rst|txt|adoc))?$)/i.test(file);
-function autoDecision(changes, highest, netFiles) {
+function autoDecision(changes, highest, netFiles, options = {}) {
   const stop = (reason, blocked = false) => ({ tag: null, kind: null, reason, blocked });
   if (!changes.length)
     return stop("Nothing new since the highest version tag.");
@@ -82,15 +83,28 @@ function autoDecision(changes, highest, netFiles) {
   if (highest && (!version || version.pre !== null || ![version.major, version.minor, version.patch].every(Number.isSafeInteger))) {
     return stop("The highest tag is a prerelease or an unsupported version. Make a stable release manually first.", true);
   }
-  const relevant = changes.filter((c) => c.files.some(releaseFile) || releaseSignal(c.message).explicit || releaseSignal(c.message).invalid);
+  const remaining = new Set(netFiles.filter(releaseFile));
+  const relevant = changes.filter((c) => {
+    if (c.files.some((file) => remaining.has(file)))
+      return true;
+    const signal = releaseSignal(c.message);
+    return signal.explicit || signal.invalid || signal.breaking && c.files.some(releaseFile);
+  });
   const signals = relevant.map((c) => releaseSignal(c.message));
   if (signals.some((s) => s.invalid))
     return stop("Invalid Release trailer. Use Release: patch, Release: minor or Release: major.", true);
-  if (!netFiles.some(releaseFile) && !signals.some((s) => s.explicit))
+  if (!remaining.size && !signals.some((s) => s.explicit))
     return stop("Only documentation or automation changed, or the changes were fully reverted.");
-  const bump = suggestBump(relevant.map((c) => c.message), highest);
-  if (bump.kind === "major" && !signals.some((s) => s.explicit === "major")) {
-    return stop("Breaking changes need an explicit Release: major trailer or a manual release.", true);
+  let bump = suggestBump(relevant.map((c) => c.message), highest);
+  if (bump.kind === "patch" && options.minorPaths?.some((path) => path.endsWith("/") ? [...remaining].some((file) => file.startsWith(path)) : remaining.has(path))) {
+    bump = { kind: "minor", reason: "A changed file matches the project's minorPaths rule." };
+  }
+  const requested = options.bump;
+  if (requested && requested !== "auto" && rank[requested] >= rank[bump.kind]) {
+    bump = { kind: requested, reason: `The workflow run requests a ${requested} bump.` };
+  }
+  if (bump.kind === "major" && requested !== "major" && !signals.some((s) => s.explicit === "major")) {
+    return stop("Breaking changes need a Release: major trailer or a manual run with major selected.", true);
   }
   const v = version ?? { major: 0, minor: 0, patch: 0 };
   const numbers = bump.kind === "major" ? [v.major + 1, 0, 0] : !version ? [0, 1, 0] : bump.kind === "minor" ? [v.major, v.minor + 1, 0] : [v.major, v.minor, v.patch + 1];
@@ -148,14 +162,56 @@ function context() {
   const branch = event.repository?.default_branch;
   if (!branch || process.env.GITHUB_REF !== `refs/heads/${branch}` || !["schedule", "push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME ?? ""))
     throw new AutoReleaseError("Automatic releases run only on the default branch.");
-  return branch;
+  const bump = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" ? event.inputs?.bump ?? "auto" : "auto";
+  if (bump !== "auto" && bump !== "patch" && bump !== "minor" && bump !== "major")
+    throw new AutoReleaseError("Choose auto, patch, minor or major.");
+  return { branch, bump };
+}
+function minorPaths(sha) {
+  const path = ".github/tapster-release.json";
+  const entry = git("ls-tree", "-l", sha, "--", path);
+  if (!entry)
+    return [];
+  const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\s+(\d+)\t/.exec(entry);
+  if (!blob || Number(blob[2]) > 16384)
+    throw new AutoReleaseError("Use a regular .github/tapster-release.json file up to 16 KiB.");
+  try {
+    const config = JSON.parse(git("cat-file", "blob", blob[1]));
+    const paths = config.minorPaths;
+    if (Object.keys(config).length === 1 && Array.isArray(paths) && paths.length <= 100 && paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) && p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..")))
+      return paths;
+  } catch {}
+  throw new AutoReleaseError("Expected .github/tapster-release.json with only minorPaths, an array of up to 100 literal paths.");
+}
+function history(range) {
+  const raw = git("log", "--no-notes", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-merges=first-parent", "--root", "--name-only", "-z", "--format=tformat:%x00%H%x00%B", `--max-count=${MAX_RELEASE_COMMITS + 1}`, range, "--");
+  if (!raw)
+    return [];
+  const fields = raw.split("\x00");
+  const changes = [];
+  for (let i = 0;i < fields.length - 1; ) {
+    if (fields[i++] !== "" || !shaPattern.test(fields[i++] ?? "") || fields[i] === undefined)
+      throw new AutoReleaseError("Could not read the full commit range.");
+    const message = fields[i++];
+    const files = [];
+    while (fields[i]) {
+      const path = fields[i++];
+      files.push(files.length ? path : path.replace(/^\n/, ""));
+    }
+    changes.push({ message, files });
+  }
+  if (changes.length > MAX_RELEASE_COMMITS)
+    throw new AutoReleaseError(`More than ${MAX_RELEASE_COMMITS} commits need analysis. Make a manual release first.`);
+  return changes;
 }
 async function plan() {
-  context();
   output({ tag: "" });
+  const { bump } = context();
   const sha = git("rev-parse", "HEAD").trim();
   if (!shaPattern.test(sha))
     throw new AutoReleaseError("Git returned an invalid commit.");
+  if (bump !== "auto" && process.env.GITHUB_SHA !== sha)
+    throw new AutoReleaseError("The requested commit changed. Run again from the default branch.");
   if (skipMarker(git("show", "-s", "--format=%B", sha))) {
     console.log("The default branch tip skips workflows. Push an unmarked commit before releasing.");
     return;
@@ -177,14 +233,11 @@ async function plan() {
       throw error;
     }
   }
-  const range = highest ? [`refs/tags/${highest}..${sha}`] : [sha];
-  const ids = git("rev-list", "--max-count=1001", ...range).trim().split(`
-`).filter(Boolean);
-  if (ids.length > 1000)
-    throw new AutoReleaseError("More than 1000 commits need analysis. Make a manual release first.");
-  const changes = ids.map((id) => ({ message: git("show", "-s", "--format=%B", id), files: git("diff-tree", "--root", "--no-commit-id", "--name-only", "--no-ext-diff", "--no-textconv", "-r", "--first-parent", "-m", "-z", id).split("\x00").filter(Boolean) }));
-  const netFiles = highest ? git("diff", "--name-only", "--no-ext-diff", "--no-textconv", "-z", `refs/tags/${highest}`, sha).split("\x00").filter(Boolean) : git("ls-tree", "-r", "--name-only", "-z", sha).split("\x00").filter(Boolean);
-  const decision = autoDecision(changes, highest, netFiles);
+  const changes = history(highest ? `refs/tags/${highest}..${sha}` : sha);
+  const netFiles = highest ? git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", `refs/tags/${highest}`, sha).split("\x00").filter(Boolean) : git("ls-tree", "-r", "--name-only", "-z", sha).split("\x00").filter(Boolean);
+  const options = { bump, minorPaths: minorPaths(sha) };
+  const decision = autoDecision(changes, highest, netFiles, options);
+  console.log(`Analyzed ${changes.length} commits and ${netFiles.length} changed paths.`);
   console.log(decision.reason);
   if (decision.blocked)
     throw new AutoReleaseError("Automatic release needs a manual version decision.");
@@ -198,7 +251,7 @@ async function plan() {
   console.log(`Selected ${decision.tag}.`);
 }
 async function tag() {
-  const branch = context();
+  const { branch } = context();
   const { RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_REFS: refs } = process.env;
   if (!tag || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag) || !sha || !shaPattern.test(sha) || !refs || !/^[0-9a-f]{64}$/.test(refs))
     throw new AutoReleaseError("Invalid automatic release plan.");
