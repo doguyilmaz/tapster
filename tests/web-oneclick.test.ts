@@ -31,7 +31,11 @@ beforeAll(async () => {
     if (name !== "lockstep") await run("git", ["-C", dir, "push", "-q", "origin", "main"]);
   }
   useGhWrite(fake.ghWrite);
-  ({ call } = webApp(fake, home));
+  ({ call } = webApp(fake, home, { push: async (dir, repo, head, branch) => {
+    const result = await run("git", ["-C", dir, "push", "origin", `${head}:refs/heads/${branch}`], { allowFail: true });
+    if (!result.code) fake.get(repo)!.head = head;
+    return result;
+  } }));
 });
 
 afterAll(() => {
@@ -136,11 +140,19 @@ test("one go stops at the step that fails and leaves the rest to the manual way"
   const before = await head(path);
   const r = await addInOneGo(send, { hub: HUB, info: await inspect(path), options: OPTIONS }, () => {});
   expect(steps(r)).toEqual(["add:done", "commit:done", "push:attention", "merge:open"]);
-  expect(r.steps[2]!.problem!.reason).toBe("git could not push without asking for a password or passphrase");
+  expect(r.steps[2]!.problem!.reason).toBe("Git could not find the remote repository");
   expect(await head(path)).not.toBe(before);
   const pr = fake.get(HUB)!.pulls.find((p) => p.head === "tapster-add-hafifpix")!;
   expect(pr.merged).toBeUndefined();
   const info = await inspect(path);
+  await run("git", ["-C", path, "config", "remote.origin.pushurl", join(remotes, "hafifpix.git")]);
+  const committed = await head(path);
+  expect((await call("POST", "/api/projects/push", { path, revision: info.revision })).status).toBe(200);
+  expect(await head(path)).toBe(committed);
+  expect(fake.get("octo/hafifpix")!.head).toBe(committed);
+  const repeated = await addInOneGo(send, { hub: HUB, info: await inspect(path), options: OPTIONS }, () => {});
+  expect(repeated.steps[0]!.problem?.reason).toContain("already has a hub entry or proposal");
+  expect(pr.merged).toBeUndefined();
   expect([info.ahead, info.unpushed.map((c) => [c.subject, c.tapster])]).toEqual([1, [["Release through the tapster hub", true]]]);
 });
 
@@ -155,15 +167,56 @@ test("a clone pushed without an upstream still counts its own commits, and Push 
   expect(r.steps[0]!.problem!.reason).toBe("the clone has 1 commit that is not on GitHub yet");
   expect((await run("git", ["-C", join(remotes, "aims.git"), "rev-parse", "main"])).stdout.trim()).toBe(remote);
   await Bun.write(join(path, ".github", "workflows", "release.yml"), `${await Bun.file(join(path, ".github", "workflows", "release.yml")).text()}# mine\n`);
-  const done = (await call("POST", "/api/projects/commit", { path, files: [".github/workflows/release.yml"] })).data as { committed: boolean; ahead: number; unpushed: { subject: string; tapster: boolean }[] };
+  const done = (await call("POST", "/api/projects/commit", { path, revision: info.revision, snapshot: (await call("POST", "/api/projects/diff", { path, files: [".github/workflows/release.yml"] })).data.snapshot, files: [".github/workflows/release.yml"] })).data as { committed: boolean; ahead: number; unpushed: { subject: string; tapster: boolean }[] };
   expect([done.committed, done.ahead, done.unpushed.map((c) => [c.subject, c.tapster])]).toEqual([true, 2, [["Release through the tapster hub", true], ["WIP mine", false]]]);
 });
 
 test("one go refuses a clone that cannot tell which commits GitHub has", async () => {
   const path = join(home, "Developer", "lockstep");
+  fake.get("octo/lockstep")!.head = "3".repeat(40);
   const info = await inspect(path);
   expect([info.ahead, info.unpushed]).toEqual([null, []]);
-  expect(oneGoRefusal(info)).toBe("The clone has no origin/main, so tapster cannot tell which commits are on GitHub yet.");
+  expect(oneGoRefusal(info)).toBe("Tapster cannot compare the clone with GitHub yet.");
   const r = await addInOneGo(send, { hub: HUB, info, options: OPTIONS }, () => {});
-  expect(r.steps[0]!.problem!.reason).toBe("the clone has no origin/main, so tapster cannot tell which commits are on GitHub yet");
+  expect(r.steps[0]!.problem!.reason).toBe("Could not verify the GitHub branch");
+});
+
+test("a remote change and staged-only edits stop Add before any write", async () => {
+  const path = join(home, "Developer", "aims");
+  const repo = fake.get("octo/aims")!;
+  const previous = repo.head;
+  const info = await inspect(path);
+  const add = () => call("POST", "/api/projects/add", { hub: HUB, path, revision: info.revision, options: OPTIONS });
+  const before = fake.calls.length;
+  repo.head = "9".repeat(40);
+  expect((await add()).status).toBe(400);
+  repo.head = previous;
+  const file = ".goreleaser.yaml";
+  const old = await Bun.file(join(path, file)).text();
+  await Bun.write(join(path, file), old + "# staged\n");
+  await run("git", ["-C", path, "add", file]);
+  await Bun.write(join(path, file), old);
+  expect((await inspect(path)).dirty).toContain(file);
+  expect((await add()).status).toBe(400);
+  expect((await run("git", ["-C", path, "show", ":" + file])).stdout).toContain("# staged");
+  expect(fake.calls.slice(before).filter((s) => /^(PUT|PATCH|POST|DELETE) /.test(s))).toEqual([]);
+});
+
+test("push errors distinguish history, policy, credentials, network and timeouts without echoing output", async () => {
+  const { pushProblem } = await import("../src/web/git");
+  for (const [input, expected] of [["[rejected] (fetch first)", "new commits"], ["GH013", "rules"], ["Permission denied", "authenticate"], ["Could not resolve host", "reach"], ["timed out", "timed out"]] as const) {
+    const p = pushProblem(input + " private-output");
+    expect(p.reason).toContain(expected);
+    expect(p.reason + p.fix).not.toContain("private-output");
+  }
+});
+
+test("Setup blocks a different push target before preparing files, even when the remote head matches", async () => {
+  const path = join(home, "Developer", "ebb");
+  const { call: realPush } = webApp(fake, home);
+  const info = await inspect(path);
+  const start = fake.calls.length;
+  const reply = await realPush("POST", "/api/projects/add", { hub: HUB, path, revision: info.revision, options: OPTIONS });
+  expect(reply.status).toBe(400);
+  expect(fake.calls.slice(start).every((c) => c.startsWith("GET "))).toBe(true);
 });

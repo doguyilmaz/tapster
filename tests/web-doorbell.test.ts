@@ -137,7 +137,7 @@ test("Health checks the doorbell setup made", async () => {
 });
 
 test("setup's Add gives a new project the doorbell's address", async () => {
-  const added = (await call("POST", "/api/projects/add", { hub: HUB, path: join(home, "Developer", "hafifpix"), options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: join(home, "Developer", "hafifpix") })).data.revision, hub: HUB, path: join(home, "Developer", "hafifpix"), options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
   expect(added.lines).toContain("- the release workflow rings the hub's doorbell, so the hub publishes right after the draft opens");
   expect(fake.get("octo/hafifpix")!.repoVars.get("TAPSTER_DOORBELL")).toBe("https://tapster-doorbell.octo.workers.dev");
 });

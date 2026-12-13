@@ -160,7 +160,7 @@ test("a project is inspected, added, diffed and committed, touching only tapster
   expect(info).toMatchObject({ repo: "octo/ebb", kind: "go", workflows: ["release.yml"], workflow: "release.yml", dependabot: true, protected: false, inHub: false, apple: true });
   expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: "/etc" })).status).toBe(400);
   expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: join(home, "Developer", "borrowed") })).status).toBe(400);
-  const added = (await call("POST", "/api/projects/add", { hub: "octo/homebrew-tap", path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: path })).data.revision, hub: "octo/homebrew-tap", path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
   expect(added.files).toEqual([".goreleaser.yaml", ".github/workflows/release.yml"]);
   expect(added.pr).toContain("/pull/");
   expect(added.entry).toContain("protection: dependabot");
@@ -175,7 +175,7 @@ test("a project is inspected, added, diffed and committed, touching only tapster
   await run("git", ["-C", path, "config", "commit.gpgsign", "false"]);
   await Bun.write(join(path, "unrelated.txt"), "mine");
   await run("git", ["-C", path, "add", "unrelated.txt"]);
-  expect((await call("POST", "/api/projects/commit", { path, files: added.files })).data).toEqual({ committed: true, ahead: null, unpushed: [] });
+  expect((await call("POST", "/api/projects/commit", { path, files: added.files, revision: info.revision, snapshot: added.snapshot })).data).toMatchObject({ committed: true, ahead: 1 });
   const last = (await run("git", ["-C", path, "show", "--name-only", "--format=%s", "HEAD"])).stdout;
   expect(last).toContain("Release through the tapster hub");
   expect(last).toContain(".goreleaser.yaml");

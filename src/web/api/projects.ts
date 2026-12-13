@@ -8,8 +8,9 @@ import { TOOLS, runPath } from "../../run";
 import { addOptions, addProject, addTarget, appStem, findApp, prepare, projectName } from "../../cli/add";
 import { type HubEntry, binName, hubEntries, hubFacts } from "../../cli/hubpr";
 import type { AddView, CommitResult, DiffView, InspectView, ScanView, SyncView, Unpushed } from "../contract";
+import { changedPaths, checkRevision, digest, pushProblem, reviewClone, revisionOf } from "../git";
 import { syncClone } from "../sync";
-import { defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, releaseMacos, scanClones } from "../scan";
+import { cloneFacts, defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, releaseMacos, scanClones } from "../scan";
 import { type Ctx, type Routes, readJson } from "../server";
 import { checkHub, me } from "./hub";
 import { oneGoProblem } from "../oneclick";
@@ -87,6 +88,7 @@ async function scan(c: Ctx): Promise<ScanView> {
   const extra = body.extra.map((p) => resolve(p)).filter((p) => isAbsolute(p) && insideHome(p, c.s.deps.home) && existsSync(p));
   const roots = [...new Set([...extra, ...defaultRoots(c.s.deps.home, c.s.deps.cwd)])].filter((p) => existsSync(p));
   const { found, truncated } = scanClones(roots);
+  c.s.memo.set(`clones:${hub}`, found.map(({ repo, path }) => ({ repo, path })));
   const entries = await hubEntries(gh, hub).catch(() => []);
   const entry = (repo: string) => entries.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
   const mine = found.filter((f) => f.owner.toLowerCase() === login.toLowerCase() && f.repo.toLowerCase() !== hub.toLowerCase());
@@ -94,7 +96,8 @@ async function scan(c: Ctx): Promise<ScanView> {
   return {
     projects: unique.map(({ owner: _, ...p }) => {
       const more = adds(p.path, p.repo, entries);
-      return { ...p, inHub: !more && entry(p.repo)?.state === "merged", proposed: more ? null : (entry(p.repo)?.pr ?? null), ...(more ? { adds: more } : {}) };
+      const details = p.others.length ? [p.path, ...p.others].map((path) => ({ path, ...cloneFacts(path) })) : undefined;
+      return { ...p, details, inHub: !more && entry(p.repo)?.state === "merged", proposed: more ? null : (entry(p.repo)?.pr ?? null), ...(more ? { adds: more } : {}) };
     }).sort((a, b) => Number(b.kind !== null) - Number(a.kind !== null) || a.repo.localeCompare(b.repo)),
     roots,
     others: found.length - mine.length,
@@ -152,8 +155,10 @@ async function inspect(c: Ctx): Promise<InspectView> {
   const workflows = kind === "go" ? goWorkflows(dir) : [];
   const releaseFile = `.github/workflows/${shared?.workflow ?? "release.yml"}`;
   const release = readSmall(join(dir, releaseFile));
-  const dirty = await changed(dir, [...TAPSTER_FILES, releaseFile, ...workflows.map((w) => `.github/workflows/${w}`)]);
-  const problems = await protectionProblems(gh, repo, project.default_branch, "admin").catch(() => ["unknown"]);
+  const live = await revisionOf(gh, dir, repo, project.default_branch);
+  const dirty = await changedPaths(dir, [...TAPSTER_FILES, releaseFile, ...workflows.map((w) => `.github/workflows/${w}`)]);
+  const policy = listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase() && e.state === "merged")?.protection;
+  const problems = await protectionProblems(gh, repo, project.default_branch, "admin", policy === "dependabot").catch(() => ["unknown"]);
   const entry = shared ? undefined : listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
   if (!facts) throw new TapsterError(`${hub} has no App yet`, "Finish the hub's setup first.");
   const workflow = workflows.includes("release.yml") ? "release.yml" : (workflows[0] ?? (kind === "go" ? null : "release.yml"));
@@ -183,20 +188,19 @@ async function inspect(c: Ctx): Promise<InspectView> {
     apple: facts.apple || Boolean(entry?.certificate),
     macos: releaseMacos(kind, local(".goreleaser.yaml") ?? local(".goreleaser.yml"), release),
     ready,
-    ...(await unpushed(dir, project.default_branch)),
+    ...(await unpushed(dir, live.remote)),
+    policy: policy === "off" || policy === "dependabot" ? policy : policy ? "on" : undefined, revision: live.revision, behind: live.behind, ahead: live.ahead,
     ...(shared ? { shares: shared.others } : {}),
   };
 }
 
-const options = z.object({ workflow: z.string().regex(/^[A-Za-z0-9._-]+\.ya?ml$/), autoTag: z.boolean(), auto: z.enum(["daily", "push", "off"]).nullable().optional(), certificate: z.string().regex(/^[a-z0-9]{1,40}$/).refine((v) => v !== "id").optional(), dependabot: z.boolean(), force: z.boolean() }).strict();
-const addBody = z.object({ ...hubBody, path: z.string(), options, oneGo: z.boolean().optional() }).strict();
+const options = z.object({ strict: z.boolean().optional(), workflow: z.string().regex(/^[A-Za-z0-9._-]+\.ya?ml$/), autoTag: z.boolean(), auto: z.enum(["daily", "push", "off"]).nullable().optional(), certificate: z.string().regex(/^[a-z0-9]{1,40}$/).refine((v) => v !== "id").optional(), dependabot: z.boolean(), force: z.boolean() }).strict();
+const revision = z.string().regex(/^[a-f0-9]{64}$/);
+const addBody = z.object({ ...hubBody, revision, path: z.string(), options, oneGo: z.boolean().optional() }).strict();
 
-const optionsOf = (o: z.infer<typeof options>) => ({ ...addOptions([...(o.force ? ["--force"] : []), ...(o.autoTag ? ["--auto-tag"] : []), ...(o.auto ? ["--auto", o.auto] : []), ...(o.certificate ? ["--certificate", o.certificate] : []), ...(o.dependabot ? ["--allow-dependabot"] : []), "--workflow", o.workflow]), update: "show" as const });
+const optionsOf = (o: z.infer<typeof options>) => ({ ...addOptions([...(o.strict ? ["--strict"] : []), ...(o.force ? ["--force"] : []), ...(o.autoTag ? ["--auto-tag"] : []), ...(o.auto ? ["--auto", o.auto] : []), ...(o.certificate ? ["--certificate", o.certificate] : []), ...(o.dependabot ? ["--allow-dependabot"] : []), "--workflow", o.workflow]), update: "show" as const });
 
-async function unpushed(dir: string, defaultBranch: string): Promise<{ ahead: number | null; unpushed: Unpushed[] }> {
-  const known = async (rev: string) => (await git(dir, ["rev-parse", "--verify", "--quiet", rev])).code === 0;
-  const remote = /^[A-Za-z0-9._/-]+$/.test(defaultBranch) && !defaultBranch.includes("..") ? `refs/remotes/origin/${defaultBranch}` : null;
-  const base = (await known("@{u}")) ? "@{u}" : remote && (await known(remote)) ? remote : null;
+async function unpushed(dir: string, base: string): Promise<{ ahead: number | null; unpushed: Unpushed[] }> {
   if (!base) return { ahead: null, unpushed: [] };
   const [count, list] = await Promise.all([git(dir, ["rev-list", "--count", `${base}..HEAD`]), git(dir, ["rev-list", "--max-count=20", "--format=%H %s", `${base}..HEAD`])]);
   const commits = list.stdout.split("\n").flatMap((line) => {
@@ -214,15 +218,21 @@ async function add(c: Ctx): Promise<AddView> {
   const repo = cloneRepo(dir, login);
   const opts = optionsOf(body.options);
   const facts = await hubFacts(gh, hub);
+  if (!c.s.deps.push) await checkPushOrigin(dir, repo);
+  const live = await checkRevision(gh, dir, repo, body.revision);
+  const dirty = await changedPaths(dir, [...TAPSTER_FILES, `.github/workflows/${opts.workflow}`]);
+  if (dirty.length) throw new TapsterError(`the clone has changes of its own in ${dirty.join(", ")}`, "Commit or stash those changes first.");
   if (body.oneGo) {
-    const defaultBranch = (await gh.getRepo(repo)).default_branch;
-    const problem = oneGoProblem({ branch: branchOf(dir), defaultBranch, dirty: [...new Set(await changed(dir, [...TAPSTER_FILES, `.github/workflows/${opts.workflow}`]))], ahead: (await unpushed(dir, defaultBranch)).ahead });
-    if (problem) throw new TapsterError(problem, "Fix that in the clone first. Or turn off doing it in one go and add the project step by step.");
+    const problem = oneGoProblem({ branch: live.branch, defaultBranch: live.target, dirty, ahead: live.ahead });
+    if (problem) throw new TapsterError(problem, "Review the clone before continuing.");
+    const existing = (await hubEntries(gh, hub)).find((p) => p.repo.toLowerCase() === repo.toLowerCase());
+    if (existing) throw new TapsterError("This project already has a hub entry or proposal", "Refresh and review the existing entry before continuing.");
   }
   await git(dir, ["config", "tapster.hub", hub], { user: true });
   const lines: string[] = [];
-  const added = await addProject(gh, dir, repo, hub, facts, opts, (line) => lines.push(line));
-  return { lines, pr: added.pr, head: added.head, entry: added.entry, installUrl: added.installUrl, files: await changed(dir, added.files) };
+  const added = await addProject(gh, dir, repo, hub, facts, opts, (line) => lines.push(line), undefined, live.revision);
+  const files = await changed(dir, added.files);
+  return { lines, pr: added.pr, head: added.head, entry: added.entry, installUrl: added.installUrl, files, snapshot: snapshot(dir, files) };
 }
 
 async function preview(c: Ctx): Promise<DiffView> {
@@ -251,6 +261,8 @@ function relFiles(files: string[]): string[] {
   return files;
 }
 
+const snapshot = (dir: string, files: string[]) => digest(files.map((f) => [f, readSmall(join(dir, f))]));
+
 const filesBody = z.object({ path: z.string(), files: z.array(z.string()).min(1).max(10) }).strict();
 
 async function diff(c: Ctx): Promise<DiffView> {
@@ -264,42 +276,57 @@ async function diff(c: Ctx): Promise<DiffView> {
     const after = readSmall(join(dir, f));
     out.push({ path: f, before, after, change: before === null ? "create" : after === null ? "remove" : before === after ? "same" : "update" });
   }
-  return { files: out };
+  return { files: out, snapshot: digest(out.filter((f) => f.change !== "same").map((f) => [f.path, f.after])) };
 }
 
 async function commit(c: Ctx): Promise<CommitResult> {
-  const body = await readJson(c.req, filesBody);
+  const body = await readJson(c.req, filesBody.extend({ revision, snapshot: revision }));
   const { gh, login } = await me(c.s);
   const dir = clonePath(body.path, c.s.deps.home);
   const repo = cloneRepo(dir, login);
   const files = relFiles(body.files);
-  const added = await git(dir, ["add", "--", ...files], { user: true });
-  if (added.code !== 0) throw new TapsterError("git could not stage the files", added.stderr.trim().split("\n").at(-1) ?? "Run git status in the clone.");
+  if (!c.s.deps.push) await checkPushOrigin(dir, repo);
+  const live = await checkRevision(gh, dir, repo, body.revision);
+  if ((await changedPaths(dir, files, "commit")).length || snapshot(dir, files) !== body.snapshot) throw reviewClone();
+  const added = await git(dir, ["add", "--intent-to-add", "--", ...files], { user: true });
+  if (added.code !== 0) throw new TapsterError("git could not stage the files", "Run git status in the clone.");
   const done = await git(dir, ["commit", "-m", COMMIT_MESSAGE, "--", ...files], { user: true, timeoutMs: 60_000 });
   const said = `${done.stdout}\n${done.stderr}`;
   if (done.code !== 0 && !/nothing to commit|no changes added/i.test(said)) {
-    throw new TapsterError("git could not commit", `${said.trim().split("\n").at(-1) ?? ""} Commit in a terminal: git commit -m "${COMMIT_MESSAGE}" -- ${files.join(" ")}`);
+    throw new TapsterError("git could not commit", `Review git status and commit in a terminal: git commit -m "${COMMIT_MESSAGE}" -- ${files.join(" ")}`);
   }
-  return { committed: done.code === 0, ...(await unpushed(dir, (await gh.getRepo(repo)).default_branch)) };
+  const next = await revisionOf(gh, dir, repo, live.target);
+  if (next.remote !== live.remote || next.branch !== live.branch) throw reviewClone();
+  return { committed: done.code === 0, revision: next.revision, ...(await unpushed(dir, next.remote)) };
 }
 
 async function push(c: Ctx) {
-  const body = await readJson(c.req, z.object({ path: z.string() }).strict());
-  const { login } = await me(c.s);
+  const body = await readJson(c.req, z.object({ path: z.string(), revision }).strict());
+  const { gh, login } = await me(c.s);
   const dir = clonePath(body.path, c.s.deps.home);
-  cloneRepo(dir, login);
-  const upstream = (await git(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])).code === 0;
-  const args = upstream ? ["push"] : ["push", "--set-upstream", "origin", "HEAD"];
-  const res = await git(dir, args, { user: true, timeoutMs: 90_000 }).catch((e) => {
-    if (e instanceof TapsterError) return { code: 1, stdout: "", stderr: e.reason };
-    throw e;
-  });
-  if (res.code !== 0) throw new TapsterError("git could not push without asking for a password or passphrase", `Push from a terminal in ${dir}: git ${args.join(" ")}`);
+  const repo = cloneRepo(dir, login);
+  if (!c.s.deps.push) await checkPushOrigin(dir, repo);
+  const live = await checkRevision(gh, dir, repo, body.revision);
+  const res = await (c.s.deps.push ?? pushOrigin)(dir, repo, live.head, live.target);
+  if (res.code !== 0) throw pushProblem(res.stderr + "\n" + res.stdout);
   return { pushed: true };
 }
 
+async function checkPushOrigin(dir: string, repo: string) {
+  const urls = await git(dir, ["remote", "get-url", "--push", "--all", "origin"], { user: true });
+  if (urls.code || urls.stdout.trim().split("\n").length !== 1 || originRepo(`[remote "origin"]\nurl = ${urls.stdout.trim()}`)?.toLowerCase() !== repo.toLowerCase()) throw reviewClone();
+}
+
+async function pushOrigin(dir: string, repo: string, head: string, branch: string) {
+  await checkPushOrigin(dir, repo);
+  return git(dir, ["push", "--no-follow-tags", "origin", `${head}:refs/heads/${branch}`], { user: true, timeoutMs: 90_000 }).catch((e) => {
+    if (e instanceof TapsterError) throw pushProblem(e.reason);
+    throw e;
+  });
+}
+
 async function sync(c: Ctx): Promise<SyncView> {
-  const body = await readJson(c.req, z.object({ path: z.string(), stash: z.boolean() }).strict());
+  const body = await readJson(c.req, z.object({ path: z.string(), revision, stash: z.boolean() }).strict());
   const { gh, login } = await me(c.s);
   const dir = clonePath(body.path, c.s.deps.home);
   const repo = cloneRepo(dir, login);
@@ -308,10 +335,27 @@ async function sync(c: Ctx): Promise<SyncView> {
       if (e instanceof TapsterError) return { code: 1, stdout: "", stderr: e.reason, bytes: Buffer.alloc(0) };
       throw e;
     });
-  return syncClone(run, dir, (await gh.getRepo(repo)).default_branch, body.stash);
+  const branch = (await gh.getRepo(repo)).default_branch;
+  const live = await revisionOf(gh, dir, repo, branch);
+  if (!live.remote || live.revision !== body.revision) throw reviewClone();
+  const origin = await git(dir, ["remote", "get-url", "origin"], { user: true });
+  if (origin.code || originRepo(`[remote "origin"]\nurl = ${origin.stdout.trim()}`)?.toLowerCase() !== repo.toLowerCase()) throw reviewClone();
+  return syncClone(run, dir, branch, body.stash, live.remote);
+}
+
+async function chooseFolder(c: Ctx) {
+  if (c.s.deps.platform !== "darwin") throw new TapsterError("Folder picker unavailable", "Enter the folder path.");
+  const result = await c.s.deps.run(["/usr/bin/osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder for tapster")']);
+  if (result.code !== 0 && result.stderr.includes("-128")) return { path: null };
+  const path = result.stdout.trim();
+  if (result.code !== 0 || !isAbsolute(path) || !insideHome(path, c.s.deps.home)) {
+    throw new TapsterError("Could not select a project folder", "Choose a folder in your home directory or enter its path.");
+  }
+  return { path: resolve(path) };
 }
 
 export const projectRoutes: Routes = {
+  "POST /api/projects/folder": chooseFolder,
   "POST /api/projects/scan": scan,
   "POST /api/projects/inspect": inspect,
   "POST /api/projects/add": add,

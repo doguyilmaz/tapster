@@ -81,6 +81,7 @@ export type LocalProject = {
   inHub: boolean;
   proposed: string | null;
   others: string[];
+  details?: { path: string; branch: string | null; changed: number }[];
   // adds: the package tapster add would propose for an app of this clone that the hub does not list yet.
   adds?: string | null;
 };
@@ -88,6 +89,9 @@ export type LocalProject = {
 export type ScanView = { projects: LocalProject[]; roots: string[]; others: number; truncated: boolean };
 
 export type InspectView = {
+  revision: string;
+  behind: number | null;
+  policy?: "on" | "off" | "dependabot";
   auto?: "daily" | "push" | "off" | null;
   path: string;
   repo: string;
@@ -115,17 +119,17 @@ export type InspectView = {
 
 export type Unpushed = { sha: string; subject: string; tapster: boolean };
 
-export type CommitResult = { committed: boolean; ahead: number | null; unpushed: Unpushed[] };
+export type CommitResult = { revision: string; committed: boolean; ahead: number | null; unpushed: Unpushed[] };
 
 export type SyncView =
   | { state: "changes"; files: string[] }
   | { state: "synced"; branch: string; from: string | null; stashed: boolean; fetched: boolean; pulled: number; diverged: { ahead: number; behind: number } | null };
 
-export type AddOptionsView = { workflow: string; autoTag: boolean; auto?: "daily" | "push" | "off" | null; certificate?: string; dependabot: boolean; force: boolean };
+export type AddOptionsView = { strict?: boolean; workflow: string; autoTag: boolean; auto?: "daily" | "push" | "off" | null; certificate?: string; dependabot: boolean; force: boolean };
 
-export type AddView = { lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[] };
+export type AddView = { snapshot: string; lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[] };
 
-export type DiffView = { files: { path: string; before: string | null; after: string | null; change: "create" | "update" | "same" | "remove" }[] };
+export type DiffView = { snapshot?: string; files: { path: string; before: string | null; after: string | null; change: "create" | "update" | "same" | "remove" }[] };
 
 // skip, parent and changesRelease are set only when the commit's message carries a skip marker. parent.tag stays
 // undefined until tapster has read the tags.
@@ -156,7 +160,7 @@ export type ProjectStatus = {
   kind: string;
   defaultBranch: string;
   setup: { ok: boolean; problems: string[]; triggers: string[] };
-  protection: { ok: boolean; off: boolean; problems: string[] };
+  protection: { ok: boolean; dependabot?: boolean; off: boolean; problems: string[] };
   entry: { state: "merged" | "proposed" | "missing"; pr: string | null; proposal: { head: string; entry: string } | null; blocked: string | null };
   app: ReachView & { installUrl: string };
   release: {

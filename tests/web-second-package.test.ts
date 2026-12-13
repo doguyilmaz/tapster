@@ -57,7 +57,7 @@ test("adding it from the page proposes its own entry and leaves the release work
   const flow = readFileSync(join(aims, ".github/workflows/release.yml"), "utf8");
   const preview = (await call("POST", "/api/projects/preview", { hub: HUB, path: aims, options })).data as unknown as DiffView;
   expect(preview.files).toEqual([]);
-  const added = (await call("POST", "/api/projects/add", { hub: HUB, path: aims, options })).data as unknown as AddView;
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: aims })).data.revision, hub: HUB, path: aims, options })).data as unknown as AddView;
   expect(added.lines.join("\n")).toContain("aims-usage is a new package of octo/aims, beside aims");
   expect(added.files).toEqual([]);
   expect(added.pr).toBe(fake.get(HUB)!.pulls[0]!.html_url);

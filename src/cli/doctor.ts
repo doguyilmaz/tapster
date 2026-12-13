@@ -304,7 +304,7 @@ async function apiChecks(gh: GitHub, hub: string, owner: string, setup: Promise<
     if (p.protection === "off") checks.push(ok(`${p.repo} is protected`, `protection is off for ${p.name}: a stolen App key could tag code there that the hub would sign`));
     else {
       const note = p.protection === "dependabot" ? `branches named dependabot/... are open on ${p.repo}, so a stolen App key could run its workflows on code of its own there` : undefined;
-      checks.push(problems!.length ? bad(`${p.repo} is protected`, `${problems!.join("; ")}. Run tapster add in a clone of ${p.repo}.`) : ok(`${p.repo} is protected`, note));
+      checks.push(problems!.length ? bad(`${p.repo} is protected`, `${problems!.join("; ")}. Run tapster add --strict in a clone of ${p.repo} to cover every branch. To allow Dependabot, review the hub policy for all packages in Projects first.`) : ok(`${p.repo} is protected`, note));
     }
     const leftovers = releaseSecrets(names);
     checks.push(leftovers.length ? bad(`${p.repo} holds no release secrets`, `Delete ${leftovers.join(", ")}: gh secret delete <name> --repo ${p.repo}`) : ok(`${p.repo} holds no release secrets`));

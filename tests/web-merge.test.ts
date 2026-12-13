@@ -62,7 +62,7 @@ let ok: { name: string; repo: string; entry: string; sha: string };
 
 test("adding a project opens the hub entry and the page reads it with the pull request's head commit", async () => {
   const path = join(home, "Developer", "ebb");
-  added = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
+  added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
   expect(added.entry).toContain("  - name: ebb");
   expect(added.head).toBe(fake.branchHead(HUB, "tapster-add-ebb"));
   shown = (await status("octo/ebb")).entry;
@@ -199,7 +199,7 @@ test("a rebase-only hub gets one plain commit, and a branch GitHub would not del
   fake.track(HUB);
   r.merges = ["rebase"];
   const path = join(home, "Developer", "hafifpix");
-  const pix = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
+  const pix = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
   fake.fetch = async (input, init) => (init?.method === "DELETE" ? new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 }) : real(input, init));
   const done = await merge({ name: "hafifpix", repo: "octo/hafifpix", entry: pix.entry, sha: pix.head });
   restore();

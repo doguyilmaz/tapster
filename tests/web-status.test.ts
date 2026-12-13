@@ -328,8 +328,8 @@ test("following a release shows its run, then the draft with the hub's note, the
 test("adding a clone that already has tapster's files changes nothing and its diff says so", async () => {
   const path = join(home, "Developer", "aims");
   const info = (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
-  expect(info).toMatchObject({ inHub: true, ready: true, dirty: [], ahead: null });
-  const added = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
+  expect(info).toMatchObject({ inHub: true, ready: true, dirty: [], ahead: 0 });
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
   expect(added.files).toEqual([]);
   expect(added.lines.join("\n")).toContain("octo/homebrew-tap already has the entry for aims");
   const diff = (await call("POST", "/api/projects/diff", { path, files: [".goreleaser.yaml", ".github/workflows/release.yml"] })).data as unknown as DiffView;

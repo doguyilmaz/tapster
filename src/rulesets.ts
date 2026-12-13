@@ -89,17 +89,17 @@ export async function protectionProblems(gh: GitHub, repo: string, branch: strin
 
 export type Protection = { status: "created" | "exists" | "unavailable"; deployKeys: boolean; dependabot: boolean };
 
-export async function createProtection(gh: GitHub, repo: string, branch: string, deployKeys = false, dependabot = false): Promise<Protection> {
+export async function createProtection(gh: GitHub, repo: string, branch: string, deployKeys = false, dependabot?: boolean): Promise<Protection> {
   let existing: Ruleset[];
   try {
     existing = await gh.json<Ruleset[]>("GET", `/repos/${repo}/rulesets`);
   } catch (e) {
-    if (e instanceof GitHubError && (e.status === 403 || e.status === 404)) return { status: "unavailable", deployKeys, dependabot };
+    if (e instanceof GitHubError && (e.status === 403 || e.status === 404)) return { status: "unavailable", deployKeys, dependabot: !!dependabot };
     throw e;
   }
   const ours = await Promise.all(existing.filter((r) => r.name === TAG_RULESET.name || r.name === BRANCH_RULESET.name).map((r) => gh.json<Ruleset>("GET", `/repos/${repo}/rulesets/${r.id}`)));
   const keys = deployKeys || ours.some((r) => (r.bypass_actors ?? []).some((a) => a.actor_type === "DeployKey"));
-  const bot = dependabot || ours.some((r) => (r.conditions?.ref_name?.exclude ?? []).includes(DEPENDABOT_BRANCHES));
+  const bot = dependabot ?? ours.some((r) => (r.conditions?.ref_name?.exclude ?? []).includes(DEPENDABOT_BRANCHES));
   const result = (status: Protection["status"]): Protection => ({ status, deployKeys: keys, dependabot: bot });
   const before = await assess(gh, repo, branch, "admin", bot);
   if (before.tag.concat(before.branch).some((p) => p.includes("offers no rulesets"))) return result("unavailable");

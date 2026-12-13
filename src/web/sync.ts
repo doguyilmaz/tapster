@@ -47,7 +47,7 @@ function stuck(res: RunResult, target: string, doing: string, after: string): Ta
 
 // Moves the clone to the default branch and fast-forwards it. Nothing here may lose work: changes only leave the
 // working tree through git stash and only when the caller passes stash after asking the user.
-export async function syncClone(git: Git, dir: string, target: string, stash: boolean): Promise<SyncView> {
+export async function syncClone(git: Git, dir: string, target: string, stash: boolean, expected?: string): Promise<SyncView> {
   if (!safeBranch(target)) throw new TapsterError(`the default branch ${target} has a name tapster does not handle`, `Switch in a terminal: git switch ${target}`);
   for (const [file, what, abort] of UNFINISHED) {
     if (existsSync(join(dir, ".git", file))) throw new TapsterError(`${what} is not finished in this clone`, `Finish it or cancel it with ${abort}. Then try again. tapster changed nothing.`);
@@ -58,7 +58,8 @@ export async function syncClone(git: Git, dir: string, target: string, stash: bo
     throw new TapsterError("this clone is on a commit that no branch holds", "Switching away would hide that commit. Give it a branch first, for example: git switch -c my-work. Then try again.");
   }
   const moving = from !== target;
-  const files = moving ? changedFiles((await git(["status", "--porcelain=v1", "-z", "--untracked-files=no"])).stdout) : [];
+  const files = changedFiles((await git(["status", "--porcelain=v1", "-z", "--untracked-files=no"])).stdout);
+  if (!moving && files.length) throw new TapsterError("This branch has uncommitted changes", "Commit or stash them before updating.");
   if (files.length && !stash) return { state: "changes", files };
 
   const fetched = (await git(["fetch", "--no-tags", "origin", `+refs/heads/${target}:refs/remotes/origin/${target}`], 90_000)).code === 0;
@@ -67,6 +68,10 @@ export async function syncClone(git: Git, dir: string, target: string, stash: bo
   const hasLocal = await known(git, `refs/heads/${target}`);
   if (!hasLocal && !hasRemote) throw new TapsterError(`this clone has no copy of ${target} and GitHub did not answer`, "Check the internet connection and that git reaches GitHub without asking for a password, then try again. tapster changed nothing.");
 
+  if (expected && (!fetched || (await git(["rev-parse", "--verify", remote])).stdout.trim() !== expected)) {
+    throw new TapsterError("Could not verify the fetched branch", "Inspect the clone again. No local branch has moved.");
+  }
+  if (!fetched && !moving) throw new TapsterError("Fetch failed", "Check access to origin and retry. The branch has not moved.");
   const stashed = files.length > 0;
   if (stashed) {
     const saved = await git(["stash", "push", "-m", `tapster: put aside before switching from ${from ?? "a detached HEAD"} to ${target}`]);

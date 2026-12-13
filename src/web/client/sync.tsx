@@ -43,13 +43,14 @@ function Result({ r, defaultBranch }: { r: Synced; defaultBranch: string }) {
   );
 }
 
-export function BranchSync({ info, onSynced }: { info: InspectView; onSynced: () => void }) {
+export function BranchSync({ info, onSynced, onBusy }: { info: InspectView; onSynced: () => Promise<void>; onBusy: (busy: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [result, setResult] = useState<Synced | null>(null);
   const target = info.defaultBranch;
-  const send = (stash: boolean) => post<SyncView>("/api/projects/sync", { path: info.path, stash });
+  const send = (stash: boolean) => post<SyncView>("/api/projects/sync", { path: info.path, revision: info.revision, stash });
   const start = async () => {
+    onBusy(true);
     setBusy(true);
     setProblem(null);
     try {
@@ -79,19 +80,27 @@ export function BranchSync({ info, onSynced }: { info: InspectView; onSynced: ()
       if (r.state === "synced") {
         setResult(r);
         say("ok", `The clone is on ${r.branch} now.`);
-        onSynced();
+        await onSynced();
       }
     } catch (e) {
       setProblem(problemOf(e));
     } finally {
+      onBusy(false);
       setBusy(false);
     }
   };
-  if (info.branch === target) return result && <Result r={result} defaultBranch={target} />;
+  if (info.branch === target) {
+    if (info.behind === 0) return result && <Result r={result} defaultBranch={target} />;
+    if (info.ahead && info.behind) return <Note tone="error" title="Branch histories have diverged">Reconcile your local commits with GitHub in a terminal. Your work is unchanged.</Note>;
+    return <Note tone="warn" title={info.behind === null ? "Fetch the latest branch before continuing" : "This clone is behind GitHub"}>
+      <Problem problem={problem} />
+      <Busy class="btn secondary small" busy={busy} onClick={start}>Fetch and fast-forward {target}</Busy>
+    </Note>;
+  }
   return (
     <Note tone="warn" title={`This clone is on ${info.branch}, not ${target}`}>
       <span>
-        tapster changes the files on {info.branch}. Releases use the workflow on {target}, so the change counts once it is merged there. tapster can move this clone to {target} and bring it up to
+        Releases use the workflow on {target}. Before editing files, tapster can switch this clone to {target} and bring it up to
         date with GitHub. {info.branch === "a detached HEAD" ? "" : `${info.branch} and its commits stay as they are.`}
       </span>
       <Problem problem={problem} />

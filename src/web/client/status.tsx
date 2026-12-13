@@ -520,7 +520,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           {s.protection.off ? (
             <span class="muted">The hub entry sets protection: off, so a stolen App key could tag code the hub would sign.</span>
           ) : s.protection.ok ? (
-            <span class="muted">Only you can create, move or delete its branches and tags.</span>
+            <span class="muted">{s.protection.dependabot ? "The hub allows writers on dependabot/** branches." : "Rules cover all branches."} {s.release.autoTag ? "Deploy keys can push tags." : "Tag protection is active."}</span>
           ) : (
             <>
               <span class="muted">Not protected by tapster's rulesets. {sentence(s.protection.problems)}</span>

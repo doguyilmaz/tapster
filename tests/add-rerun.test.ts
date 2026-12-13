@@ -163,3 +163,16 @@ test("adding a project whose entry waits in a pull request points there and sugg
   expect(added.pr).toBe("https://github.com/octo/homebrew-tap/pull/7");
   expect(hub.pulls).toHaveLength(1);
 });
+
+test("a strict hub policy blocks opting into a writer exception before add changes anything", async () => {
+  const fake = new FakeHub("octo");
+  hubWith(fake, ENTRY);
+  fake.repo("aims");
+  const gh = new GitHub("t", fake.fetch, async () => {}, "user");
+  const dir = await migrated("strict");
+  expect(() => addOptions(["--allow-dependabot", "--strict"])).toThrow();
+  await expect(addProject(gh, dir, "octo/aims", "octo/homebrew-tap", { slug: "tapster-octo-tap", apple: true }, addOptions(["--allow-dependabot"]), () => {})).rejects.toMatchObject({
+    reason: "The merged hub policy does not allow the Dependabot exception",
+  });
+  expect(fake.calls.every((line) => line.startsWith("GET "))).toBe(true);
+});

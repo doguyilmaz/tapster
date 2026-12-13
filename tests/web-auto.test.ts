@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { run } from "../src/run";
 import { AUTO_FILE, autoMode } from "../src/cli/auto";
 import type { DiffView, InspectView } from "../src/web/contract";
 import { listAims, sampleHome } from "../scripts/demo";
@@ -37,12 +38,15 @@ test("automatic mode can be previewed in the browser without writing a workflow 
 
 test("the browser enables and disables automatic releases and detects the changed workflow", async () => {
   for (const auto of ["daily", "off"] as const) {
-    const res = await call("POST", "/api/projects/add", { hub: HUB, path, options: { ...options, auto } });
+    const res = await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { ...options, auto } });
     expect(res.status).toBe(200);
     expect(autoMode(readFileSync(join(path, AUTO_FILE), "utf8"))).toBe(auto);
     const info = (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
     expect(info.auto).toBe(auto);
     expect(info.dirty).toContain(AUTO_FILE);
+    await run("git", ["-C", path, "add", AUTO_FILE]);
+    await run("git", ["-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "apply mode"]);
+    fake.get("octo/aims")!.head = (await run("git", ["-C", path, "rev-parse", "HEAD"])).stdout.trim();
   }
   expect(fake.get("octo/aims")!.keys).toHaveLength(1);
 });

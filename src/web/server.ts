@@ -16,6 +16,7 @@ import css from "./client/app.css" with { type: "text" };
 
 export type Deps = {
   github(): Promise<GitHub>;
+  push?(dir: string, repo: string, head: string, branch: string): Promise<import("../cli/runner").Ran>;
   fetch: typeof fetch;
   home: string;
   cwd: string;

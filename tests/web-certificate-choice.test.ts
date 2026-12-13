@@ -148,7 +148,9 @@ test("an existing Mac app with its own certificate can switch to Auto without hu
   writeFileSync(join(dir, "project.yml"), `name: Pix\ntargets:\n  Pix:\n    type: application\n    info:\n      properties:\n        CFBundleIdentifier: com.octo.Pix\n        SUFeedURL: https://github.com/octo/pix/releases/latest/download/appcast.xml\n        SUPublicEDKey: ${publicKey}\n`);
   await run("git", ["-C", dir, "init", "-q", "-b", "main"]);
   await run("git", ["-C", dir, "remote", "add", "origin", "git@github.com:octo/pix.git"]);
-  fake.repo("pix");
+  await run("git", ["-C", dir, "add", "project.yml"]);
+  await run("git", ["-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "start"]);
+  fake.repo("pix", { files: new Map(), head: (await run("git", ["-C", dir, "rev-parse", "HEAD"])).stdout.trim() });
   const config = repo.files!.get("tapster.yml")! + `  - name: pix\n    repo: octo/pix\n    kind: app\n    app: Pix.app\n    bundle_id: com.octo.Pix\n    certificate: client\n    assets: { darwin-arm64: 'Pix-{version}.app.tar.gz' }\n    dmg: { name: 'Pix-{version}.dmg' }\n    sparkle: { key: pix, public_key: '${publicKey}' }\n`;
   expect(parseHub(config, "octo").invalid).toEqual([]);
   repo.files!.set("tapster.yml", config);
@@ -157,7 +159,7 @@ test("an existing Mac app with its own certificate can switch to Auto without hu
   expect(inspected.status).toBe(200);
   expect(inspected.data.apple).toBe(true);
   expect(inspected.data.macos).toBe(true);
-  const added = await call("POST", "/api/projects/add", { hub: HUB, path: dir, options: { workflow: "release.yml", autoTag: true, auto: "daily", dependabot: false, force: false } });
+  const added = await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: dir })).data.revision, hub: HUB, path: dir, options: { workflow: "release.yml", autoTag: true, auto: "daily", dependabot: false, force: false } });
   expect(added.status).toBe(200);
   expect(autoMode(readFileSync(join(dir, AUTO_FILE), "utf8"))).toBe("daily");
   expect(repo.files!.get("tapster.yml")).toBe(config);

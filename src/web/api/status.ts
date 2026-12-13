@@ -239,7 +239,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     kind: e.kind,
     defaultBranch: branch,
     setup: { ok: setup.length === 0, problems: setup, triggers: workflow ? releaseTriggers(workflow) : [] },
-    protection: { ok: problems.length === 0, off: e.protection === "off", problems },
+    protection: { ok: problems.length === 0, dependabot: e.protection === "dependabot", off: e.protection === "off", problems },
     entry: { state: e.state, pr: e.pr, ...proposed },
     app: { ...reachOf(checks, e.name, e.repo, state), installUrl: facts?.slug ? installLink(facts.slug, ownerId, project.id) : "" },
     release: {

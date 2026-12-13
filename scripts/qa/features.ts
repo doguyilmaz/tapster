@@ -49,6 +49,12 @@ aims.keys.push({ title: "tapster tags", read_only: false });
 aims.env = { policies: ["main"], custom: true, vars: new Map(), secrets: new Set(["TAPSTER_TAG_KEY"]) };
 const local = join(home, "Developer", "aims");
 writeFileSync(join(local, AUTO_FILE), autoWorkflow("daily", "main"));
+const saveFixture = async () => {
+  await run("git", ["-C", local, "add", "--", AUTO_FILE, ".github/workflows/release.yml", ".goreleaser.yaml"]);
+  await run("git", ["-C", local, "-c", "user.name=Demo", "-c", "user.email=demo@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "Update release settings"]);
+  aims.head = (await run("git", ["-C", local, "rev-parse", "HEAD"])).stdout.trim();
+};
+await saveFixture();
 const linuxOnly = join(home, "Developer", "linuxonly");
 cpSync(join(home, "Developer", "ebb"), linuxOnly, { recursive: true });
 await run("git", ["-C", linuxOnly, "remote", "set-url", "origin", "git@github.com:octo/linuxonly.git"]);
@@ -115,6 +121,7 @@ try {
     await page.clickText("Update the project", ".sheet button");
     await page.waitFor("[...document.querySelectorAll('.sheet button')].some(b => b.textContent.includes('Commit '))");
     assert.equal(autoMode(readFileSync(join(local, AUTO_FILE), "utf8")), mode);
+    await saveFixture();
     await close();
   }
   check("direct release settings save push, manual and daily modes");
