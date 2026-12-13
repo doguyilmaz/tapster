@@ -184,6 +184,7 @@ const begin = (gh: GitHub, repo: string, project = gh.getRepo(repo)): Start => (
 
 async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<ProjectStatus> {
   const { gh } = sh;
+  // Read files at the same revision as the release decision, even if the branch moves during refresh.
   const read = (path: string) => start.tip.then((tip) =>
     tip && /^[0-9a-f]{40,64}$/.test(tip.sha)
       ? fileAt(gh, e.repo, path, tip.sha, sh.memo)

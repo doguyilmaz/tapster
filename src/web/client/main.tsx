@@ -189,7 +189,7 @@ function App() {
   if (b.kind === "stopped") return <Stopped />;
   if (b.kind === "no-session" || b.kind === "failed") return <NoSession problem={b.kind === "failed" ? b.problem : null} />;
   const acc = account.value;
-  if (accountError.value) return <AccountGate />;
+  if (!acc && accountError.value) return <AccountGate />;
   if (!acc && back.value) {
     return (
       <>

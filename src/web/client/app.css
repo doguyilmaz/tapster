@@ -130,8 +130,8 @@ main:focus { outline: none; }
 .small { font-size: 0.88rem; }
 
 /* buttons */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; border: 1px solid transparent; border-radius: 10px; padding: 0.6rem 1.05rem; font-weight: 600; cursor: pointer; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: background 0.12s, border-color 0.12s; }
-.btn.primary { background: var(--orange); color: var(--orange-ink); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; border: 1px solid transparent; border-radius: 10px; padding: 0.6rem 1.05rem; font-weight: 600; cursor: pointer; text-decoration: none; line-height: 1.2; white-space: nowrap; transition: border-color 0.12s; }
+.btn.primary { background: var(--orange); color: var(--orange-ink); transition: background 0.12s; }
 .btn.primary:hover { background: var(--orange-hover); }
 .btn.secondary { background: var(--paper); border-color: var(--line-strong); color: var(--ink); }
 .btn.secondary:hover { border-color: var(--faint); }
@@ -191,7 +191,7 @@ form.secret { display: grid; gap: 1rem; }
 .with-toggle { position: relative; }
 .with-toggle .input { padding-right: 4.6rem; }
 .with-toggle button { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); }
-.drop { position: relative; display: flex; align-items: center; gap: 0.9rem; border: 1.5px dashed var(--line-strong); border-radius: 11px; padding: 0.95rem 1rem; background: var(--raised); cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+.drop { position: relative; display: flex; align-items: center; gap: 0.9rem; border: 1.5px dashed var(--line-strong); border-radius: 11px; padding: 0.95rem 1rem; background: var(--raised); cursor: pointer; transition: border-color 0.12s; }
 .drop:hover, .drop.over { border-color: var(--orange); background: var(--orange-soft); }
 .drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .drop:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
