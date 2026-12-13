@@ -194,6 +194,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   const stateP = read(".tapster/state.json");
   const readmeP = read("README.md");
   const flowP = read(FLOW);
+  const codeP = flowP.then((flow) => pinState(flow, TAPSTER, s.deps.pin) === "older" ? hubCode(gh, flow, s.deps.pin ?? TAPSTER.sha) : null);
   const flowsP = onMain(get<{ name: string; type: string }[]>("/contents/.github/workflows?ref=main").catch(() => []), []).then(async (dir) => {
     const others = dir.filter((x) => x.type === "file" && /\.ya?ml$/.test(x.name) && x.name !== "tapster.yml");
     return Object.fromEntries(await Promise.all(others.map(async (f) => [f.name, (await read(`.github/workflows/${f.name}`)) ?? ""] as const)));
@@ -205,7 +206,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   });
   const linuxP = Promise.all([configP, parsedP, secretsP]).then(([config, parsed, secrets]) => linuxView(s, hub, config, parsed?.config ?? null, secrets.map((x) => x.name)));
   const selectedFor = actionsP.then((a) => (a.allowed_actions === "selected" ? selectedP : null));
-  quiet(emptyP, envP, varsP, secretsP, policiesP, rulesetsP, actionsP, selectedFor, tokenPermsP, configP, stateP, readmeP, flowP, flowsP, installP, linuxP);
+  quiet(emptyP, envP, varsP, secretsP, policiesP, rulesetsP, actionsP, selectedFor, tokenPermsP, configP, stateP, readmeP, flowP, codeP, flowsP, installP, linuxP);
   const repo = await repoP;
   const [empty, env, vars, secrets, policies, rulesets, actions, selected, tokenPerms, issues, config, state, readme, flow, flows, install, linux] = await Promise.all([
     emptyP,
@@ -244,7 +245,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   const hasApple = Boolean(v("TAPSTER_TEAM_ID")) || names(secrets).includes("MACOS_NOTARY_KEY");
   const pinned = flow ? PIN.exec(flow) : null;
   const workflow = pinState(flow, TAPSTER, s.deps.pin);
-  const code = workflow === "older" ? await hubCode(gh, flow, s.deps.pin ?? TAPSTER.sha) : null;
+  const code = await codeP;
   const issue = issues.find((i) => i.title === ISSUE_TITLE && i.user?.login === "github-actions[bot]");
   return {
     name: hub,

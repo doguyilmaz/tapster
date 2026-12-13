@@ -155,10 +155,12 @@ async function inspect(c: Ctx): Promise<InspectView> {
   const workflows = kind === "go" ? goWorkflows(dir) : [];
   const releaseFile = `.github/workflows/${shared?.workflow ?? "release.yml"}`;
   const release = readSmall(join(dir, releaseFile));
-  const live = await revisionOf(gh, dir, repo, project.default_branch);
-  const dirty = await changedPaths(dir, [...TAPSTER_FILES, releaseFile, ...workflows.map((w) => `.github/workflows/${w}`)]);
   const policy = listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase() && e.state === "merged")?.protection;
-  const problems = await protectionProblems(gh, repo, project.default_branch, "admin", policy === "dependabot").catch(() => ["unknown"]);
+  const [live, dirty, problems] = await Promise.all([
+    revisionOf(gh, dir, repo, project.default_branch),
+    changedPaths(dir, [...TAPSTER_FILES, releaseFile, ...workflows.map((w) => `.github/workflows/${w}`)]),
+    protectionProblems(gh, repo, project.default_branch, "admin", policy === "dependabot").catch(() => ["unknown"]),
+  ]);
   const entry = shared ? undefined : listed.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
   if (!facts) throw new TapsterError(`${hub} has no App yet`, "Finish the hub's setup first.");
   const workflow = workflows.includes("release.yml") ? "release.yml" : (workflows[0] ?? (kind === "go" ? null : "release.yml"));
@@ -188,7 +190,7 @@ async function inspect(c: Ctx): Promise<InspectView> {
     apple: facts.apple || Boolean(entry?.certificate),
     macos: releaseMacos(kind, local(".goreleaser.yaml") ?? local(".goreleaser.yml"), release),
     ready,
-    ...(await unpushed(dir, live.remote)),
+    unpushed: await unpushed(dir, live),
     policy: policy === "off" || policy === "dependabot" ? policy : policy ? "on" : undefined, revision: live.revision, behind: live.behind, ahead: live.ahead,
     ...(shared ? { shares: shared.others } : {}),
   };
@@ -200,14 +202,13 @@ const addBody = z.object({ ...hubBody, revision, path: z.string(), options, oneG
 
 const optionsOf = (o: z.infer<typeof options>) => ({ ...addOptions([...(o.strict ? ["--strict"] : []), ...(o.force ? ["--force"] : []), ...(o.autoTag ? ["--auto-tag"] : []), ...(o.auto ? ["--auto", o.auto] : []), ...(o.certificate ? ["--certificate", o.certificate] : []), ...(o.dependabot ? ["--allow-dependabot"] : []), "--workflow", o.workflow]), update: "show" as const });
 
-async function unpushed(dir: string, base: string): Promise<{ ahead: number | null; unpushed: Unpushed[] }> {
-  if (!base) return { ahead: null, unpushed: [] };
-  const [count, list] = await Promise.all([git(dir, ["rev-list", "--count", `${base}..HEAD`]), git(dir, ["rev-list", "--max-count=20", "--format=%H %s", `${base}..HEAD`])]);
-  const commits = list.stdout.split("\n").flatMap((line) => {
+async function unpushed(dir: string, live: Awaited<ReturnType<typeof revisionOf>>): Promise<Unpushed[]> {
+  if (!live.ahead) return [];
+  const list = await git(dir, ["rev-list", "--max-count=20", "--format=%H %s", `${live.remote}..${live.head}`]);
+  return list.stdout.split("\n").flatMap((line) => {
     const m = /^([0-9a-f]{40,64}) (.*)$/.exec(line);
     return m ? [{ sha: m[1]!, subject: m[2]!.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 120), tapster: m[2] === COMMIT_MESSAGE }] : [];
   });
-  return { ahead: count.code === 0 && /^\d+$/.test(count.stdout.trim()) ? Number(count.stdout.trim()) : null, unpushed: commits };
 }
 
 async function add(c: Ctx): Promise<AddView> {
@@ -297,7 +298,7 @@ async function commit(c: Ctx): Promise<CommitResult> {
   }
   const next = await revisionOf(gh, dir, repo, live.target);
   if (next.remote !== live.remote || next.branch !== live.branch) throw reviewClone();
-  return { committed: done.code === 0, revision: next.revision, ...(await unpushed(dir, next.remote)) };
+  return { committed: done.code === 0, revision: next.revision, ahead: next.ahead, unpushed: await unpushed(dir, next) };
 }
 
 async function push(c: Ctx) {

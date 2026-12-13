@@ -209,23 +209,6 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const releases = releaseList ?? [];
   const refs = listed ?? [];
   const latest = newest(releases.filter((r) => !r.draft));
-  const drafts = releases.filter((r) => r.draft && TAG.test(r.tag_name));
-  const settings = (await sh.packages).find((p) => p.name === e.name);
-  const matching = drafts.filter((r) => settings && Object.values(settings.assets).some((pattern) =>
-    r.assets.some((asset) => asset.name === pattern.replaceAll("{version}", r.tag_name.slice(1)))));
-  const candidates = matching.length ? matching : drafts;
-  let draft = newest(candidates);
-  let unverified = false;
-  let failure = null;
-  if (draft) {
-    try {
-      const runs = await hubRunList(gh, sh.hub, true);
-      for (const item of [draft, ...candidates.filter((r) => r !== draft)]) {
-        failure = await releaseFailure(gh, sh.hub, runs, e.name, item, sh.memo);
-        if (failure) { draft = item; break; }
-      }
-    } catch { unverified = true; }
-  }
   const highest = highestTag([...refs.map((r) => r.name), ...releases.map((r) => r.tag_name)]);
   const headP = early(withParentTag(gh, e.repo, tip, listed));
   const atHeadP = early(tip ? tagAt(gh, e.repo, refs, tip.sha) : Promise.resolve(null));
@@ -248,6 +231,23 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
     return { changes, estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
   }));
+  const drafts = releases.filter((r) => r.draft && TAG.test(r.tag_name));
+  const settings = (await sh.packages).find((p) => p.name === e.name);
+  const matching = drafts.filter((r) => settings && Object.values(settings.assets).some((pattern) =>
+    r.assets.some((asset) => asset.name === pattern.replaceAll("{version}", r.tag_name.slice(1)))));
+  const candidates = matching.length ? matching : drafts;
+  let draft = newest(candidates);
+  let unverified = false;
+  let failure = null;
+  if (draft) {
+    try {
+      const runs = await hubRunList(gh, sh.hub, true);
+      for (const item of [draft, ...candidates.filter((r) => r !== draft)]) {
+        failure = await releaseFailure(gh, sh.hub, runs, e.name, item, sh.memo);
+        if (failure) { draft = item; break; }
+      }
+    } catch { unverified = true; }
+  }
   const configP = early(
     e.state === "merged"
       ? Promise.all([sh.hubText, sh.facts]).then(([hubText, facts]) =>
@@ -356,6 +356,15 @@ async function status(c: Ctx): Promise<StatusView> {
   const name = c.url.searchParams.get("name");
   if (only !== null && (!REPO.test(only) || only.split("/")[0]!.toLowerCase() !== login.toLowerCase())) throw new TapsterError(`${only} is not one of your repositories`, "Reload the page and try again.");
   const gh = limited(direct, 8);
+  // Packages share reads only within this status response. A refresh always checks GitHub again.
+  const reads = new Map<string, Promise<unknown>>();
+  const json = gh.json.bind(gh);
+  gh.json = <T>(method: string, url: string, body?: unknown): Promise<T> => {
+    if (method !== "GET" || body !== undefined) return json<T>(method, url, body);
+    const result = reads.get(url) ?? json<T>(method, url);
+    reads.set(url, result);
+    return result as Promise<T>;
+  };
   const sh = shared(c.s, gh, hub, login);
   const entries = await hubEntries(gh, hub, { text: sh.hubText, pulls: sh.pulls });
   if (only === null) return statuses(sh, entries, begun(gh, entries), entries);

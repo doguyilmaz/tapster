@@ -66,4 +66,14 @@ test("adding it from the page proposes its own entry and leaves the release work
   const scan = (await call("POST", "/api/projects/scan", { hub: HUB, extra: [] })).data as unknown as ScanView;
   expect(scan.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: true, proposed: null });
   expect(scan.projects.find((p) => p.repo === "octo/aims")?.adds).toBeUndefined();
+
+  for (let refresh = 0; refresh < 2; refresh++) {
+    const start = fake.calls.length;
+    const view = await call("GET", `/api/projects/status?hub=${HUB}`);
+    expect(view.data.projects).toHaveLength(2);
+    const calls = fake.calls.slice(start);
+    for (const path of ["releases", "keys", "actions/secrets", "git/matching-refs/tags/v"]) {
+      expect(calls.filter((c) => c === `GET /repos/octo/aims/${path}`)).toHaveLength(1);
+    }
+  }
 });
