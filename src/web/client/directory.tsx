@@ -209,6 +209,7 @@ export function Directory({ list, paths, onOpen, refreshing, refresh }: {
           </label>
         </div>
         <span class="sr" role="status">{matches.length} of {list.length} packages shown</span>
+        {stale && <strong class="small muted">Saved projects · Read only</strong>}
         <div class="index-groups">
           {groupsOfRows.map(({ group, items }) => items.length > 0 && (
             <section key={group}>
@@ -232,10 +233,10 @@ export function Directory({ list, paths, onOpen, refreshing, refresh }: {
           <button type="button" class="text-link" onClick={() => go("/projects", true)}><Icon name="back" /> All projects</button>
           <button type="button" class="btn secondary" onClick={refresh} disabled={refreshing}><Icon name="refresh" spin={refreshing} />Refresh</button>
         </div>}
-        <div inert={stale}>
+        <fieldset class="project-view" disabled={stale}>
           {current ? <ProjectDetail key={current.project.name} item={current} path={paths.get(current.project.repo.toLowerCase())} onOpen={onOpen} /> :
             <div class="no-match"><Airmail /><p>Try another repository or package name.</p></div>}
-        </div>
+        </fieldset>
       </div>
     </div>
   );

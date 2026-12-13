@@ -1,4 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppStart, BellCloud, BellInstallView, CertificateView, DoorbellDone, HubView, LinuxChange, Problem as ProblemView } from "../contract";
 import { expiresSoon, installStep, linuxWrite, toolState } from "../steps";
 import { NewSparkleKey } from "./keys";
@@ -718,6 +719,13 @@ function Certificates({ h }: { h: HubView }) {
   );
 }
 
+// A visited tool keeps its form and any pending operation until the user leaves Extras.
+function Tool({ active, children }: { active: boolean; children: ComponentChildren }) {
+  const visited = useRef(false);
+  if (active) visited.current = true;
+  return visited.current ? <div class="extra-tool" hidden={!active}>{children}</div> : null;
+}
+
 export function Extras({ h }: { h: HubView }) {
   const [sparkleLabel, setSparkleLabel] = useState("");
   const missing = h.extras.sparkle.filter((s) => !s.stored);
@@ -748,10 +756,11 @@ export function Extras({ h }: { h: HubView }) {
           }}>{text}</button>
         ))}
       </div>
-      {current === "certificates" && <Certificates key={h.name} h={h} />}
-      {current === "doorbell" && <Doorbell key={h.name} h={h} />}
-      {current === "linux" && <Linux key={h.name} h={h} />}
-      {current === "sparkle" && <section class="stack tight" id="sparkle">
+      <Tool active={current === "certificates"}><Certificates h={h} /></Tool>
+      <Tool active={current === "doorbell"}><Doorbell h={h} /></Tool>
+      <Tool active={current === "linux"}><Linux h={h} /></Tool>
+      <Tool active={current === "sparkle"}>
+        <section class="stack tight" id="sparkle">
           <div class="spread">
             <h3 class="section-title">Sparkle keys</h3>
             <Badge tone={missing.length ? "warn" : h.extras.sparkle.length ? "ok" : undefined}>{missing.length ? `${missing.length} missing` : h.extras.sparkle.length ? "All stored" : "Not configured"}</Badge>
@@ -767,7 +776,8 @@ export function Extras({ h }: { h: HubView }) {
           </>}
           <NewSparkleKey key={h.name} h={h} />
           <a href={`${GUIDE}sparkle/`} target="_blank" rel="noopener noreferrer" class="small">Read the Sparkle guide</a>
-        </section>}
+        </section>
+      </Tool>
     </div>
   );
 }

@@ -314,6 +314,11 @@ try {
   await page.clickText("Sparkle keys", ".jump button");
   await has("Create a Sparkle key");
   await page.type('#sparkle-new-label', "fixture2");
+  await page.clickText("Linux", ".jump button");
+  assert(await page.eval("!document.querySelector('#sparkle-new-label').getClientRects().length"));
+  await page.clickText("Sparkle keys", ".jump button");
+  assert(await page.eval("document.querySelector('#sparkle-new-label').value === 'fixture2'"));
+  check("switching optional tools preserves the current form and hides it from other tools");
   await page.clickText("Create in my keychain"); await confirm("Create the key");
   await has("Saved in your keychain as fixture2");
   assert(await store.exists({ service: "https://sparkle-project.org", account: "fixture2", label: "Private key for signing Sparkle updates" }));

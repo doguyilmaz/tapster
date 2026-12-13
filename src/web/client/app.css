@@ -228,7 +228,7 @@ select.input { appearance: auto; }
 .jump button { background: var(--raised); border: 0; border-radius: 7px; padding: 0.45rem 0.7rem; color: var(--ink); font-size: 0.86rem; font-weight: 550; cursor: pointer; }
 .jump button:hover { color: var(--link); }
 .jump button[aria-pressed="true"] { color: var(--paper); background: var(--ink); }
-.extras > section { min-width: 0; border-top: 1px solid var(--line); padding-top: 1.25rem; scroll-margin-top: 1rem; }
+.extra-tool > section { min-width: 0; border-top: 1px solid var(--line); padding-top: 1.25rem; scroll-margin-top: 1rem; }
 .health-grid { display: grid; gap: 1.5rem; align-items: start; }
 @media (min-width: 1150px) {
   .health-grid { grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr); }
@@ -374,6 +374,9 @@ details.more[open] summary { margin-bottom: 0.5rem; }
 .no-match { display: grid; gap: 1rem; place-items: center; margin: 12% auto; color: var(--muted); }
 .no-match .airmail { width: 50%; border-radius: 50%; }
 .reading { container-type: inline-size; min-width: 0; }
+.project-view { border: 0; padding: 0; min-width: 0; margin: 0; }
+.project-view:disabled button { cursor: not-allowed; }
+.project-view:disabled .btn.primary { background: var(--line); color: var(--muted); opacity: 1; }
 .project-detail { max-width: 1050px; padding: clamp(1.35rem, 4.5cqw, 3rem) clamp(1.45rem, 6cqw, 4rem) 3rem; margin: auto; }
 .mobile-retry, .all-projects { display: none; }
 .project-heading { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 1.7rem; }
@@ -451,7 +454,7 @@ details.more[open] summary { margin-bottom: 0.5rem; }
   .select-project:hover { background: var(--raised); }
   .search kbd { display: none; }
   .mobile-retry { display: flex; justify-content: space-between; padding: 1rem; }
-  .mobile-retry + [inert] .all-projects { display: none; }
+  .mobile-retry + .project-view .all-projects { display: none; }
   .all-projects { display: flex; min-height: 36px; margin-bottom: 0.8rem; }
   .add-project, .sync .text-link { min-height: 40px; }
 }

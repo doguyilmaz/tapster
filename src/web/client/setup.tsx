@@ -656,7 +656,7 @@ export function Setup() {
   };
   const gate = (what: string, el: preact.JSX.Element) => (h.protect.environment ? el : <ProtectFirst h={h} what={what} onGo={() => pick("protect")} />);
   const panel: Record<StopId | "extras", preact.JSX.Element> = {
-    extras: <Extras h={h} />,
+    extras: <Extras key={h.name} h={h} />,
     protect: <Protect h={h} />,
     app: h.app.id || h.app.held || appResult.value?.kind === "unstored" ? <App key={h.name} h={h} /> : gate("Create the GitHub App", <App key={h.name} h={h} />),
     macos: <Mac h={h} choice={choice} />,
