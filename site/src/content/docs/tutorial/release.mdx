@@ -100,8 +100,12 @@ Apple's notarization usually answers within a few minutes. tapster waits up to 3
 :::
 
 :::tip[You should see]{icon="approve-check-circle"}
-The project publishes `v0.1.0`. In the hub history, `publishing: my-tool v0.1.0` records the start
-and `published: my-tool v0.1.0` confirms publication. Look for `update: my-tool v0.1.0` for the cask.
+The project publishes `v0.1.0`. Look for `my-tool v0.1.0` on the hub's main branch. One commit records
+the verified release and the generated package files. A shared release lists its packages in the commit body.
+
+While publishing, Tapster saves a temporary recovery record on `tapster-pending/<release-id>` in the hub.
+It removes the branch after the commit. If a run stops, leave the branch in place and let the next run resume.
+The record uses the hub's GitHub App key for authentication. Finish pending releases before rotating the key.
 Packages that share a version appear together. When versions differ or the subject would exceed
 64 characters, the commit body lists each package and version.
 :::

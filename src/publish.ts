@@ -89,7 +89,7 @@ export function holdsExactly(release: Release, sums: Buffer): boolean {
 }
 
 // After publishing: a file attached while tapster published the release cannot be stopped, but it must not pass as published.
-export async function assertPublished(gh: GitHub, repo: string, release: Release, recorded: string): Promise<void> {
+export async function assertPublished(gh: GitHub, repo: string, release: Release, recorded: string): Promise<Buffer> {
   const sumsAsset = release.assets.find((x) => x.name === "checksums.txt");
   if (!sumsAsset) throw new TapsterError("the published release has no checksums.txt", "Check who edited the release; tapster did not update the cask.");
   const sums = await gh.downloadAsset(repo, sumsAsset.id);
@@ -97,6 +97,7 @@ export async function assertPublished(gh: GitHub, repo: string, release: Release
   if (!holdsExactly(release, sums)) {
     throw new TapsterError("the published release holds files other than those tapster checked and recorded", "Check who edited the release; tapster did not update the cask.");
   }
+  return sums;
 }
 
 export async function assertFinal(gh: GitHub, repo: string, releaseId: number, recorded: string): Promise<void> {

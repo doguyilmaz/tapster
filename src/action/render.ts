@@ -44,6 +44,17 @@ export function appCaskInput(pkg: AppPackage, entry: StateEntry, lines: Checksum
   return { pkg, version, sha256: line.sha256, macos: entry.app.macos, ...text };
 }
 
+export function packageFiles(pkg: PackageConfig, latest: StateEntry, lines: ChecksumLine[], repo: { description: string | null; html_url: string }) {
+  const text = { description: pkg.description ?? repo.description ?? pkg.name, homepage: pkg.homepage ?? repo.html_url };
+  const problems = descProblems(text.description, pkg.name);
+  if (problems.length) throw new TapsterError(`Homebrew rejects the description of ${pkg.repo} because ${problems.join(" and ")}`, "Set description in tapster.yml.");
+  if (isApp(pkg)) return [{ path: caskPath(pkg.name), content: renderAppCask(appCaskInput(pkg, latest, lines, text)) }];
+  const input = { pkg, version: versionOf(latest.tag), downloads: buildDownloads(pkg, latest.tag, lines), ...text, license: pkg.license ?? null };
+  const cask = renderCask(input);
+  const scoop = renderScoop(input);
+  return [...(cask ? [{ path: caskPath(pkg.name), content: cask }] : []), ...(scoop ? [{ path: scoopPath(pkg.name), content: scoop }] : [])];
+}
+
 export async function headIsStale(ws: string): Promise<boolean> {
   const out = await run("git", ["-C", ws, "log", "-1", "--format=%ct"]).catch(() => ({ stdout: "0" }));
   const last = Number(out.stdout.trim());
@@ -137,26 +148,14 @@ export async function renderMode(ctx: Context): Promise<void> {
       const data = await gh.downloadAsset(pkg.repo, sums.id);
       if (sha256(data) !== latest.checksums) throw new TapsterError(`${latest.tag}: checksums.txt changed after tapster published it`, "tapster renders only what it published; check the release.");
       const repo = await gh.getRepo(pkg.repo);
-      const text = { description: pkg.description ?? repo.description ?? pkg.name, homepage: pkg.homepage ?? repo.html_url };
-      const problems = descProblems(text.description, pkg.name);
-      if (problems.length) throw new TapsterError(`Homebrew rejects the description of ${pkg.repo} because ${problems.join(" and ")}`, "Set description in tapster.yml.");
       const lines = parseChecksums(data.toString("utf8"));
-      if (isApp(pkg)) {
-        const cask = renderAppCask(appCaskInput(pkg, latest, lines, text));
-        if ((await readIfExists(join(ws, caskPath(pkg.name)))) !== cask) changes.push({ path: caskPath(pkg.name), content: cask });
-        continue;
+      for (const file of packageFiles(pkg, latest, lines, repo)) {
+        const current = await readIfExists(join(ws, file.path));
+        if (file.content === current) continue;
+        if (!isApp(pkg) && file.path === caskPath(pkg.name) && !(await publishedLinksAvailable(gh, pkg, r, lines, current))) {
+          record({ item: pkg.name, result: "skipped", detail: `Keeping the current cask until a release contains the new app command paths. ${latest.tag} lacks them.` });
+        } else changes.push(file);
       }
-      const input = { pkg, version: versionOf(latest.tag), downloads: buildDownloads(pkg, latest.tag, lines), ...text, license: pkg.license ?? null };
-      const cask = renderCask(input);
-      if (cask) {
-        const current = await readIfExists(join(ws, caskPath(pkg.name)));
-        if (current !== cask) {
-          if (await publishedLinksAvailable(gh, pkg, r, lines, current)) changes.push({ path: caskPath(pkg.name), content: cask });
-          else record({ item: pkg.name, result: "skipped", detail: `Keeping the current cask until a release contains the new app command paths. ${latest.tag} lacks them.` });
-        }
-      }
-      const scoop = renderScoop(input);
-      if (scoop && (await readIfExists(join(ws, scoopPath(pkg.name)))) !== scoop) changes.push({ path: scoopPath(pkg.name), content: scoop });
     } catch (e) {
       failure(pkg.name, e);
     }
@@ -174,7 +173,7 @@ export async function renderMode(ctx: Context): Promise<void> {
   const message = changes.length
     ? releaseMessage(ctx.config.packages
         .filter(({ name }) => paths.has(caskPath(name)) || paths.has(scoopPath(name)))
-        .map(({ name }) => ({ name, tag: latestPublished(state, name)!.tag, status: "update" })))
+        .map(({ name, repo }) => ({ name, repo, tag: latestPublished(state, name)!.tag })))
     : heartbeat
       ? "maintenance: keep the tapster schedule active"
       : "published: recover release state";

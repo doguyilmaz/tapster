@@ -84,7 +84,7 @@ export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], vers
 }
 
 export function assertFetchable(release: Release, item: WorkItem, owner: string): void {
-  if (!release.draft || release.tag_name !== item.tag) {
+  if ((!release.draft && !item.resume) || release.tag_name !== item.tag) {
     throw new TapsterError("the release is no longer the draft that was checked", "The next run checks again.");
   }
   const foreign = item.resume ? null : draftOrigin(release, owner);

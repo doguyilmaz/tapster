@@ -112,6 +112,55 @@ function autoDecision(changes, highest, netFiles, options = {}) {
     return stop("The next version exceeds the supported integer range.", true);
   return { tag: `v${numbers.join(".")}`, kind: bump.kind, reason: bump.reason.includes("pick the bump yourself") ? "Unclassified code changes use a patch bump." : bump.reason, blocked: false };
 }
+
+// src/auto/analysis.ts
+class AutoReleaseError extends Error {
+}
+var shaPattern = /^[0-9a-f]{40,64}$/;
+async function minorPaths(git, sha) {
+  const path = ".github/tapster-release.json";
+  const entry = await git("ls-tree", "-l", sha, "--", path);
+  if (!entry)
+    return [];
+  const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\s+(\d+)\t/.exec(entry);
+  if (!blob || Number(blob[2]) > 16384)
+    throw new AutoReleaseError("Use a regular .github/tapster-release.json file up to 16 KiB.");
+  try {
+    const config = JSON.parse(await git("cat-file", "blob", blob[1]));
+    const paths = config.minorPaths;
+    if (Object.keys(config).length === 1 && Array.isArray(paths) && paths.length <= 100 && paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) && p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..")))
+      return paths;
+  } catch {}
+  throw new AutoReleaseError("Expected .github/tapster-release.json with only minorPaths, an array of up to 100 literal paths.");
+}
+async function history(git, range) {
+  const raw = await git("log", "--no-notes", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-merges=first-parent", "--root", "--name-only", "-z", "--format=tformat:%x00%H%x00%B", `--max-count=${MAX_RELEASE_COMMITS + 1}`, range, "--");
+  if (!raw)
+    return [];
+  const fields = raw.split("\x00");
+  const changes = [];
+  for (let i = 0;i < fields.length - 1; ) {
+    if (fields[i++] !== "" || !shaPattern.test(fields[i++] ?? "") || fields[i] === undefined)
+      throw new AutoReleaseError("Could not read the full commit range.");
+    const message = fields[i++];
+    const files = [];
+    while (fields[i]) {
+      const path = fields[i++];
+      files.push(files.length ? path : path.replace(/^\n/, ""));
+    }
+    changes.push({ message, files });
+  }
+  if (changes.length > MAX_RELEASE_COMMITS)
+    throw new AutoReleaseError(`More than ${MAX_RELEASE_COMMITS} commits need analysis. Make a manual release first.`);
+  return changes;
+}
+async function analyzeRelease(git, sha, highest, base, bump) {
+  const changes = await history(git, base ? `${base}..${sha}` : sha);
+  const paths = base ? await git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", base, sha) : await git("ls-tree", "-r", "--name-only", "-z", sha);
+  const netFiles = paths.split("\x00").filter(Boolean);
+  const decision = autoDecision(changes, highest, netFiles, { bump, minorPaths: await minorPaths(git, sha) });
+  return { decision, commits: changes.length, paths: netFiles.length };
+}
 // src/web/status.ts
 var SKIP = /\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]/i;
 var SKIP_TRAILER = /^skip-checks:\s*true\s*$/im;
@@ -125,9 +174,7 @@ function skipMarker(message) {
 var JQ_SKIP = String.raw`(.commit.message | test("(?i)\\[(skip ci|ci skip|no ci|skip actions|actions skip)\\]")) or ([.commit.message | splits("\\r?\\n[ \\t]*\\r?\\n") | select(test("\\S"))] | length > 1 and (last | test("(?im)^skip-checks:\\s*true\\s*$")))`;
 
 // src/auto/main.ts
-class AutoReleaseError extends Error {
-}
-var shaPattern = /^[0-9a-f]{40,64}$/;
+var shaPattern2 = /^[0-9a-f]{40,64}$/;
 var git = (...args) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { encoding: "utf8", timeout: 30000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] });
 var digest = (refs) => createHash("sha256").update(refs.sort().join(`
 `)).digest("hex");
@@ -167,48 +214,11 @@ function context() {
     throw new AutoReleaseError("Choose auto, patch, minor or major.");
   return { branch, bump };
 }
-function minorPaths(sha) {
-  const path = ".github/tapster-release.json";
-  const entry = git("ls-tree", "-l", sha, "--", path);
-  if (!entry)
-    return [];
-  const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\s+(\d+)\t/.exec(entry);
-  if (!blob || Number(blob[2]) > 16384)
-    throw new AutoReleaseError("Use a regular .github/tapster-release.json file up to 16 KiB.");
-  try {
-    const config = JSON.parse(git("cat-file", "blob", blob[1]));
-    const paths = config.minorPaths;
-    if (Object.keys(config).length === 1 && Array.isArray(paths) && paths.length <= 100 && paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) && p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== "..")))
-      return paths;
-  } catch {}
-  throw new AutoReleaseError("Expected .github/tapster-release.json with only minorPaths, an array of up to 100 literal paths.");
-}
-function history(range) {
-  const raw = git("log", "--no-notes", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-merges=first-parent", "--root", "--name-only", "-z", "--format=tformat:%x00%H%x00%B", `--max-count=${MAX_RELEASE_COMMITS + 1}`, range, "--");
-  if (!raw)
-    return [];
-  const fields = raw.split("\x00");
-  const changes = [];
-  for (let i = 0;i < fields.length - 1; ) {
-    if (fields[i++] !== "" || !shaPattern.test(fields[i++] ?? "") || fields[i] === undefined)
-      throw new AutoReleaseError("Could not read the full commit range.");
-    const message = fields[i++];
-    const files = [];
-    while (fields[i]) {
-      const path = fields[i++];
-      files.push(files.length ? path : path.replace(/^\n/, ""));
-    }
-    changes.push({ message, files });
-  }
-  if (changes.length > MAX_RELEASE_COMMITS)
-    throw new AutoReleaseError(`More than ${MAX_RELEASE_COMMITS} commits need analysis. Make a manual release first.`);
-  return changes;
-}
 async function plan() {
   output({ tag: "" });
   const { bump } = context();
   const sha = git("rev-parse", "HEAD").trim();
-  if (!shaPattern.test(sha))
+  if (!shaPattern2.test(sha))
     throw new AutoReleaseError("Git returned an invalid commit.");
   if (bump !== "auto" && process.env.GITHUB_SHA !== sha)
     throw new AutoReleaseError("The requested commit changed. Run again from the default branch.");
@@ -233,11 +243,8 @@ async function plan() {
       throw error;
     }
   }
-  const changes = history(highest ? `refs/tags/${highest}..${sha}` : sha);
-  const netFiles = highest ? git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", `refs/tags/${highest}`, sha).split("\x00").filter(Boolean) : git("ls-tree", "-r", "--name-only", "-z", sha).split("\x00").filter(Boolean);
-  const options = { bump, minorPaths: minorPaths(sha) };
-  const decision = autoDecision(changes, highest, netFiles, options);
-  console.log(`Analyzed ${changes.length} commits and ${netFiles.length} changed paths.`);
+  const { decision, commits, paths } = await analyzeRelease(git, sha, highest, highest ? `refs/tags/${highest}` : null, bump);
+  console.log(`Analyzed ${commits} commits and ${paths} changed paths.`);
   console.log(decision.reason);
   if (decision.blocked)
     throw new AutoReleaseError("Automatic release needs a manual version decision.");
@@ -253,7 +260,7 @@ async function plan() {
 async function tag() {
   const { branch } = context();
   const { RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_REFS: refs } = process.env;
-  if (!tag || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag) || !sha || !shaPattern.test(sha) || !refs || !/^[0-9a-f]{64}$/.test(refs))
+  if (!tag || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag) || !sha || !shaPattern2.test(sha) || !refs || !/^[0-9a-f]{64}$/.test(refs))
     throw new AutoReleaseError("Invalid automatic release plan.");
   const remote = git("ls-remote", "--refs", "origin").trim().split(`
 `).filter(Boolean);

@@ -116,6 +116,13 @@ const server = createServer({ cert: readFileSync(certPath!), key: readFileSync(k
   }
   if (path.startsWith(`${repo}/attestations/`)) return send(res, 404, { message: "Not Found" });
   if (path === "/repos/doguyilmaz/tapster/issues") return method === "POST" ? send(res, 201, { number: 1 }) : send(res, 200, []);
+  if (path.endsWith("/git/matching-refs/heads/tapster-pending")) return send(res, 200, []);
+  if (path.endsWith("/git/refs") && method === "POST") return send(res, 201, {});
+  if (path.endsWith("/git/ref/heads/tapster-pending/900")) return hubFiles.has("pending.json") ? send(res, 200, { object: { sha: hubHead } }) : send(res, 404, {});
+  if (path.endsWith("/git/refs/heads/tapster-pending/900") && method === "DELETE") {
+    hubFiles.delete("pending.json");
+    return send(res, 204, {});
+  }
   const hub = /^\/repos\/[^/]+\/[^/]+\/(git\/ref\/heads\/main|git\/refs\/heads\/main|git\/commits\/[0-9a-f]+|git\/commits|git\/trees|contents\/(.+))$/.exec(path);
   if (hub) {
     if (hub[1] === "git/ref/heads/main") return send(res, 200, { object: { sha: hubHead } });

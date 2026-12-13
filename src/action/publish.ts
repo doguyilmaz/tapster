@@ -1,30 +1,24 @@
 import * as core from "@actions/core";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { appAsset, dmgName } from "../appcheck";
 import { readTarGz, writeTarGz } from "../archive";
-import { type ChecksumLine, sha256, writeChecksums } from "../checksums";
+import { type ChecksumLine, parseChecksums, sha256, writeChecksums } from "../checksums";
 import { readTree } from "../extract";
-import { type AppPackage, type PackageConfig, invalidSibling, invalidSiblingDetail, isApp, siblings, versionOf } from "../config";
+import { type AppPackage, type PackageConfig, invalidSibling, invalidSiblingDetail, isApp, parseHub, siblings, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub } from "../github";
 import { commitToHub, readHubFile, releaseMessage } from "../hubcommit";
 import { readSecret, requireVar } from "../mask";
 import { type Outgoing, assertFinal, assertPublished, makeLatest, resumeSwap, sameAssets, stageAndSwap, waitDownloadable } from "../publish";
 import { failure, info, record, warn } from "../report";
-import { STATE_PATH, type State, type StateEntry, parseState, recordedChecksums, recordedEntry, retagged, serializeState, upsert } from "../state";
+import { STATE_PATH, type State, type StateEntry, emptyState, latestPublished, parseState, recordedChecksums, recordedEntry, retagged, serializeState, upsert } from "../state";
 import { type InstallationToken, installationToken } from "../token";
 import { type DarwinArchive, type Fetched, loadManifest, workdir } from "../workdir";
 import type { Context } from "./context";
-
-async function recordState(gh: GitHub, hub: string, entries: [string, StateEntry][]): Promise<void> {
-  const message = releaseMessage(entries.map(([name, { tag, status }]) => ({ name, tag, status })));
-  await commitToHub(gh, hub, message, async (read) => {
-    const before = await read(STATE_PATH);
-    const next = serializeState(entries.reduce((s, [pkg, e]) => upsert(s, pkg, e), parseState(before)));
-    return next === before ? [] : [{ path: STATE_PATH, content: next }];
-  });
-}
+import { journal } from "./pending";
+import { packageFiles } from "./render";
 
 export function appOutputs(pkg: AppPackage, tag: string, checksums: ChecksumLine[], dmg: Buffer, feed: Buffer | null): { files: Outgoing[]; remove: string[] } {
   const version = versionOf(tag);
@@ -75,7 +69,7 @@ export function sharedChecksums(lines: ChecksumLine[], files: Outgoing[], remove
 export type Work = { item: Fetched; pkg: PackageConfig };
 
 // Publishes one release with the finished work of every package that shares it, in one swap; returns the signed files.
-export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, group: Work[]): Promise<Outgoing[]> {
+export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, group: Work[], pem: string): Promise<Outgoing[]> {
   const { item: first, pkg: lead } = group[0]!;
   const { repo } = lead;
   const { tag, releaseId } = first;
@@ -90,12 +84,24 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
   if (group.some((w) => w.item.resume !== first.resume)) {
     throw new TapsterError("the packages of this release disagree on whether tapster began publishing it", "Delete the draft and release again.");
   }
-  if (group.length > 1 && group.some((w) => w.item.tag !== release.tag_name)) {
+  if (group.some((w) => w.item.tag !== release.tag_name)) {
     const checked = [...new Set(group.map((w) => w.item.tag))].join(", ");
     throw new TapsterError(`the packages of this release were checked for ${checked}, but the draft is tagged ${release.tag_name}`, "Nothing was changed; the next run checks the draft again.");
   }
+  const pending = journal(hubGh, hub, repo, releaseId, pem);
+  let checkpoint = await pending.read();
+  if (!release.draft && !(first.resume && checkpoint)) {
+    throw new TapsterError("the release is no longer a draft", "Check who published it before retrying.");
+  }
+  if (checkpoint) {
+    for (const entries of Object.values(checkpoint.state.packages)) {
+      const moved = retagged(entries[0], tag);
+      if (moved) throw moved;
+    }
+  }
   if (first.resume) {
-    const state = parseState(await readHubFile(hubGh, hub, STATE_PATH, "main"));
+    // A run started by an older action may still have its recovery record on main.
+    const state = checkpoint?.state ?? parseState(await readHubFile(hubGh, hub, STATE_PATH, "main"));
     for (const { pkg } of group) {
       const moved = retagged(recordedEntry(state, pkg.name, releaseId), release.tag_name);
       if (moved) throw moved;
@@ -104,7 +110,8 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
     const recorded = new Set(group.flatMap(({ pkg }) => recordedChecksums(state, pkg.name, releaseId) ?? []));
     expected = recorded.size === 1 ? [...recorded][0] : undefined;
     for (const { pkg } of group) if (isApp(pkg)) apps.set(pkg.name, recordedApp(state, pkg.name, releaseId));
-    await resumeSwap(gh, repo, release, expected, group.flatMap(({ pkg }) => (isApp(pkg) ? [appAsset(pkg, versionOf(tag))] : [])));
+    if (!release.draft && !expected) throw new TapsterError("missing recorded checksums", "Check the pending release.");
+    if (release.draft) await resumeSwap(gh, repo, release, expected, group.flatMap(({ pkg }) => (isApp(pkg) ? [appAsset(pkg, versionOf(tag))] : [])));
   } else {
     if (group.some((w) => !sameAssets(first.before, w.item.before))) {
       throw new TapsterError("the draft changed while tapster worked on it", "The project is still uploading or edited the draft; the next run starts over.");
@@ -130,16 +137,44 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
     if (group.length > 1) sums = sharedChecksums(first.checksums, files, remove);
     signed.push(...files);
     expected = sha256(sums!);
-    await recordState(hubGh, hub, group.map(({ pkg }) => [pkg.name, entry(pkg.name, "publishing")]));
+    const state = group.reduce((s, { pkg }) => upsert(s, pkg.name, entry(pkg.name, "publishing")), emptyState());
+    checkpoint = await pending.save(state, checkpoint);
     await stageAndSwap(gh, repo, releaseId, [...files, { name: "checksums.txt", data: sums! }], first.before, remove);
   }
-  await assertFinal(gh, repo, releaseId, expected!);
-  await gh.updateRelease(repo, releaseId, tag, { draft: false, make_latest: makeLatest(tag, await gh.listReleases(repo)) });
+  if (release.draft) {
+    await assertFinal(gh, repo, releaseId, expected!);
+    await gh.updateRelease(repo, releaseId, tag, { draft: false, make_latest: makeLatest(tag, await gh.listReleases(repo)) });
+  }
+  const project = await gh.getRepo(repo);
+  if (project.private) warn(`${group.map((w) => w.pkg.name).join(", ")}: ${repo} is private, so its files cannot be downloaded by Homebrew users`);
+  else await waitDownloadable((await gh.getRelease(repo, releaseId)).assets.map((a) => a.browser_download_url));
   const published = await gh.getRelease(repo, releaseId);
-  if ((await gh.getRepo(repo)).private) warn(`${group.map((w) => w.pkg.name).join(", ")}: ${repo} is private, so its files cannot be downloaded by Homebrew users`);
-  else await waitDownloadable(published.assets.map((a) => a.browser_download_url));
-  await assertPublished(gh, repo, await gh.getRelease(repo, releaseId), expected!);
-  await recordState(hubGh, hub, group.map(({ pkg }) => [pkg.name, entry(pkg.name, "published")]));
+  if (published.draft || published.tag_name !== tag) throw new TapsterError("the release changed during publication", "Check its tag and draft status.");
+  const sums = await assertPublished(gh, repo, published, expected!);
+  const lines = parseChecksums(sums.toString("utf8"));
+  const message = releaseMessage(group.map(({ pkg }) => ({ name: pkg.name, repo, tag })));
+  await commitToHub(hubGh, hub, message, async (read) => {
+    const before = await read(STATE_PATH);
+    const state = group.reduce((s, { pkg }) => upsert(s, pkg.name, entry(pkg.name, "published")), parseState(before));
+    const content = serializeState(state);
+    if (content === before) return [];
+    const changes = [{ path: STATE_PATH, content }];
+    if (!project.private) {
+      const config = await read("tapster.yml");
+      const current = config && parseHub(config, hub.split("/")[0]!);
+      const packages = current && current.config.packages.filter((p) => p.repo.toLowerCase() === repo.toLowerCase());
+      if (!current || !packages || invalidSibling(lead, current.invalid) || packages.length !== group.length ||
+          group.some(({ pkg }) => !packages.some((p) => isDeepStrictEqual(p, pkg)))) {
+        throw new TapsterError("the project configuration changed during publication", "The next run checks the new configuration before writing package files.");
+      }
+      for (const { pkg } of group) {
+        const latest = latestPublished(state, pkg.name);
+        if (latest?.releaseId === releaseId) changes.push(...packageFiles(pkg, latest, lines, project));
+      }
+    }
+    return changes;
+  });
+  if (checkpoint) await pending.clear(checkpoint.sha).catch(() => warn(`Could not remove tapster-pending/${releaseId} after publication.`));
   return signed;
 }
 
@@ -174,7 +209,7 @@ export async function publishMode(ctx: Context, deps: PublishDeps = {}): Promise
     let tok: InstallationToken | undefined;
     try {
       tok = await token(group[0]!.pkg.repo);
-      attested.push(...(await publishRelease(github(tok.token), hubGh, ctx.hub, group)));
+      attested.push(...(await publishRelease(github(tok.token), hubGh, ctx.hub, group, pem)));
       for (const { item } of group) record({ item: `${item.package} ${item.tag}`, result: "published", detail: "" });
     } catch (e) {
       for (const { item } of group) failure(`${item.package} ${item.tag}`, e);

@@ -22,6 +22,9 @@ Other assistants take the same command in their MCP settings: the command is `bu
 
 | Tool | What it does |
 | --- | --- |
+| `plan_release` | Simulates the next tag and explains the bump from the default branch and committed path rules. |
+| `explain_blocker` | Checks project entries, skip markers, waiting drafts and missing shared packages. |
+| `preview_upgrade` | Lists the pin and file changes that this version would propose in Hub files. |
 | `hub_status` | Where the hub's setup stands, the projects it publishes and the open health issue. |
 | `doctor` | The checks of `tapster doctor`, each with its fix. |
 | `hub_runs` | The hub's latest runs with their result and log link. |
@@ -31,6 +34,11 @@ Other assistants take the same command in their MCP settings: the command is `bu
 
 The tools use your GitHub CLI sign-in, like every tapster command. They find your hub from the folder the assistant runs
 in or from your only hub; pass `hub` to pick another one.
+
+For a release preview, pass `repo` as `owner/project`. Optionally pass `bump` as `patch`, `minor` or `major` to
+simulate a manual run. Tapster reads the GitHub tip and tags and needs their history in a full local clone.
+It leaves your checkout and tags untouched. A project with an older automatic workflow may choose a different bump.
+Check the reported mode before expecting an automatic release.
 
 ## Skills
 

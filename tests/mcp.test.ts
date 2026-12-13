@@ -147,3 +147,59 @@ test("the stdio loop answers one JSON line per request and survives garbage", as
     { jsonrpc: "2.0", id: 2, error: { code: -32601, message: "unknown method nope" } },
   ]);
 });
+
+test("a refused draft blocks planning and the explanation includes the hub's reason", async () => {
+  for (const tool of ["plan_release", "explain_blocker"]) {
+    const result = (await call(tool, { repo: "octo/ebb" })).result.structuredContent!;
+    expect(result.tag).toBeNull();
+    expect(JSON.stringify(result.blockers)).toContain("checksums.txt lists a file that is not attached");
+  }
+  expect((await call("plan_release", { repo: "octo/ebb", bump: "force" })).result.isError).toBe(true);
+});
+
+test("upgrade preview lists changes without writing files or returning their contents", async () => {
+  const before = fake.get("octo/homebrew-tap")!.files!;
+  const snapshot = [...before];
+  ctx.deps.pin = "a".repeat(40);
+  try {
+    const result = (await call("preview_upgrade")).result.structuredContent!;
+    expect(result.changes).toContainEqual({ path: ".github/workflows/tapster.yml", change: "create" });
+    expect(JSON.stringify(result)).not.toContain("TAPSTER_APP_PRIVATE_KEY");
+    expect([...before]).toEqual(snapshot);
+  } finally {
+    ctx.deps.pin = null;
+  }
+});
+
+test("MCP plans with remote objects and committed path rules, never tagging or reading dirty files", async () => {
+  const cwd = join(home, "preview");
+  await Bun.$`git init -q ${cwd} && git -C ${cwd} remote add origin https://github.com/octo/ebb.git`.quiet();
+  const git = async (...args: string[]) => (await Bun.$`git -C ${cwd} -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false ${args}`.quiet()).text().trim();
+  await git("commit", "--allow-empty", "-m", "start");
+  const base = await git("rev-parse", "HEAD");
+  await Bun.write(join(cwd, "bin.ts"), "source");
+  await Bun.write(join(cwd, ".github/tapster-release.json"), '{"minorPaths":["bin.ts"]}');
+  await git("add", ".");
+  await git("commit", "-m", "fix: update command");
+  await Bun.write(join(cwd, ".github/tapster-release.json"), "broken");
+  const ebb = fake.get("octo/ebb")!;
+  const saved = { head: ebb.head, releases: ebb.releases, tags: ebb.tags, commit: ebb.commit };
+  const previous = ctx.deps.cwd;
+  ctx.deps.cwd = cwd;
+  try {
+    ebb.releases = [];
+    ebb.head = await git("rev-parse", "HEAD");
+    ebb.commit = { message: "fix: update command", date: "2026-10-20T00:00:00Z" };
+    ebb.tags = new Map([["v1.0.0", base]]);
+    const args = { repo: "octo/ebb", hub: "octo/homebrew-tap" };
+    expect((await call("plan_release", args)).result.structuredContent).toMatchObject({ highest: "v1.0.0", tag: "v1.1.0", commits: 1 });
+    expect((await call("plan_release", { ...args, bump: "major" })).result.structuredContent?.tag).toBe("v2.0.0");
+    ebb.head = "e".repeat(40);
+    expect((await call("plan_release", args)).result.structuredContent?.tag).toBeNull();
+    expect(await git("tag")).toBe("");
+    expect(ebb.tags.size).toBe(1);
+  } finally {
+    ctx.deps.cwd = previous;
+    Object.assign(ebb, saved);
+  }
+});

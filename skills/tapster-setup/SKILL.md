@@ -23,6 +23,14 @@ https://tapster.doguyilmaz.com/
 2. `gh auth status` (the GitHub CLI must be signed in; `gh auth login` if not, `gh auth refresh -s workflow` if the
    `workflow` scope is missing).
 3. If the tapster MCP server is connected, call `hub_status` to see what is done.
+4. For an existing hub, run `preview_upgrade` with the intended released Tapster build. Review the pin, files,
+   schedule notes and code comparison before proposing an update in setup → Hub files. Preserve newer pins.
+   Keep the existing MCP server and skills. No additional plugin is needed.
+5. Use `release_status` to see proposed package changes and open configuration PRs. Review app identity, paths and
+   signing settings in setup before enabling automated tags. Let Tapster generate the changes and package files.
+   Never hand-edit the tap to bypass setup. Confirm the project builds the expected release assets first.
+6. Use `plan_release` to simulate the next bump and `explain_blocker` to investigate a wait. A preview authorizes
+   no writes. Confirm the user's intended automation mode before enabling it, as the next run can publish immediately.
 
 ## The easy way: the setup page
 
@@ -38,26 +46,21 @@ it finds on their computer. Each stop shows what it changes on GitHub. Help them
 
 ## The terminal way
 
-In a clone of the tap: `bunx @doguyilmaz/tapster init` (it asks the same questions). In each project clone:
-`bunx @doguyilmaz/tapster add` (options: `--auto-tag` for workflows that push their own tags, `--allow-dependabot`
-to keep Dependabot's pull requests, `--workflow <file>` when GoReleaser runs in another workflow). Then the user
-reviews and commits the changes, merges the pull request tapster opened on the hub and tags the release with the `gh`
-command `tapster add` prints, which tags the default branch's latest commit on GitHub.
+In the tap clone run `bunx @doguyilmaz/tapster init`. In a project clone run `bunx @doguyilmaz/tapster add`.
+Use `--allow-dependabot` to keep Dependabot's pull requests and `--workflow <file>` for a custom build workflow.
+Review the generated changes and merge the hub entry before activation.
 
 ## After setup
 
-- `bunx @doguyilmaz/tapster doctor` in a clone of the hub (or the MCP `doctor` tool) checks every setting.
-- A release: in tapster setup, open the project under Projects and click Release. tapster tags the default branch's
-  latest commit on GitHub (never a local clone, which can be behind) with the next patch version after the highest tag
-  on GitHub. Setup starts the hub as soon as the draft opens. Without setup the hub publishes it
-  on its next scheduled run, which GitHub can start hours late. The doorbell starts it right away (Optional extras in
-  tapster setup or `tapster init --doorbell`).
-- A release starts only from a tag. Never tag a commit whose message carries `[skip ci]`, `[ci skip]`, `[no ci]`,
-  `[skip actions]`, `[actions skip]` or the trailer `skip-checks: true`: GitHub starts no workflow for it. When merging
-  several pull requests in a row, put `[skip ci]` in the merge commit message of all but the last.
-- Merging docs never releases; do not add push or paths triggers on `main` to the release workflow. For docs-only pull
-  requests, the project's own CI workflow takes `paths-ignore` for the docs folder and the docs workflow takes `paths`.
-  tapster does not edit those files.
+- Run `bunx @doguyilmaz/tapster doctor` in the hub clone or use the MCP `doctor` tool.
+- For automatic releases select `--auto` for daily checks or `--auto push` for default-branch pushes. Verify the
+  project packaging and the hub pin first. If the project already creates tags itself, check `--auto-tag` and keep
+  a single tag producer. Keep the build workflow tag-triggered.
+- For manual releases only, review the GitHub tip and version in setup under Projects → Release before dispatch.
+  Skip markers such as `[skip ci]` or `skip-checks: true` can prevent a tag from starting the build.
+- Documentation-only changes normally produce no automatic release. An explicit Release trailer can request one.
+  Use the project's CI path filters to control documentation builds.
+- The hub picks up drafts on its schedule. The optional doorbell starts it right away.
 - A project's settings in the hub (its entry in `tapster.yml`) change from tapster setup: open the project under
   Projects and use Configuration. tapster proposes what the entry lacks and merges an edit only when it changes that
   entry alone.

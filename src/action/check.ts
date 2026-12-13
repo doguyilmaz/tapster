@@ -12,9 +12,10 @@ import { clearNotes, noteOutcome, waitingSince } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
 import { GitHubError, TapsterError } from "../errors";
-import { STATE_PATH, type State, parseState, recordedChecksums, recordedEntry, retagged } from "../state";
+import { STATE_PATH, type State, parseState, recordedChecksums, recordedEntry, retagged, upsert } from "../state";
 import { type InstallationToken, installationRepos, installationToken } from "../token";
 import type { Context } from "./context";
+import { journal, pendingIds } from "./pending";
 import { renderNeeded } from "./render";
 import { foreignWrites } from "../foreign";
 
@@ -221,6 +222,26 @@ export async function judgeItems(
   return { items, notes };
 }
 
+// A stopped run can leave either a draft mid-swap or a published release awaiting its hub commit.
+export async function pendingWork(
+  hubGh: GitHub, hub: string, pem: string, main: State, pending: Set<number>, pkg: PackageConfig, releases: Release[],
+) {
+  let state = main;
+  const recover: WorkItem[] = [];
+  for (const r of releases) {
+    if (!pending.has(r.id) || main.packages[pkg.name]?.some((e) => e.releaseId === r.id && e.status === "published")) continue;
+    const saved = await journal(hubGh, hub, pkg.repo, r.id, pem).read();
+    if (!saved) continue;
+    const entry = recordedEntry(saved.state, pkg.name, r.id);
+    if (!entry) continue;
+    const moved = retagged(entry, r.tag_name);
+    if (moved) throw moved;
+    state = upsert(state, pkg.name, entry);
+    if (!r.draft) recover.push({ package: pkg.name, tag: entry.tag, releaseId: r.id, resume: true });
+  }
+  return { state, recover };
+}
+
 export async function check(ctx: Context, token: string): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
@@ -230,8 +251,10 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const only = core.getInput("package");
   const items: WorkItem[] = [];
   const privateRepos = new Set<string>();
-  const state = parseState(await readFile(join(ctx.workspace, STATE_PATH), "utf8").catch(() => null));
+  const main = parseState(await readFile(join(ctx.workspace, STATE_PATH), "utf8").catch(() => null));
   await hubGate(ctx, appId, pem);
+  const hubGh = new GitHub(token);
+  const pending = await pendingIds(hubGh, ctx.hub);
   reportInvalid(ctx.invalid, only);
   for (const pkg of ctx.config.packages) {
     const label = siblings(pkg, ctx.config.packages).length ? pkg.name : undefined;
@@ -244,6 +267,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       const repo = await gh.getRepo(pkg.repo);
       await protectionGate(gh, pkg, repo.default_branch);
       const releases = await gh.listReleases(pkg.repo);
+      const { state, recover } = await pendingWork(hubGh, ctx.hub, pem, main, pending, pkg, releases);
       const plan = await planPackage(pkg, releases, {
         checksumsOf: async (r) => {
           const asset = r.assets.find((a) => a.name === "checksums.txt");
@@ -255,7 +279,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       });
       if (repo.private) privateRepos.add(pkg.name);
       const attest = pkg.attestation === "auto" && !repo.private ? (assets: Asset[]) => missingAttestations(pkg.repo, assets, tok!.token) : null;
-      const judged = await judgeItems(pkg, ctx, plan.items, releases, state, attest);
+      const judged = await judgeItems(pkg, ctx, [...recover, ...plan.items], releases, state, attest);
       const notes: Note[] = [...plan.notes, ...judged.notes];
       for (const item of judged.items) {
         items.push(item);
@@ -265,7 +289,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       for (const n of notes) {
         const release = releases.find((r) => r.id === n.releaseId);
         const out = noteOutcome(n, release?.body, Date.now(), label);
-        if (release && out.body !== null) await writeNote(gh, pkg.repo, release, out.body);
+        if (release?.draft && out.body !== null) await writeNote(gh, pkg.repo, release, out.body);
         reportNote(pkg.name, n.tag, out);
       }
       const feed = isApp(pkg) ? feedWarning(await latestRelease(gh, pkg.repo), state, pkg) : null;
