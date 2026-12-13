@@ -3,6 +3,7 @@ import type { HealthView, Problem as ProblemView } from "../contract";
 import { get, post } from "./api";
 import { go, hub, loadHub, problemOf, say } from "./state";
 import { Badge, Busy, Icon, Note, Out, Problem, Spinner } from "./ui";
+import { checkDestination, checkTitle } from "../diagnostics";
 import { capFirst } from "../steps";
 
 const when = (iso: string) => {
@@ -50,22 +51,15 @@ function FixButton({ name, fix, hub: hubName, onFixed }: { name: string; fix: st
       </span>
     );
   }
-  const stop = WORKFLOW.has(name) && !(name === "tapster.yml is valid" && fix !== "Run tapster init.") ? "files" : name === "the credentials this hub needs are stored" ? null : undefined;
-  if (stop === undefined) return null;
+  const to = WORKFLOW.has(name) && !(name === "tapster.yml is valid" && fix !== "Run tapster init.")
+    ? "/setup?step=files" : checkDestination({ name, fix, ok: false }, hub.value?.packages ?? []);
+  if (!to) return null;
   return (
-    <span class="row">
-      <button
-        type="button"
-        class="btn secondary small"
-        onClick={() => go(stop ? `/setup?step=${stop}` : "/setup")}
-      >
-        Fix it in Setup
-        <Icon name="arrow" />
-      </button>
-    </span>
+    <button type="button" class="text-link" onClick={() => go(to)}>
+      {to.startsWith("/projects") ? "Review project" : "Fix it in Setup"} <Icon name="arrow" />
+    </button>
   );
 }
-
 
 const RESULT: Record<string, { tone?: "ok" | "warn" | "error"; text: string }> = {
   success: { tone: "ok", text: "Done" },
@@ -108,15 +102,23 @@ export function Health() {
   if (!h) return null;
   const bad = view?.checks.filter((c) => !c.ok) ?? [];
   const good = view?.checks.filter((c) => c.ok) ?? [];
-  const check = (c: HealthView["checks"][number]) => (
-    <div class="item check-row" key={c.name}>
+  const check = (c: HealthView["checks"][number], index: number) => (
+    <div class="item check-row" key={`${c.name}:${index}`}>
       <span class={c.ok ? "ok" : "bad"}>
         <Icon name={c.ok ? "check" : "alert"} label={c.ok ? "ok" : "needs a fix"} />
       </span>
-      <div class="stack tight" style="gap: 0.2rem">
-        <span style="font-weight: 550">{capFirst(c.name)}</span>
-        {!c.ok && <span class="muted small">{c.fix}</span>}
-        {!c.ok && <FixButton name={c.name} fix={c.fix} hub={h.name} onFixed={() => void load()} />}
+      <div class="diagnosis">
+        <strong>{checkTitle(c)}</strong>
+        {!c.ok && <>
+          <div class="remedies">
+            <FixButton name={c.name} fix={c.fix} hub={h.name} onFixed={() => void load()} />
+            <details class="remedy" open={!checkDestination(c, h.packages) && !PROTECTION.has(c.name) && !WORKFLOW.has(c.name)}>
+              <summary>Details</summary>
+              {c.name.endsWith(" holds no release secrets") && <p>Keep the old secrets until the hub publishes a release for this repository.</p>}
+              <p>{c.fix}</p>
+            </details>
+          </div>
+        </>}
         {c.note && <span class="faint small">{capFirst(c.note)}.</span>}
       </div>
     </div>
@@ -135,10 +137,10 @@ export function Health() {
     }
   };
   return (
-    <div class="stack workspace">
+    <div class="stack workspace health">
       <div class="spread">
         <div class="stack tight">
-          <h1 class="title">Health</h1>
+          <h1 class="title">Hub health</h1>
           <p class="muted small" role="status">
             {loading ? "Checking the hub on GitHub…" : problem ? "Could not finish the checks" : view && `${good.length} of ${view.checks.length} checks passed on main`}
           </p>
@@ -148,10 +150,6 @@ export function Health() {
             <Icon name="refresh" spin={loading} />
             Check again
           </button>
-          <Busy busy={starting} class="btn primary" onClick={runNow}>
-            <Icon name="play" />
-            Run the hub now
-          </Busy>
         </div>
       </div>
       <Problem problem={problem} />
@@ -172,6 +170,9 @@ export function Health() {
       )}
       {view && <div class="health-grid">
         <section class="stack" aria-labelledby="checks">
+          <div class="check-strip" aria-hidden="true">
+            {view.checks.map((item, i) => <span key={i} class={item.ok ? "passed" : "failed"} />)}
+          </div>
           <h2 class="section-title" id="checks">{bad.length ? `Needs attention (${bad.length})` : "Checks on main"}</h2>
           {!!bad.length && <div class="card list">{bad.map(check)}</div>}
           {!!good.length && <details class="card" open={!bad.length}>
@@ -181,7 +182,13 @@ export function Health() {
           {view.note && <p class="muted small">{capFirst(view.note.replace(/^note: /, ""))}.</p>}
         </section>
         <section class="stack run-history">
-          <h2 class="section-title">Recent hub runs</h2>
+          <div class="spread">
+            <h2 class="section-title">Recent hub runs</h2>
+            {h.files.workflow !== "missing" && <Busy busy={starting} class="btn secondary small" onClick={runNow}>
+              <Icon name="play" />Run the hub now
+            </Busy>}
+          </div>
+          {h.files.workflow !== "missing" && !!h.files.every && <p class="muted small">Scheduled every {h.files.every} minutes{h.extras.doorbell.on && " and when a project opens a draft"}.</p>}
           {view.runs.length ? (
             <div class="card list">
               {view.runs.map((r) => {
@@ -203,7 +210,7 @@ export function Health() {
               })}
             </div>
           ) : (
-            <p class="muted">No runs yet. The workflow starts once the hub files are on main.</p>
+            <p class="muted small">{h.files.workflow === "missing" ? "No runs yet. Write the hub workflow to main in Setup." : "No runs returned. Check the workflow on GitHub or start a run here."}</p>
           )}
         </section>
       </div>}
