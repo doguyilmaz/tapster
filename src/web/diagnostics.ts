@@ -35,19 +35,22 @@ export function checkTitle({ name, ok, note }: Check): string {
   return `Failed check: ${name}`;
 }
 
+const WORKFLOW = new Set(["the hub workflow exists", "the hub workflow is tapster's template", "the hub workflow runs only on schedule and manual dispatch", "tapster.yml is valid"]);
+
 export function checkDestination({ name, fix }: Check, packages: { name: string; repo: string }[]) {
+  if (WORKFLOW.has(name) && (name !== "tapster.yml is valid" || fix === "Run tapster init.")) return { path: "/setup?step=files", label: "Review hub files" };
   if (name === "the credentials this hub needs are stored") {
-    if (fix.includes("TAPSTER_APP_")) return "/setup?step=app";
-    if (fix.includes("MACOS_SIGN") || fix.includes("TAPSTER_TEAM_ID")) return "/setup?step=certificate";
-    if (fix.includes("MACOS_NOTARY")) return "/setup?step=notary";
-    return "/setup";
+    if (fix.includes("TAPSTER_APP_")) return { path: "/setup?step=app", label: "Check GitHub App" };
+    if (fix.includes("MACOS_SIGN") || fix.includes("TAPSTER_TEAM_ID")) return { path: "/setup?step=certificate", label: "Check certificate" };
+    if (fix.includes("MACOS_NOTARY")) return { path: "/setup?step=notary", label: "Check notarization key" };
+    return { path: "/setup", label: "Open Setup" };
   }
-  if (name === "every project rings the hub's doorbell" || name === "the doorbell keeps the workflow's schedule") return "/setup?step=extras&tool=doorbell";
-  if (name.includes("Sparkle key")) return "/setup?step=extras&tool=sparkle";
-  if (name.startsWith("the Linux repositories")) return "/setup?step=extras&tool=linux";
-  if (name === "the Developer ID certificate is valid for 30 more days") return "/setup?step=certificate";
-  if (name.startsWith("the Developer ID certificate ") || name.startsWith("every certificate ")) return "/setup?step=extras&tool=certificates";
+  if (name === "every project rings the hub's doorbell" || name === "the doorbell keeps the workflow's schedule") return { path: "/setup?step=extras&tool=doorbell", label: "Open Doorbell" };
+  if (name.includes("Sparkle key")) return { path: "/setup?step=extras&tool=sparkle", label: "Open Sparkle keys" };
+  if (name.startsWith("the Linux repositories")) return { path: "/setup?step=extras&tool=linux", label: "Open Linux settings" };
+  if (name === "the Developer ID certificate is valid for 30 more days") return { path: "/setup?step=certificate", label: "Check certificate" };
+  if (name.startsWith("the Developer ID certificate ") || name.startsWith("every certificate ")) return { path: "/setup?step=extras&tool=certificates", label: "Check certificates" };
   const project = packages.find((p) => name === `${p.repo} is protected` || name === `${p.repo} holds no release secrets`);
-  if (project) return `/projects?package=${encodeURIComponent(project.name)}`;
+  if (project) return { path: `/projects?package=${encodeURIComponent(project.name)}`, label: `Review ${project.name}` };
   return null;
 }

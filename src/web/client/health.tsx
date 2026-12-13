@@ -16,48 +16,36 @@ const when = (iso: string) => {
 };
 
 const PROTECTION = new Set(["the tapster environment exists", "only main may open the tapster environment", "main cannot be deleted or force-pushed, by anyone", "the hub runs only GitHub's and tapster's actions, pinned by commit", "the default workflow token is read-only"]);
-const WORKFLOW = new Set(["the hub workflow exists", "the hub workflow is tapster's template", "the hub workflow runs only on schedule and manual dispatch", "tapster.yml is valid"]);
-
-function FixButton({ name, fix, hub: hubName, onFixed }: { name: string; fix: string; hub: string; onFixed: () => void }) {
+function RestoreProtection({ hub: hubName, onFixed }: { hub: string; onFixed: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemView | null>(null);
-  if (PROTECTION.has(name)) {
-    return (
-      <span class="stack tight">
-        <span class="row">
-          <Busy
-            busy={busy}
-            holds={(v) => v.protect}
-            class="btn secondary small"
-            onClick={async () => {
-              setBusy(true);
-              setProblem(null);
-              try {
-                await post("/api/hub/protect", { hub: hubName });
-                await loadHub();
-                onFixed();
-              } catch (e) {
-                setProblem(problemOf(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <Icon name="shield" />
-            Restore the protection
-          </Busy>
-        </span>
-        <Problem problem={problem} />
-      </span>
-    );
-  }
-  const to = WORKFLOW.has(name) && !(name === "tapster.yml is valid" && fix !== "Run tapster init.")
-    ? "/setup?step=files" : checkDestination({ name, fix, ok: false }, hub.value?.packages ?? []);
-  if (!to) return null;
   return (
-    <button type="button" class="text-link" onClick={() => go(to)}>
-      {to.startsWith("/projects") ? "Review project" : "Fix it in Setup"} <Icon name="arrow" />
-    </button>
+    <span class="stack tight">
+      <span class="row">
+        <Busy
+          busy={busy}
+          holds={(v) => v.protect}
+          class="btn secondary small"
+          onClick={async () => {
+            setBusy(true);
+            setProblem(null);
+            try {
+              await post("/api/hub/protect", { hub: hubName });
+              await loadHub();
+              onFixed();
+            } catch (e) {
+              setProblem(problemOf(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Icon name="shield" />
+          Restore the protection
+        </Busy>
+      </span>
+      <Problem problem={problem} />
+    </span>
   );
 }
 
@@ -102,27 +90,31 @@ export function Health() {
   if (!h) return null;
   const bad = view?.checks.filter((c) => !c.ok) ?? [];
   const good = view?.checks.filter((c) => c.ok) ?? [];
-  const check = (c: HealthView["checks"][number], index: number) => (
-    <div class="item check-row" key={`${c.name}:${index}`}>
-      <span class={c.ok ? "ok" : "bad"}>
-        <Icon name={c.ok ? "check" : "alert"} label={c.ok ? "ok" : "needs a fix"} />
-      </span>
-      <div class="diagnosis">
-        <strong>{checkTitle(c)}</strong>
-        {!c.ok && <>
-          <div class="remedies">
-            <FixButton name={c.name} fix={c.fix} hub={h.name} onFixed={() => void load()} />
-            <details class="remedy" open={!checkDestination(c, h.packages) && !PROTECTION.has(c.name) && !WORKFLOW.has(c.name)}>
-              <summary>Details</summary>
-              {c.name.endsWith(" holds no release secrets") && <p>Keep the old secrets until the hub publishes a release for this repository.</p>}
-              <p>{c.fix}</p>
-            </details>
-          </div>
-        </>}
-        {c.note && <span class="faint small">{capFirst(c.note)}.</span>}
+  const check = (c: HealthView["checks"][number], index: number) => {
+    const link = c.ok ? null : checkDestination(c, h.packages);
+    return (
+      <div class="item check-row" key={`${c.name}:${index}`}>
+        <span class={c.ok ? "ok" : "bad"}>
+          <Icon name={c.ok ? "check" : "alert"} label={c.ok ? "ok" : "needs a fix"} />
+        </span>
+        <div class="diagnosis">
+          <strong>{checkTitle(c)}</strong>
+          {!c.ok && (
+            <div class="remedies">
+              {PROTECTION.has(c.name) && <RestoreProtection hub={h.name} onFixed={() => void load()} />}
+              {link && <button type="button" class="text-link" onClick={() => go(link.path)}>{link.label} <Icon name="arrow" /></button>}
+              <details class="remedy" open={!link && !PROTECTION.has(c.name)}>
+                <summary>How to fix</summary>
+                {c.name.endsWith(" holds no release secrets") && <p>Keep the old secrets until the hub publishes a release for this repository.</p>}
+                <p>{c.fix}</p>
+              </details>
+            </div>
+          )}
+          {c.note && <span class="faint small">{capFirst(c.note)}.</span>}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
   const runNow = async () => {
     setStarting(true);
     try {

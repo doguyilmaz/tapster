@@ -234,7 +234,7 @@ select.input { appearance: auto; }
   .health-grid { grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr); }
 }
 .health-grid > * { min-width: 0; }
-.health-grid summary { cursor: pointer; padding: 1rem; font-weight: 580; color: var(--green); }
+.health-grid .card > summary { cursor: pointer; padding: 1rem; font-weight: 580; color: var(--green); }
 .health-grid .item { align-items: start; }
 .health-grid .item .icon { margin-top: 0.2rem; }
 .health-grid .ok { color: var(--green); }
@@ -287,6 +287,7 @@ details.more[open] summary { margin-bottom: 0.5rem; }
 .diagnosis strong { font-weight: 560; }
 .remedies { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.45rem 1rem; }
 .remedy { color: var(--muted); font-size: 0.88rem; min-width: 0; }
+.remedy summary { padding: 0.3rem 0; }
 .remedy summary, .entry-source summary { cursor: pointer; width: fit-content; }
 .remedy[open] { flex-basis: 100%; }
 .remedy p { margin-top: 0.5rem; }

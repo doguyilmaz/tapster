@@ -129,7 +129,7 @@ try {
   assert(await page.eval("document.querySelectorAll('.health-grid details .check-row').length > 0"));
   await page.waitFor("document.querySelector('.diagnosis')?.textContent.includes('Missing hub credentials')");
   await page.shot(join(out, "health.png"), false);
-  await page.clickText("Fix it in Setup", ".diagnosis button");
+  await page.clickText("Check certificate", ".diagnosis button");
   await page.waitFor("location.search === '?step=certificate' && document.querySelector('.route .open')?.textContent.includes('Apple certificate')");
   check("failed Health checks state the problem and link to the required setup step");
   await page.click('nav a[href="/projects"]');

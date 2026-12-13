@@ -14,12 +14,14 @@ test("health explains the failure without asserting a passing condition", () => 
 
 test("repair links use the package name and keep failure text out of the URL", () => {
   const check = failed("octo/river is protected");
-  expect(checkDestination(check, [{ name: "river-cli", repo: "octo/river" }])).toBe("/projects?package=river-cli");
+  expect(checkDestination(check, [{ name: "river-cli", repo: "octo/river" }])?.path).toBe("/projects?package=river-cli");
   expect(checkDestination(check, [])).toBeNull();
-  expect(checkDestination(failed("octo/doorbell is protected"), [{ name: "bell", repo: "octo/doorbell" }])).toBe("/projects?package=bell");
+  expect(checkDestination(failed("octo/doorbell is protected"), [{ name: "bell", repo: "octo/doorbell" }])?.path).toBe("/projects?package=bell");
+  expect(checkDestination(failed("tapster.yml is valid", "Run tapster init."), [])).toEqual({ path: "/setup?step=files", label: "Review hub files" });
+  expect(checkDestination(failed("tapster.yml is valid", "Correct the entry."), [])).toBeNull();
   const missing = "the credentials this hub needs are stored";
-  expect(checkDestination(failed(missing, "Missing: MACOS_NOTARY_KEY"), [])).toBe("/setup?step=notary");
-  expect(checkDestination(failed(missing, "Missing: MACOS_SIGN_P12"), [])).toBe("/setup?step=certificate");
-  expect(checkDestination(failed(missing, "Missing: TAPSTER_APP_ID"), [])).toBe("/setup?step=app");
-  expect(checkDestination(failed("the doorbell keeps the workflow's schedule"), [])).toBe("/setup?step=extras&tool=doorbell");
+  expect(checkDestination(failed(missing, "Missing: MACOS_NOTARY_KEY"), [])?.path).toBe("/setup?step=notary");
+  expect(checkDestination(failed(missing, "Missing: MACOS_SIGN_P12"), [])?.path).toBe("/setup?step=certificate");
+  expect(checkDestination(failed(missing, "Missing: TAPSTER_APP_ID"), [])?.path).toBe("/setup?step=app");
+  expect(checkDestination(failed("the doorbell keeps the workflow's schedule"), [])?.path).toBe("/setup?step=extras&tool=doorbell");
 });
