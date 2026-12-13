@@ -188,7 +188,7 @@ test("tapster setup opens the running service's page instead of starting its own
     sock.stop();
   }
   expect(opened).toHaveLength(1);
-  expect(opened[0]).toMatch(/^http:\/\/127\.0\.0\.1:8294\/#c=[0-9a-f]{32}$/);
+  expect(opened[0]).toMatch(/^http:\/\/tapster\.localhost:8294\/#c=[0-9a-f]{32}$/);
   expect(s.codes.size).toBe(1);
   expect(logs.join("\n")).toContain("runs as a service");
 });

@@ -257,3 +257,15 @@ test("the always-on service can be installed as an app; the one-shot session can
   expect(await (await once.call("/")).text()).not.toContain("manifest");
   expect((await once.call("/app.webmanifest")).status).toBe(404);
 });
+
+test("tapster.localhost pairs once on the exact port and requires a matching origin", async () => {
+  const { s, call } = app();
+  const host = "tapster.localhost:8277";
+  const body = JSON.stringify({ code: s.link().split("#c=")[1] });
+  const pair = (target: string, origin: string) => call("/api/claim", { host: target, method: "POST", headers: { origin }, body });
+  expect((await pair("other.localhost:8277", "http://other.localhost:8277")).status).toBe(421);
+  expect((await pair("tapster.localhost:8278", "http://tapster.localhost:8278")).status).toBe(421);
+  expect((await pair(host, "http://127.0.0.1:8277")).status).toBe(403);
+  expect((await pair(host, `http://${host}`)).status).toBe(200);
+  expect((await pair("127.0.0.1:8277", "http://127.0.0.1:8277")).status).not.toBe(200);
+});

@@ -42,6 +42,10 @@ across upgrades. If another program holds port 8277, the service takes the next 
 tapster
 ```
 
+The browser opens `tapster.localhost`. The server listens only on the loopback interface.
+If the browser cannot resolve that name, open the one-time `127.0.0.1` link printed in the terminal.
+Each address keeps its own browser session. Run `tapster` again for a fresh link if the first one was used.
+
 With the service running, `tapster` asks it for a link that works once and opens it. The page then stays signed in
 in that browser for up to 30 days. After 12 hours without a click it locks. Then run `tapster` again.
 

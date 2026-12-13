@@ -115,7 +115,7 @@ export async function serveSocket(sock: string, s: Session, stop: () => void): P
     unix: sock,
     fetch: (req) => {
       const what = `${req.method} ${new URL(req.url).pathname}`;
-      if (what === "GET /pair") return Response.json({ link: s.link() });
+      if (what === "GET /pair") return Response.json({ link: s.link(), friendly: true });
       if (what === "GET /status") return Response.json({ version: TAPSTER.version, port: s.port, pid: process.pid });
       if (what === "POST /stop" || what === "POST /restart") {
         if (what === "POST /restart") handOff(s);

@@ -85,7 +85,7 @@ const confirm = async (text: string) => { await page.waitFor("document.querySele
 const close = async () => { await page.click('[aria-label="Close"]'); await page.waitFor("!document.querySelector('.sheet')"); };
 try {
   await page.size(1280, 900);
-  await page.goto(app.s.link());
+  await page.goto(app.s.link().replace("127.0.0.1", "tapster.localhost"));
   await page.clickText(HUB, ".choice");
   await page.click('nav a[href="/projects"]');
   await has("Auto · daily"); await has("New commits");

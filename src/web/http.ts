@@ -26,5 +26,5 @@ export function problem(e: unknown): { status: number; body: { error: Problem } 
 }
 
 export function hostAllowed(host: string | null, port: number): boolean {
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+  return host === `tapster.localhost:${port}` || host === `127.0.0.1:${port}` || host === `localhost:${port}`;
 }
