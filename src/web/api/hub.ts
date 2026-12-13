@@ -460,11 +460,11 @@ async function hubCode(gh: GitHub, flow: string | null, target: string | null): 
   }
 }
 
-async function filePlan(c: Ctx, gh: GitHub, hub: string, every: number | null, remove: string[], readme: boolean, read: (p: string) => Promise<string | null>): Promise<FilesView> {
+export async function filePlan(pin: string | null, gh: GitHub, hub: string, every: number | null, remove: string[], readme: boolean, read: (p: string) => Promise<string | null>): Promise<FilesView> {
   const repo = await gh.json<{ private: boolean }>("GET", `/repos/${hub}`);
-  const plan = await hubFiles(gh, hub, read, c.s.deps.pin, { every, isPrivate: repo.private });
+  const plan = await hubFiles(gh, hub, read, pin, { every, isPrivate: repo.private });
   const flow = await read(FLOW);
-  const newer = pinState(flow, TAPSTER, c.s.deps.pin) === "newer";
+  const newer = pinState(flow, TAPSTER, pin) === "newer";
   const files: FilePlan[] = [];
   for (const f of plan.files.filter((x) => !(newer && x.path === FLOW))) files.push({ path: f.path, content: f.content, before: f.before, change: f.before === null ? "create" : f.before === f.content ? "same" : "update" });
   const ours = starterFiles(hub).find((f) => f.path === "README.md")!;
@@ -475,13 +475,13 @@ async function filePlan(c: Ctx, gh: GitHub, hub: string, every: number | null, r
     const before = await read(`.github/workflows/${r}`);
     if (before !== null) files.push({ path: `.github/workflows/${r}`, content: "", before, change: "remove" });
   }
-  return { files, kept: plan.kept, pin: newer ? "kept: the hub runs a newer tapster than this one" : plan.change, notes: newer ? [] : plan.notes, foreign: [], readme: current !== null && current !== ours.content, hubCode: newer ? null : await hubCode(gh, flow, c.s.deps.pin ?? TAPSTER.sha) };
+  return { files, kept: plan.kept, pin: newer ? "kept: the hub runs a newer tapster than this one" : plan.change, notes: newer ? [] : plan.notes, foreign: [], readme: current !== null && current !== ours.content, hubCode: newer ? null : await hubCode(gh, flow, pin ?? TAPSTER.sha) };
 }
 
 async function filesPreview(c: Ctx): Promise<FilesView> {
   const q = await readJson(c.req, filesQuery);
   const { gh, hub, login } = await hubFrom(c, q.hub);
-  const view = await filePlan(c, gh, hub, q.every, q.remove, q.readme, (p) => readHubFile(gh, hub, p, "main"));
+  const view = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, (p) => readHubFile(gh, hub, p, "main"));
   const foreign = await foreignWrites(gh, hub, login).catch(() => []);
   return { ...view, foreign: foreign.filter((w) => !w.startsWith("GitHub shows no push by")) };
 }
@@ -495,7 +495,7 @@ async function filesCommit(c: Ctx) {
     if ((await gh.json<{ default_branch: string }>("GET", `/repos/${hub}`)).default_branch !== "main") await gh.json("PATCH", `/repos/${hub}`, { default_branch: "main" });
   }
   const result = await writeMain(gh, hub, login, async (_, read) => {
-    const plan = await filePlan(c, gh, hub, q.every, q.remove, q.readme, read);
+    const plan = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, read);
     return { message: "Set up tapster", files: plan.files.filter((f) => f.change !== "same").map((f) => ({ path: f.path, content: f.change === "remove" ? null : f.content })) };
   });
   return { result };

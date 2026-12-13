@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judgeItems } from "../src/action/check";
+import { pendingIds } from "../src/action/pending";
+import { judgeItems, pendingWork } from "../src/action/check";
 import { ownAssets } from "../src/action/fetch";
 import { publishMode } from "../src/action/publish";
 import { recoverPublishing } from "../src/action/render";
@@ -12,7 +13,7 @@ import { parseChecksums, sha256, writeChecksums } from "../src/checksums";
 import { type AppPackage, type HubConfig, type InvalidPackage, parseConfig, parseHub, sharedName } from "../src/config";
 import { clearNotes, noteIn, noteOutcome, withNote } from "../src/draftnote";
 import { GitHubError } from "../src/errors";
-import type { Asset, GitHub, Release } from "../src/github";
+import type { Asset, GitHub, Release, Repo } from "../src/github";
 import { resetMaskForTests } from "../src/mask";
 import { firstReleases, holdShared } from "../src/plan";
 import { holdsExactly } from "../src/publish";
@@ -138,7 +139,11 @@ class FakeGitHub {
   commits: string[] = [];
   state: string | null = null;
   private next = 100;
-  private pending: string | null = null;
+  config = hubYaml(AIMS, USAGE);
+  checkpoint: string | null = null;
+  written: string[] = [];
+  private tree: { path: string; content: string }[] = [];
+  private message = "";
 
   constructor(initial: Record<string, Buffer>) {
     for (const [name, data] of Object.entries(initial)) this.add(name, data);
@@ -159,7 +164,7 @@ class FakeGitHub {
   }
   getRelease = async () => this.release();
   listReleases = async () => [this.release()];
-  getRepo = async () => ({ id: 1, private: true, description: null, html_url: "https://github.com/o/aims", default_branch: "main" });
+  getRepo = async (): Promise<Repo> => ({ id: 1, private: true, description: null, html_url: "https://github.com/o/aims", default_branch: "main" });
   downloadAsset = async (_repo: string, id: number) => this.files.get(id)!;
   uploadAsset = async (_r: Release, name: string, data: Uint8Array) => {
     this.log.push(`upload ${name}`);
@@ -182,23 +187,38 @@ class FakeGitHub {
     this.onPublish?.();
     return this.release();
   };
-  json = async (method: string, url: string, body?: { message?: string; tree?: { content: string }[] }) => {
+  json = async (method: string, url: string, body?: { message?: string; tree?: { path: string; content: string }[] }) => {
     if (url.includes("/contents/")) {
-      if (this.state === null) throw new GitHubError("not found", "", 404);
-      return { content: Buffer.from(this.state).toString("base64") };
+      const text = url.includes("pending.json") ? this.checkpoint : url.includes("tapster.yml") ? this.config : this.state;
+      if (text === null) throw new GitHubError("not found", "", 404);
+      return { content: Buffer.from(text).toString("base64") };
+    }
+    if (url.endsWith("/git/matching-refs/heads/tapster-pending")) {
+      return [{ ref: "refs/heads/tapster-pending-other/10" }, ...(this.checkpoint ? [{ ref: "refs/heads/tapster-pending/7" }] : [])];
+    }
+    if (url.endsWith("/git/ref/heads/tapster-pending/7")) {
+      if (!this.checkpoint) throw new GitHubError("not found", "", 404);
+      return { object: { sha: "checkpoint" } };
+    }
+    if (url.endsWith("/git/refs") || url.endsWith("/git/refs/heads/tapster-pending/7")) {
+      this.checkpoint = method === "DELETE" ? null : this.tree[0]!.content;
+      return {};
     }
     if (url.includes("/git/ref/heads/main")) return { object: { sha: "head" } };
     if (url.includes("/git/commits/")) return { tree: { sha: "tree" } };
     if (url.endsWith("/git/trees")) {
-      this.pending = body!.tree![0]!.content;
+      this.tree = body!.tree!;
       return { sha: "t" };
     }
     if (url.endsWith("/git/commits")) {
-      this.commits.push(body!.message!);
-      return { sha: "c" };
+      this.message = body!.message!;
+      return { sha: this.tree[0]?.path === "pending.json" ? "checkpoint" : "c" };
     }
     if (method === "PATCH" && url.includes("/git/refs/heads/main")) {
-      this.state = this.pending;
+      if (this.failAt === "main") throw new Error("main was unreachable");
+      this.commits.push(this.message);
+      this.written = this.tree.map((f) => f.path);
+      this.state = this.tree.find((f) => f.path === ".tapster/state.json")!.content;
       return {};
     }
     throw new Error(`unexpected ${method} ${url}`);
@@ -271,7 +291,7 @@ test("two packages on one draft both publish, and the release is published once,
   expect(lines.map((l) => l.name)).toEqual(["Aims-Usage-0.8.0.dmg", CLI_DARWIN, CLI_LINUX, "appcast.xml"]);
   for (const l of lines) expect(sha256(gh.byName(l.name)!)).toBe(l.sha256);
   expect(sha256(gh.byName(CLI_DARWIN)!)).not.toBe(sha256(unsignedTar));
-  expect(gh.commits).toEqual(["publishing: aims, aims-usage v0.8.0", "published: aims, aims-usage v0.8.0"]);
+  expect(gh.commits).toEqual(["aims v0.8.0\n\nUpdated packages\n- aims\n- aims-usage"]);
   const state = parseState(gh.state);
   expect(state.packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
   expect(state.packages["aims-usage"]).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published", app: { macos: "sonoma", identifiers: ["com.o.aims.usage"] } }]);
@@ -304,7 +324,7 @@ test("a package alone in its repository publishes as before", async () => {
     "rename checksums.txt",
     "update draft=false",
   ]);
-  expect(gh.commits).toEqual(["publishing: aims v0.8.0", "published: aims v0.8.0"]);
+  expect(gh.commits).toEqual(["aims v0.8.0"]);
   const sums = gh.byName("checksums.txt")!;
   expect(parseChecksums(sums.toString("utf8")).map((l) => l.name)).toEqual([CLI_DARWIN, CLI_LINUX]);
   expect(parseState(gh.state).packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
@@ -352,8 +372,9 @@ test.each([
   const rows = rowsForTests();
   expect(rows.map((r) => `${r.item} ${r.result}`)).toEqual(withApp ? ["aims v0.8.0 failed", "aims-usage v0.8.0 failed"] : ["aims v0.8.0 failed"]);
   expect(rows[0]!.detail).toContain("holds files other than those tapster checked");
-  expect(gh.commits.some((c) => c.includes("published"))).toBe(false);
-  expect(parseState(gh.state).packages.aims?.[0]?.status).toBe("publishing");
+  expect(gh.commits).toEqual([]);
+  expect(gh.state).toBeNull();
+  expect(gh.checkpoint).toContain("publishing");
 });
 
 test("render counts a publishing release as published only if it holds exactly the recorded files", async () => {
@@ -437,7 +458,8 @@ test("a shared release resumes after a partial swap and publishes exactly the fi
   expect(rowsForTests().map((r) => `${r.item} ${r.result}`)).toEqual(["aims v0.8.0 failed", "aims-usage v0.8.0 failed"]);
   expect(gh.assets.some((a) => a.name === APP_ARCHIVE)).toBe(true);
   const staged = sha256(gh.byName("tapster-staging--checksums.txt")!);
-  expect(parseState(gh.state).packages.aims?.[0]).toMatchObject({ checksums: staged, status: "publishing" });
+  expect(gh.state).toBeNull();
+  expect(gh.checkpoint).toContain(staged);
   resetReportForTests();
   gh.failAt = null;
   gh.log = [];
@@ -527,4 +549,67 @@ test("clearing a package's note clears stale notes with it, and the notes of all
   expect(noteIn(usage)).toBe("tapster will not publish this draft: aims-usage: usage reason");
   expect(noteIn(withNote("notes", "x"))).toBe("tapster will not publish this draft: x");
   expect(noteIn("notes")).toBeNull();
+});
+
+test.each([false, true])("public casks commit together only under the checked configuration (changed: %s)", async (changed) => {
+  const gh = draft(true);
+  gh.getRepo = async () => ({ id: 1, private: false, description: "Track usage", html_url: "https://github.com/o/aims", default_branch: "main" });
+  await manifest(gh, "sparkled");
+  if (changed) gh.config = hubYaml(AIMS);
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(null)) as unknown as typeof fetch;
+    await publish(shared, gh);
+  } finally {
+    globalThis.fetch = original;
+  }
+  if (changed) {
+    expect(gh.commits).toEqual([]);
+    expect(gh.checkpoint).toBeTruthy();
+    expect(rowsForTests()[0]?.detail).toContain("configuration changed");
+    return;
+  }
+  expect(gh.written).toEqual([".tapster/state.json", "Casks/aims.rb", "Casks/aims-usage.rb"]);
+  expect(gh.commits).toHaveLength(1);
+  expect(gh.checkpoint).toBeNull();
+});
+
+test("retry after GitHub published and main failed only finalizes the hub", async () => {
+  const gh = draft(false);
+  await manifest(gh, null);
+  gh.failAt = "main";
+  await publish(alone, gh);
+  expect(gh.draft).toBe(false);
+  expect(gh.state).toBeNull();
+  expect(gh.checkpoint).toBeTruthy();
+  const api = gh as unknown as GitHub;
+  const hub = "o/homebrew-tap";
+  const pending = await pendingIds(api, hub);
+  expect([...pending]).toEqual([7]);
+  const { recover } = await pendingWork(api, hub, "test-app-private-key", emptyState(), pending, alone.packages[0]!, [gh.release()]);
+  expect(recover).toEqual([work("aims", gh.tag, true)]);
+  gh.log = [];
+  gh.failAt = null;
+  await resuming(["aims"]);
+  await publish(alone, gh);
+  expect(gh.commits).toEqual(["aims v0.8.0"]);
+  expect(gh.checkpoint).toBeNull();
+  expect(gh.log).toEqual([]);
+  expect((await pendingWork(api, hub, "test-app-private-key", parseState(gh.state), pending, alone.packages[0]!, [gh.release()])).recover).toEqual([]);
+});
+
+test("a modified checkpoint cannot authorize asset changes or publication", async () => {
+  const gh = draft(false);
+  await manifest(gh, null);
+  gh.failAt = `rename ${CLI_DARWIN}`;
+  await publish(alone, gh);
+  gh.checkpoint = gh.checkpoint!.replace("aims", "other");
+  gh.log = [];
+  gh.failAt = null;
+  resetReportForTests();
+  await resuming(["aims"]);
+  await publish(alone, gh);
+  expect(rowsForTests()[0]?.detail).toContain("cannot authenticate");
+  expect(gh.log).toEqual([]);
+  expect(gh.state).toBeNull();
 });

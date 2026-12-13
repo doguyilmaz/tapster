@@ -2,11 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
-import { type AutoOptions, type CommitChange, MAX_RELEASE_COMMITS, autoDecision } from "../release";
+import { AutoReleaseError, analyzeRelease } from "./analysis";
 import { TAG, compareSemver, parseTag } from "../semver";
 import { skipMarker } from "../web/status";
-
-class AutoReleaseError extends Error {}
 
 const shaPattern = /^[0-9a-f]{40,64}$/;
 const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { encoding: "utf8", timeout: 30_000, maxBuffer: 16 << 20, stdio: ["ignore", "pipe", "pipe"] });
@@ -42,47 +40,6 @@ function context() {
   return { branch, bump } as const;
 }
 
-// Only literal repository paths are accepted. Read the committed blob, never a
-// checked-out symlink, and never interpolate repository text into the run log.
-function minorPaths(sha: string): string[] {
-  const path = ".github/tapster-release.json";
-  const entry = git("ls-tree", "-l", sha, "--", path);
-  if (!entry) return [];
-  const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\s+(\d+)\t/.exec(entry);
-  if (!blob || Number(blob[2]) > 16_384) throw new AutoReleaseError("Use a regular .github/tapster-release.json file up to 16 KiB.");
-  try {
-    const config = JSON.parse(git("cat-file", "blob", blob[1]!));
-    const paths = config.minorPaths;
-    if (Object.keys(config).length === 1 && Array.isArray(paths) && paths.length <= 100 &&
-      paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) &&
-        p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== ".."))) return paths;
-  } catch { /* Do not print JSON or repository content. */ }
-  throw new AutoReleaseError("Expected .github/tapster-release.json with only minorPaths, an array of up to 100 literal paths.");
-}
-
-// One Git walk. A NUL before each hash separates commits even when a commit
-// has no paths. Only Git's first newline is removed from the first pathname.
-function history(range: string): CommitChange[] {
-  const raw = git("log", "--no-notes", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-renames",
-    "--diff-merges=first-parent", "--root", "--name-only", "-z", "--format=tformat:%x00%H%x00%B",
-    `--max-count=${MAX_RELEASE_COMMITS + 1}`, range, "--");
-  if (!raw) return [];
-  const fields = raw.split("\0");
-  const changes: CommitChange[] = [];
-  for (let i = 0; i < fields.length - 1;) {
-    if (fields[i++] !== "" || !shaPattern.test(fields[i++] ?? "") || fields[i] === undefined) throw new AutoReleaseError("Could not read the full commit range.");
-    const message = fields[i++]!;
-    const files: string[] = [];
-    while (fields[i]) {
-      const path = fields[i++]!;
-      files.push(files.length ? path : path.replace(/^\n/, ""));
-    }
-    changes.push({ message, files });
-  }
-  if (changes.length > MAX_RELEASE_COMMITS) throw new AutoReleaseError(`More than ${MAX_RELEASE_COMMITS} commits need analysis. Make a manual release first.`);
-  return changes;
-}
-
 async function plan() {
   output({ tag: "" });
   const { bump } = context();
@@ -105,11 +62,8 @@ async function plan() {
       throw error;
     }
   }
-  const changes = history(highest ? `refs/tags/${highest}..${sha}` : sha);
-  const netFiles = highest ? git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", `refs/tags/${highest}`, sha).split("\0").filter(Boolean) : git("ls-tree", "-r", "--name-only", "-z", sha).split("\0").filter(Boolean);
-  const options: AutoOptions = { bump, minorPaths: minorPaths(sha) };
-  const decision = autoDecision(changes, highest, netFiles, options);
-  console.log(`Analyzed ${changes.length} commits and ${netFiles.length} changed paths.`);
+  const { decision, commits, paths } = await analyzeRelease(git, sha, highest, highest ? `refs/tags/${highest}` : null, bump);
+  console.log(`Analyzed ${commits} commits and ${paths} changed paths.`);
   console.log(decision.reason);
   if (decision.blocked) throw new AutoReleaseError("Automatic release needs a manual version decision.");
   if (!decision.tag) return;
