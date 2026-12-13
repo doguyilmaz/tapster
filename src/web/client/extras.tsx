@@ -425,7 +425,7 @@ function Linux({ h }: { h: HubView }) {
       say("ok", `Stored the Linux signing key in the hub and in your ${res.keychain ? "login keychain" : "keyring"}.`);
     });
   return (
-    <section class="stack tight">
+    <section class="stack tight" id="linux">
       <div class="spread">
         <h3 class="section-title">apt and dnf repositories</h3>
         <Badge tone={l.stored ? "ok" : l.wanted ? "warn" : undefined}>{l.stored ? "Key stored" : l.wanted ? "Key missing" : "Off"}</Badge>
@@ -723,12 +723,23 @@ export function Extras({ h }: { h: HubView }) {
   const missing = h.extras.sparkle.filter((s) => !s.stored);
   const keyLabel = h.extras.sparkle.some((s) => s.label === sparkleLabel) ? sparkleLabel : missing[0]?.label ?? h.extras.sparkle[0]?.label ?? null;
   return (
-    <div class="panel">
-      <Head title="Optional extras" lead="The hub works without these. Each one runs from this page; the terminal commands do the same." />
+    <div class="panel extras">
+      <Head title="Optional extras" lead="Choose what to configure for this hub." />
+      <div class="jump" role="group" aria-label="Jump to a setting">
+        {Object.entries({ certificates: "Certificates", doorbell: "Doorbell", linux: "Linux", sparkle: "Sparkle keys" }).map(([id, text]) => (
+          <button type="button" key={id} onClick={() => {
+            const section = document.getElementById(id);
+            if (!section) return;
+            section.tabIndex = -1;
+            section.focus({ preventScroll: true });
+            section.scrollIntoView({ block: "start" });
+          }}>{text}</button>
+        ))}
+      </div>
       <Certificates key={h.name} h={h} />
       <Doorbell key={h.name} h={h} />
       <Linux key={h.name} h={h} />
-      <section class="stack tight">
+      <section class="stack tight" id="sparkle">
           <div class="spread">
             <h3 class="section-title">Sparkle keys</h3>
             <Badge tone={missing.length ? "warn" : "ok"}>{missing.length ? `${missing.length} missing` : h.extras.sparkle.length ? "All stored" : "Not configured"}</Badge>

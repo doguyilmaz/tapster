@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppStart, FilesView, HubView, InstallView, Problem as ProblemView } from "../contract";
 import { post } from "./api";
-import { type Stop, type StopId, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
+import { type Stop, type StopId, capFirst, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
 import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
 import { clonePaths, targetOf } from "./projects";
@@ -533,14 +533,14 @@ function Projects({ h }: { h: HubView }) {
   const local = clonePaths(clones.value?.hub === h.name ? clones.value.scan.projects : []);
   return (
     <div class="panel">
-      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="tapster finds the projects cloned on this computer and adds them to the hub: it prepares the release workflow, protects the repository and proposes the hub entry. Open a project to see where it stands." />
+      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="Open a project to review its release workflow, permissions and publishing status. Add another from a local clone." />
       <Problem problem={statusError.value} />
       {list === null && h.packages.length > 0 && !statusError.value && (
         <p class="row muted" role="status">
           <Spinner /> Reading where your projects stand
         </p>
       )}
-      {list !== null && list.length > 0 && <StatusRows list={list} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} />}
+      {list !== null && list.length > 0 && <div inert={!!statusError.value}><StatusRows list={list} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} /></div>}
       {open && <ProjectSheet key={open.repo} target={open} hubName={h.name} onClose={() => setOpen(null)} />}
       {h.invalid.length > 0 && (
         <Note tone="warn" title="The hub leaves these entries out">
@@ -554,7 +554,7 @@ function Projects({ h }: { h: HubView }) {
         </Note>
       )}
       <div class="row">
-        <button type="button" class="btn primary" onClick={() => go("/projects")}>
+        <button type="button" class="btn primary" onClick={() => go("/projects?add")}>
           {h.packages.length ? "Add more projects" : "Find my projects"}
           <Icon name="arrow" />
         </button>
@@ -594,6 +594,14 @@ export function Setup() {
     return asked;
   });
   const panelRef = useRef<HTMLDivElement>(null);
+  const routeRef = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const rail = routeRef.current;
+    const active = rail?.querySelector<HTMLElement>(".open");
+    if (!rail || !active || rail.scrollWidth <= rail.clientWidth) return;
+    const offset = active.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    if (offset < 0 || offset + active.offsetWidth > rail.clientWidth) rail.scrollLeft += offset - (rail.clientWidth - active.offsetWidth) / 2;
+  });
   const kept = useRef<StopId | null>(null);
   void macChoice.value;
   const ready = Boolean(h && h.name === hubName.value);
@@ -639,7 +647,9 @@ export function Setup() {
   const next = list.find((s) => s.state === "now" || s.state === "attention");
   const pick = (id: StopId | "extras") => {
     setOpen(id);
-    if (window.matchMedia("(max-width: 900px)").matches) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (window.matchMedia("(max-width: 900px)").matches) {
+      requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" }));
+    }
   };
   const gate = (what: string, el: preact.JSX.Element) => (h.protect.environment ? el : <ProtectFirst h={h} what={what} onGo={() => pick("protect")} />);
   const panel: Record<StopId | "extras", preact.JSX.Element> = {
@@ -672,13 +682,14 @@ export function Setup() {
       {!next && <Ready h={h} />}
       {h.empty && <Note tone="info" title={`${h.name} has no commits yet`}>tapster gives it a first commit when it writes the hub files.</Note>}
       <div class="setup">
-        <ol class="route" aria-label="Setup steps">
+        <ol class="route" aria-label="Setup steps" ref={routeRef}>
           {list.map((s, i) => (
             <li key={s.id} class={`${s.state}${s.id === current ? " open" : ""}`}>
               <button type="button" onClick={() => pick(s.id)} aria-current={s.id === current ? "step" : undefined} aria-label={`${s.name}: ${s.status.join(". ")}${s.state === "now" ? ". Next" : s.state === "attention" ? ". Needs you" : ""}`}>
                 <Dot stop={s} index={i} />
                 <span>
                   <span class="stop-name">{s.name}</span>
+                  <span class="compact">{s.state === "attention" ? "Needs you" : s.state === "now" ? "Next" : capFirst(s.state)}</span>
                   {s.status.map((line) => (
                     <span class="stop-state" key={line}>
                       {line}
@@ -689,12 +700,13 @@ export function Setup() {
             </li>
           ))}
           <li class={`extra${extras.attention ? " attention" : ""}${current === "extras" ? " open" : ""}`}>
-            <button type="button" onClick={() => pick("extras")} aria-current={current === "extras" ? "step" : undefined} aria-label={extras.attention ? `Optional extras: ${extras.status}. Needs you` : undefined}>
+            <button type="button" onClick={() => pick("extras")} aria-current={current === "extras" ? "step" : undefined} aria-label={`Optional extras: ${extras.status}${extras.attention ? ". Needs you" : ""}`}>
               <span class="dot">
                 <Icon name={extras.attention ? "alert" : "plus"} />
               </span>
               <span>
                 <span class="stop-name">Optional extras</span>
+                <span class="compact">{extras.attention ? "Needs you" : "Optional"}</span>
                 <span class="stop-state">{extras.status}</span>
               </span>
             </button>

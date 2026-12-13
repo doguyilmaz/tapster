@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { HealthView, Problem as ProblemView } from "../contract";
 import { get, post } from "./api";
 import { go, hub, loadHub, openStop, problemOf, say } from "./state";
@@ -83,30 +83,54 @@ export function Health() {
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  const timer = useRef<number>();
   const load = async () => {
     if (!h) return;
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
     setLoading(true);
     setProblem(null);
     try {
-      setView(await get<HealthView>(`/api/hub/health?hub=${encodeURIComponent(h.name)}`));
+      const result = await get<HealthView>(`/api/hub/health?hub=${encodeURIComponent(h.name)}`, request.signal);
+      if (!request.signal.aborted) setView(result);
     } catch (e) {
-      setProblem(problemOf(e));
+      if (!request.signal.aborted) setProblem(problemOf(e));
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   };
   useEffect(() => {
     void load();
+    return () => {
+      pending.current?.abort();
+      clearTimeout(timer.current);
+    };
   }, [h?.name]);
   if (!h) return null;
   const bad = view?.checks.filter((c) => !c.ok) ?? [];
   const good = view?.checks.filter((c) => c.ok) ?? [];
+  const check = (c: HealthView["checks"][number]) => (
+    <div class="item check-row" key={c.name}>
+      <span class={c.ok ? "ok" : "bad"}>
+        <Icon name={c.ok ? "check" : "alert"} label={c.ok ? "ok" : "needs a fix"} />
+      </span>
+      <div class="stack tight" style="gap: 0.2rem">
+        <span style="font-weight: 550">{capFirst(c.name)}</span>
+        {!c.ok && <span class="muted small">{c.fix}</span>}
+        {!c.ok && <FixButton name={c.name} fix={c.fix} hub={h.name} onFixed={() => void load()} />}
+        {c.note && <span class="faint small">{capFirst(c.note)}.</span>}
+      </div>
+    </div>
+  );
   const runNow = async () => {
     setStarting(true);
     try {
       const r = await post<{ started: boolean }>("/api/hub/run", { hub: h.name });
       say("ok", r.started ? "The hub run started. It shows up below in a few seconds." : "A hub run is already queued or running. It shows up below.");
-      setTimeout(() => void load(), 4000);
+      clearTimeout(timer.current);
+      if (!pending.current?.signal.aborted) timer.current = window.setTimeout(() => void load(), 4000);
     } catch (e) {
       setProblem(problemOf(e));
     } finally {
@@ -114,14 +138,15 @@ export function Health() {
     }
   };
   return (
-    <div class="stack" style="gap: 1.5rem; max-width: 900px">
+    <div class="stack workspace">
       <div class="spread">
         <div class="stack tight">
-          <p class="eyebrow">Health</p>
-          <h1 class="title">{view ? (bad.length ? `${bad.length} ${bad.length === 1 ? "thing needs" : "things need"} you` : `${h.name} is healthy`) : `Checking ${h.name}`}</h1>
-          <p class="lead">The same checks as tapster doctor, run against the hub as it is on GitHub's main branch.</p>
+          <h1 class="title">Health</h1>
+          <p class="muted small" role="status">
+            {loading ? "Checking the hub on GitHub…" : problem ? "Could not finish the checks" : view && `${good.length} of ${view.checks.length} checks passed on main`}
+          </p>
         </div>
-        <div class="row">
+        <div class="row actions">
           <button type="button" class="btn secondary" onClick={() => void load()} disabled={loading}>
             <Icon name="refresh" spin={loading} />
             Check again
@@ -148,26 +173,17 @@ export function Health() {
           <Spinner /> Running the checks
         </p>
       )}
-      {view && (
-        <div class="card list">
-          {[...bad, ...good].map((c) => (
-            <div class="item" key={c.name} style="grid-template-columns: auto minmax(0, 1fr); align-items: start">
-              <span class={c.ok ? "ok" : "bad"} style={`color: var(--${c.ok ? "green" : "wax"}); padding-top: 0.15rem`}>
-                <Icon name={c.ok ? "check" : "alert"} label={c.ok ? "ok" : "needs a fix"} />
-              </span>
-              <div class="stack tight" style="gap: 0.2rem">
-                <span style="font-weight: 550">{capFirst(c.name)}</span>
-                {!c.ok && <span class="muted small">{c.fix}</span>}
-                {!c.ok && <FixButton name={c.name} fix={c.fix} hub={h.name} onFixed={() => void load()} />}
-                {c.note && <span class="faint small">{capFirst(c.note)}.</span>}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {view?.note && <p class="muted small">{capFirst(view.note.replace(/^note: /, ""))}.</p>}
-      {view && (
-        <section class="stack tight">
+      {view && <div class="health-grid">
+        <section class="stack" aria-labelledby="checks">
+          <h2 class="section-title" id="checks">{bad.length ? `Needs attention (${bad.length})` : "Checks on main"}</h2>
+          {!!bad.length && <div class="card list">{bad.map(check)}</div>}
+          {!!good.length && <details class="card" open={!bad.length}>
+            <summary>Passed checks ({good.length})</summary>
+            <div class="list">{good.map(check)}</div>
+          </details>}
+          {view.note && <p class="muted small">{capFirst(view.note.replace(/^note: /, ""))}.</p>}
+        </section>
+        <section class="stack run-history">
           <h2 class="section-title">Recent hub runs</h2>
           {view.runs.length ? (
             <div class="card list">
@@ -176,7 +192,7 @@ export function Health() {
                 return (
                   <div class="item" key={r.id}>
                     <span class="stack tight" style="gap: 0.1rem">
-                      <span>{r.event === "schedule" ? "On schedule" : r.event === "workflow_dispatch" ? "Started by hand or the doorbell" : r.event}</span>
+                      <span>{r.event === "schedule" ? "On schedule" : r.event === "workflow_dispatch" ? "Manual or doorbell" : r.event.replaceAll("_", " ")}</span>
                       <span class="faint small">{when(r.created)}</span>
                     </span>
                     <span class="row">
@@ -193,7 +209,7 @@ export function Health() {
             <p class="muted">No runs yet. The workflow starts once the hub files are on main.</p>
           )}
         </section>
-      )}
+      </div>}
     </div>
   );
 }

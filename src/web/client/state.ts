@@ -27,6 +27,7 @@ export const remember = (key: string, value: string | null) => {
 export const recall = saved;
 
 export const path = signal(location.pathname);
+export const addingProject = signal(location.pathname === "/projects" && location.search === "?add");
 export const session = signal<SessionView | null>(null);
 export const account = signal<AccountView | null>(null);
 export const accountError = signal<Problem | null>(null);
@@ -79,11 +80,13 @@ export function go(to: string, replace = false): void {
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
   path.value = location.pathname;
+  addingProject.value = to === "/projects?add";
   window.scrollTo({ top: 0 });
 }
 
 addEventListener("popstate", () => {
   path.value = location.pathname;
+  addingProject.value = location.pathname === "/projects" && location.search === "?add";
 });
 
 export function say(tone: "ok" | "error" | "info", text: string): void {

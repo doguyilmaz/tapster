@@ -31,12 +31,12 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
     }
   };
   return (
-    <div class="stack" style="gap: 2rem; max-width: 860px">
+    <div class="stack chooser">
       <div class="hello">
         <div class="stack tight">
           <h1 class="title">Choose your hub</h1>
           <p class="lead">
-            Your hub is your Homebrew tap: a repository whose name starts with <code>homebrew-</code>. tapster turns it into the one place that signs, notarizes and publishes the releases of all your projects.
+            Choose a Homebrew tap to sign and publish your projects. Tapster looks for repositories starting with <code>homebrew-</code>.
           </p>
           {onCancel && (
             <p>
@@ -74,10 +74,8 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
           ))}
         </div>
       </section>
-      <section class="card pad stack" aria-labelledby="new">
-        <h2 id="new" class="section-title">
-          Or create a new tap
-        </h2>
+      <details class="card pad new-hub" open={list?.length === 0}>
+        <summary class="section-title">Create a new tap</summary>
         <form class="stack" onSubmit={create}>
           <div class="field">
             <label for="tap-name">Repository name</label>
@@ -116,7 +114,7 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
             {!valid && <span class="muted small">The name must start with homebrew-.</span>}
           </div>
         </form>
-      </section>
+      </details>
     </div>
   );
 }

@@ -43,28 +43,44 @@ function UpdateBadges({ s }: { s: ProjectStatus }) {
 
 export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectStatus[]; paths: Map<string, string>; onOpen: (s: ProjectStatus) => void; onSettings?: (s: ProjectStatus) => void }) {
   return (
-    <div class="card list">
+    <div class="card list releases">
+      <div class="columns" aria-hidden="true"><span>Repository</span><span>Release</span><span>Status</span></div>
       {list.map((s) => {
         const path = paths.get(s.repo.toLowerCase());
-        const updates = projectUpdates(s);
-        const id = `project-updates-${s.name}`;
+        const r = s.release;
+        const title = projectTitle(s);
+        const mode = releaseMode(s);
+        const suggested = !r.draft && r.suggest ? bumps(r.highest)[r.suggest.kind] : null;
+        const settings = path ? `Release settings for ${title}` : "Add this project’s clone folder in Projects to edit release settings";
         return (
           <div class="item project-item" key={`${s.repo} ${s.name}`}>
-            <button type="button" class="link" onClick={() => onOpen(s)} aria-describedby={updates.length ? id : undefined}>
+            <button type="button" class="link" onClick={() => onOpen(s)}>
               <span class="project-name">
-                {updates.length > 0 && <span class="project-change-dot" aria-hidden="true" />}
-                <span class="name">{projectTitle(s)}</span>
+                <span class={`kind ${s.kind}`} title={KIND[s.kind]}><Icon name={s.kind === "app" ? "screen" : s.kind === "go" ? "terminal" : "package"} /></span>
+                <span class="identity">
+                  <span class="name">{title}</span>
+                  <span class="path" title={path ? tilde(path) : undefined}>{path ? tilde(path) : "No local clone"}</span>
+                </span>
               </span>
-              {s.release.decision && !s.release.suggest && !s.release.draft && <span class="small muted">{s.release.decision}</span>}
-              <span class="path">{s.release.latest?.tag ?? "No published version"} · {path ? tilde(path) : "No local clone"}</span>
-              {s.release.suggest && !s.release.draft && <span class="small muted">{s.release.estimate ? "Commit message estimate" : "Suggested"} {bumps(s.release.highest)[s.release.suggest.kind]} · {s.release.suggest.reason}</span>}
+              <span class="version">
+                <span class={r.latest ? "mono" : "muted small"}>{r.latest?.tag ?? "Not published"}</span>
+                {mode && <span class="path" title={mode.detail}>{mode.label}</span>}
+              </span>
+              <span class="project-meta">
+                <StatusBadge s={s} />
+                {projectUpdates(s).map((update) => (
+                  <span key={update.id} class="delta" title={update.detail}>
+                    <span class="project-change-dot" aria-hidden="true" />
+                    {update.label}
+                    {update.id === "commits" && suggested && <span title={r.suggest!.reason}>{r.estimate ? "Est." : "Next"} {suggested}</span>}
+                  </span>
+                ))}
+                {r.decision && !suggested && !r.draft && <span class="small muted">{r.decision}</span>}
+              </span>
             </button>
-            <span class="row project-meta" id={id}>
-              <ReleaseModeBadge s={s} />
-              <UpdateBadges s={s} />
-              <StatusBadge s={s} />
-              {onSettings && <button type="button" class="btn secondary small" onClick={() => onSettings(s)} disabled={!path} title={path ? undefined : "Add this project’s clone folder in Projects to edit release settings"} aria-label={`Release settings for ${projectTitle(s)}`}>Release settings</button>}
-            </span>
+            {onSettings && <button type="button" class="settings" onClick={() => onSettings(s)} disabled={!path} title={settings} aria-label={`Release settings for ${title}`}>
+              <Icon name="sliders" /><span class="sr">Release settings</span>
+            </button>}
           </div>
         );
       })}

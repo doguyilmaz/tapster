@@ -1,7 +1,7 @@
 import { post } from "./api";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
-import { clones, hub, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, session, statusError, statuses, tilde } from "./state";
+import { addingProject, clones, go, hub, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, session, statusError, statuses, tilde } from "./state";
 import { type SheetTarget, ProjectSheet } from "./sheet";
 import { KIND, StatusRows } from "./status";
 import { projectNext, projectUpdates } from "../status";
@@ -37,13 +37,65 @@ export function targetOf(s: ProjectStatus, local: Map<string, LocalProject>, set
   return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], details: c?.details, listed: true, settings };
 }
 
+const filters = ["All", "Needs attention", "In progress", "Up to date"];
+
+function byStatus(listed: ProjectStatus[]) {
+  const groups: ProjectStatus[][] = [[], [], []];
+  for (const s of listed) {
+    const step = projectNext(s);
+    const attention = s.unreadable || s.release.unavailable || s.release.unverified || s.release.failure || s.release.draft?.note || projectUpdates(s).some((u) => u.id === "config");
+    const rank = attention || step?.state === "attention" || s.app.reaches === false || !s.protection.ok && !s.protection.off
+      ? 0 : s.paused || step || projectUpdates(s).length ? 1 : 2;
+    groups[rank]!.push(s);
+  }
+  return [groups.flat(), ...groups];
+}
+
+function Directory({ list, local, open }: { list: ProjectStatus[]; local: Map<string, LocalProject>; open: (target: SheetTarget) => void }) {
+  const [filter, setFilter] = useState(0);
+  const [query, setQuery] = useState("");
+  const groups = useMemo(() => byStatus(list), [list]);
+  const paths = useMemo(() => new Map([...local].map(([key, p]) => [key, p.path])), [local]);
+  const term = query.trim().toLowerCase();
+  const matches = groups[filter]!.filter((s) => !term || s.repo.toLowerCase().includes(term) || s.name.toLowerCase().includes(term));
+  return (
+    <section id="in-hub" aria-label="Projects in the hub" class="directory">
+      <div class="tools">
+        <div class="filters" role="group" aria-label="Filter by status">
+          {filters.map((label, i) => (
+            <button type="button" key={label} aria-pressed={filter === i} onClick={() => setFilter(i)}>
+              {label} <span>{groups[i]!.length}</span>
+            </button>
+          ))}
+        </div>
+        <label class="search">
+          <Icon name="search" />
+          <input type="search" aria-label="Find a project" placeholder="Find a project" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
+        </label>
+      </div>
+      <span class="sr" role="status">{matches.length} of {list.length} packages shown</span>
+      {matches.length ? (
+        <div inert={!!statusError.value}>
+          <StatusRows list={matches} paths={paths} onOpen={(s) => open(targetOf(s, local))} onSettings={(s) => open(targetOf(s, local, true))} />
+        </div>
+      ) : (
+        <div class="empty">
+          <Icon name="search" />
+          <strong>No matching projects</strong>
+          <button class="btn secondary small" onClick={() => { setFilter(0); setQuery(""); }}>Clear filters</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function Projects() {
   const h = hub.value;
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [roots, setRoots] = useState<string[]>(savedRoots());
   const [folder, setFolder] = useState("");
   const [picking, setPicking] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const adding = addingProject.value;
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<SheetTarget | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -89,14 +141,6 @@ export function Projects() {
   const scan = clones.value?.hub === h.name ? clones.value.scan : null;
   const listed = statuses.value?.hub === h.name ? statuses.value.list : null;
   const showAdd = adding || listed?.length === 0;
-  const groups = ["Needs attention", "In progress", "Up to date"].map((title) => ({ title, items: [] as ProjectStatus[] }));
-  for (const s of listed ?? []) {
-    const step = projectNext(s);
-    const attention = s.unreadable || s.release.unavailable || s.release.unverified || s.release.failure || s.release.draft?.note || projectUpdates(s).some((u) => u.id === "config");
-    const rank = attention || step?.state === "attention" || s.app.reaches === false || !s.protection.ok && !s.protection.off
-      ? 0 : s.paused || step || projectUpdates(s).length ? 1 : 2;
-    groups[rank]!.items.push(s);
-  }
   const projects = scan?.projects ?? [];
   const local = clonePaths(projects);
   const known = new Set((listed ?? []).map((s) => s.repo.toLowerCase()));
@@ -106,44 +150,54 @@ export function Projects() {
   const other = projects.filter((p) => !p.kind && !inHub(p));
   const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, details: p.details, listed: inHub(p) });
   return (
-    <div class="stack" style="gap: 1.5rem">
+    <div class="stack workspace">
       <div class="spread">
         <div class="stack tight">
-          <h1 class="title">Projects</h1>
-          <p class="muted small">{listed ? `${listed.length} packages in ${h.name}` : statusError.value ? "Could not refresh projects" : "Checking GitHub…"}{lastChecked.value && ` · Last checked ${new Date(lastChecked.value).toLocaleTimeString()}`}{scanning && listed ? " · Refreshing…" : ""}</p>
+          <h1 class="title">{showAdd ? "Add project" : "Projects"}</h1>
+          <p class="muted small" role="status">
+            {showAdd ? "Choose a local clone to connect to this hub." : scanning || !listed && !statusError.value
+              ? "Checking GitHub…" : statusError.value ? "Could not refresh projects" : lastChecked.value
+                ? `Last checked at ${new Date(lastChecked.value).toLocaleTimeString()}` : "Showing saved projects"}
+          </p>
         </div>
-        <div class="row">
-        {!!listed?.length && <button type="button" class="btn primary" aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? "Close folders" : "Add project"}</button>}
-        <button type="button" class="btn secondary" onClick={() => void run()} disabled={scanning}>
-          <Icon name="refresh" spin={scanning} />
-          Refresh
-        </button></div>
+        <div class="row actions">
+          <button type="button" class="btn secondary" onClick={() => void run()} disabled={scanning}>
+            <Icon name="refresh" spin={scanning} />Refresh
+          </button>
+          {!!listed?.length && <button type="button" class={`btn ${adding ? "secondary" : "primary"}`} onClick={() => go(adding ? "/projects" : "/projects?add", adding)}>
+            <Icon name={adding ? "x" : "plus"} />{adding ? "Close folders" : "Add project"}
+          </button>}
+        </div>
       </div>
-      {showAdd && <form class="row" onSubmit={addFolder}>
+      {showAdd && <form class="row folders" onSubmit={addFolder}>
         <label class="sr" for="folder">
           A folder to look in
         </label>
-        <input id="folder" class="input mono" placeholder="A folder, such as /Users/you/Documents/code" value={folder} onInput={(e) => setFolder((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" />
+        <input id="folder" class="input mono" placeholder="Full folder path" value={folder} onInput={(e) => setFolder((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" />
         {session.value?.platform === "darwin" && <Busy type="button" class="btn secondary" busy={picking} onClick={browse}>Choose folder</Busy>}
         <button class="btn secondary" type="submit" disabled={scanning || !folder.trim()}>
           <Icon name="folder" />
-          Look there too
+          Scan folder
         </button>
       </form>}
       <Problem problem={problem ?? statusError.value} />
-      {scanning && !scan && (
+      {scanning && !scan && showAdd && (
         <p class="row muted" role="status">
           <Spinner /> Looking through your folders
         </p>
       )}
       {listed && statusError.value && <p role="status">Showing the last available projects. Refresh before making changes.</p>}
-      {!showAdd && groups.filter((g) => g.items.length).map((g) => (
-        <section class="stack tight" key={g.title}>
-          <h2 class="section-title">{g.title} ({g.items.length})</h2>
-          <div inert={!!statusError.value}><StatusRows list={g.items} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} /></div>
-        </section>
-      ))}
-      {showAdd && scan && (
+      {showAdd && !listed && !statusError.value && <p class="row muted" role="status"><Spinner /> Checking hub entries</p>}
+      {!showAdd && !listed && !statusError.value && h.packages.length > 0 && (
+        <div class="card list pending" aria-busy="true">
+          {h.packages.map((p) => <div class="item" key={p.name}>
+            <span class="name">{p.repo}{p.name !== p.repo.split("/")[1] && ` · ${p.name}`}</span>
+            <span class="muted small">Checking release</span>
+          </div>)}
+        </div>
+      )}
+      {!showAdd && listed && <Directory list={listed} local={local} open={setOpen} />}
+      {showAdd && scan && !statusError.value && listed && (
         <>
           <section class="stack tight" aria-labelledby="ready">
             <h2 id="ready" class="section-title">
@@ -182,7 +236,7 @@ export function Projects() {
           </p>
         </>
       )}
-      {open && (
+      {open && !statusError.value && (
         <ProjectSheet
           key={`${h.name}:${open.repo}:${open.name}`}
           target={open}
