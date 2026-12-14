@@ -51,6 +51,7 @@ export function sparkleFeed({ pkg, tag, facts, dmg, created, keys }: FeedInput):
   const version = versionOf(tag);
   const feed = renderAppcast({
     title: pkg.app.replace(/\.app$/, ""),
+    bundleIdentifier: pkg.bundle_id,
     version: facts.build,
     shortVersion: facts.version,
     minimumSystemVersion: facts.minimumSystemVersion,

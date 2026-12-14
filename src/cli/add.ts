@@ -320,12 +320,13 @@ export function appEntry(name: string, repo: string, found: FoundApp): string {
   return lines.join("\n");
 }
 
+const APP_RUNNER = "macos-26";
 export type AppBuild = { build: string; appPath: string; runner: string; carry: string[] };
 
 export function appWorkflow(b: AppBuild, pins: Pins): string {
   if (/[\r\n]/.test(b.build)) throw new TapsterError("the build command must be one line", "Wrap several steps in a make target or a script.");
   if (!/^[A-Za-z0-9 ._\/-]+\.app$/.test(b.appPath)) throw new TapsterError(`${b.appPath} is not a path to an .app`, "Pass the path the build writes the app to.");
-  if (!/^macos-[0-9a-z.-]+$/.test(b.runner)) throw new TapsterError(`${b.runner} is not a macOS runner`, "Use a runner like macos-15.");
+  if (!/^macos-[0-9a-z.-]+$/.test(b.runner)) throw new TapsterError(`${b.runner} is not a macOS runner`, `Use a runner like ${APP_RUNNER}.`);
   const carry = b.carry.map((c) => {
     const [from, to] = c.split(":");
     if (!from || !to || !/^[A-Za-z0-9._\/-]+$/.test(from) || !/^[A-Za-z0-9._-]+$/.test(to)) throw new TapsterError(`${c} is not <path>:<asset name>`, "Name each carried file as path:name.");
@@ -437,8 +438,12 @@ export function shareSteps(flow: string, app: string, stem: string): string {
 }
 
 function appNotes(name: string, app: FoundApp): string[] {
-  const notes = ["- the app must set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true and stamp both version keys with the tag"];
+  const notes = [
+    "- set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true",
+    "- set CFBundleShortVersionString to the tag without v and CFBundleVersion to the same version or an increasing positive integer",
+  ];
   if (app.keyStored) notes.push(`- the hub holds the Sparkle key ${sparkleLabel(name)}; put its public key in the app as SUPublicEDKey`);
+  else if (app.publicKey) notes.push(`- keep the existing Sparkle signing key so installed copies accept updates. Store it in the hub with tapster init --sparkle ${sparkleLabel(name)}`);
   else notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${sparkleLabel(name)} (add --new to create one)`);
   return notes;
 }
@@ -460,7 +465,7 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   else {
     const build = app.build ? (app.at ? `cd "${app.at}" && ${app.build}` : app.build) : `echo "Set the build command in ${flow}" && exit 1`;
     const appPath = `${app.at ? `${app.at}/` : ""}${app.appPath ?? `build/${file}.app`}`;
-    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: "macos-15", carry: [] }, pinsJson), opts.force, write));
+    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [] }, pinsJson), opts.force, write));
     notes.push(`  It builds only ${file}.app; add the files of ${others} to it, since every release carries them too`);
     if (!app.build) notes.push("- set the build command in that file; the build must sign the app ad hoc");
     files.push(flow);
@@ -497,7 +502,7 @@ async function prepareRelease(dir: string, repo: string, name: string, opts: Add
     const app = await fill(found, name);
     const build = app.build ?? `echo "Set the build command in .github/workflows/release.yml" && exit 1`;
     const appPath = app.appPath ?? `build/${app.name}.app`;
-    const notes = [await writeTemplate(dir, "release.yml", appWorkflow({ build, appPath, runner: "macos-15", carry: [] }, pinsJson), opts.force, write)];
+    const notes = [await writeTemplate(dir, "release.yml", appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [] }, pinsJson), opts.force, write)];
     if (!app.build || !app.appPath) notes.push("- set the build command and the app path in that file; the build must sign the app ad hoc");
     notes.push(...appNotes(name, app));
     return { kind: "app", entry: appEntry(name, repo, app), reason: null, notes, goreleaser: null, files: [".github/workflows/release.yml"] };

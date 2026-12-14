@@ -1,7 +1,9 @@
+import { BUNDLE_ID } from "./config";
 import { TapsterError } from "./errors";
 
 export type AppcastInput = {
   title: string;
+  bundleIdentifier?: string;
   version: string;
   shortVersion: string;
   minimumSystemVersion: string;
@@ -29,6 +31,7 @@ const VERSION = /^\d+(\.\d+)*$/;
 
 export function renderAppcast(i: AppcastInput): string {
   const title = check(i.title, /^[A-Za-z0-9 ._-]+$/, "title");
+  const binding = i.bundleIdentifier === undefined ? "" : `        <sparkle:bundleIdentifier>${check(i.bundleIdentifier, BUNDLE_ID, "bundle identifier")}</sparkle:bundleIdentifier>\n`;
   const version = check(i.version, VERSION, "version");
   const short = check(i.shortVersion, VERSION, "short version");
   const minimum = check(i.minimumSystemVersion, /^\d+(\.\d+){0,2}$/, "minimum system version");
@@ -39,7 +42,7 @@ export function renderAppcast(i: AppcastInput): string {
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
         <title>${title}</title>
-        <item>
+${binding}        <item>
             <title>${short}</title>
             <pubDate>${rfc822(i.pubDate)}</pubDate>
             <sparkle:version>${version}</sparkle:version>

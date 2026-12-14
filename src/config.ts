@@ -63,6 +63,7 @@ export const APP_MAX = 64;
 export const appName = (name: string) => APP.test(name) && name.length <= APP_MAX;
 const app = z.string().regex(APP).max(APP_MAX);
 export const BUNDLE_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+export const integerBuild = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
 const cliPkg = z
   .object({

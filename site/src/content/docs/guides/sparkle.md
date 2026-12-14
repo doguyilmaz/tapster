@@ -7,7 +7,7 @@ sidebar:
 
 For a Mac app, the project builds the app and signs it ad hoc. The hub does the rest:
 
-1. it checks the app before anything is signed: both version keys must equal the tag;
+1. it checks the app's version and build number before signing it;
 2. it checks that the bundle id, the feed address, the Sparkle key and every nested bundle are what `tapster.yml` says;
 3. it signs every piece of code inside out with identifiers and entitlements it chooses itself;
 4. it builds the DMG without Finder, then signs, notarizes and staples it;
@@ -29,11 +29,20 @@ In the app's `Info.plist`:
 | `SUPublicEDKey` | the public half of the app's Sparkle key |
 | `SURequireSignedFeed` | `true` |
 | `SUVerifyUpdateBeforeExtraction` | `true` |
-| `CFBundleShortVersionString` and `CFBundleVersion` | the tag's version, such as `1.2.3` for `v1.2.3` |
+| `SURequireFeedBundleIdentifier` | optional, set to `true` with Sparkle 2.11.0 or newer to check the feed's bundle ID |
+| `CFBundleShortVersionString` | the tag's version, such as `1.2.3` for `v1.2.3` |
+| `CFBundleVersion` | the same version or an increasing positive integer stored as a string |
 | `LSMinimumSystemVersion` | macOS 11, 12, 13, 14, 15 or 26 |
 
 The app must embed Sparkle 2.9.0 or newer. Apps are released from tags like `v1.2.3`. Prereleases are not published,
 because the feed would never offer them.
+
+tapster includes the app's bundle ID in the signed feed. Sparkle compares `sparkle:version` (the build number)
+and displays `sparkle:shortVersionString` (the tag version). When moving an existing app to the hub, keep
+its signing key and check the last published build. For example, if version `1.2.3` shipped as build `42001`,
+use at least `42002` for `1.2.4`. The hub checks build order against its own release records.
+Update the hub action and local tapster clients together before publishing a separate integer build.
+Older clients cannot read the extra build number in the hub's release records.
 
 An app may share its repository with other packages in `tapster.yml`, such as a command line tool. Each release then
 needs the files of all of them; until it has them, it waits and then fails with a note on the draft. No prerelease of
@@ -76,7 +85,9 @@ bunx @doguyilmaz/tapster add
 ```
 
 tapster finds the app through its `SUFeedURL`, in an XcodeGen `project.yml` or an `Info.plist`. It writes
-`.github/workflows/release.yml`. The build runs `make app` when your `Makefile` has an `app` target. Otherwise
+`.github/workflows/release.yml`. New app workflows use `macos-26`. Set the deployment target in your project.
+The workflow exports `VERSION` without the tag's leading `v`. Set both version keys before signing the app.
+The build runs `make app` when your `Makefile` has an `app` target. Otherwise
 tapster says so. Then set the build command and the app's path in that file yourself. The build must sign the app ad hoc.
 
 The hub entry it proposes looks like this:
@@ -92,6 +103,10 @@ The hub entry it proposes looks like this:
     dmg: { name: "MyApp-{version}.dmg" }
     sparkle: { key: myapp, public_key: "<SUPublicEDKey>" }
 ```
+
+If the existing cask links commands, list their paths relative to the app in `cask.binaries`, for example
+`cask: { binaries: ["Contents/Resources/bin/mytool"] }`. Set `description` if the repository description
+does not meet Homebrew's requirements.
 
 When the app has no public key yet, `tapster add` offers to make its Sparkle key on the spot as in step 1. It puts
 the public key in the entry. If tapster still lacks the bundle id or the public key, the entry holds a placeholder and is

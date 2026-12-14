@@ -294,7 +294,7 @@ test("two packages on one draft both publish, and the release is published once,
   expect(gh.commits).toEqual(["aims v0.8.0\n\nUpdated packages\n- aims\n- aims-usage"]);
   const state = parseState(gh.state);
   expect(state.packages.aims).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published" }]);
-  expect(state.packages["aims-usage"]).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published", app: { macos: "sonoma", identifiers: ["com.o.aims.usage"] } }]);
+  expect(state.packages["aims-usage"]).toEqual([{ tag: "v0.8.0", releaseId: 7, checksums: sha256(sums), status: "published", app: { macos: "sonoma", build: "80", identifiers: ["com.o.aims.usage"] } }]);
 });
 
 test("one package failing leaves the shared release a draft, untouched", async () => {

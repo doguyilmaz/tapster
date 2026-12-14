@@ -23,6 +23,8 @@ test("the appcast matches what generate_appcast writes today", () => {
 });
 
 test.each([
+  ["a bundle id with markup", { bundleIdentifier: "com.example.</channel>" }],
+  ["an empty bundle id", { bundleIdentifier: "" }],
   ["a title with markup", { title: "A<b>&c" }],
   ["a prerelease version", { version: "1.3.1-beta" }],
   ["a short version with letters", { shortVersion: "1.3a" }],

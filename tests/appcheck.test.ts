@@ -81,13 +81,26 @@ test("a well-formed app gives its facts", async () => {
   expect((await appFacts(app({ ...good, SUSignedFeedFailureExpirationInterval: 2_000_000 }), pkg, cfg.packages, "v1.3.1", agree)).version).toBe("1.3.1");
 });
 
+test("a separate integer build survives validation with feed binding enabled", async () => {
+  const dir = app({ ...good, CFBundleVersion: "42001", SURequireFeedBundleIdentifier: true }, {}, "2.11.0");
+  const facts = await appFacts(dir, pkg, cfg.packages, "v1.3.1", agree);
+  expect(facts.build).toBe("42001");
+  expect(facts.version).toBe("1.3.1");
+});
+
+test.each(["", "0", "-2", "0002", "1.3.0", "1.2", "1e4", "4\n", "9007199254740992"])("rejects invalid build %j", async (build) => {
+  await expect(appFacts(app({ ...good, CFBundleVersion: build }), pkg, cfg.packages, "v1.3.1", agree)).rejects.toThrow(/CFBundleVersion/);
+});
+
 test.each([
   ["a short version that differs from the tag", { ...good, CFBundleShortVersionString: "1.3.0" }, {}, /version/],
-  ["a build number that differs from the tag", { ...good, CFBundleVersion: "131" }, {}, /CFBundleVersion/],
+  ["a missing build", { ...good, CFBundleVersion: undefined }, {}, /CFBundleVersion/],
   ["another bundle id", { ...good, CFBundleIdentifier: "com.o.Other" }, {}, /bundle/],
   ["a feed for another repository", { ...good, SUFeedURL: "https://github.com/x/y/releases/latest/download/appcast.xml" }, {}, /SUFeedURL/],
   ["an unpinned public key", { ...good, SUPublicEDKey: `${"C".repeat(43)}=` }, {}, /SUPublicEDKey/],
   ["signed feeds not required", { ...good, SURequireSignedFeed: false }, {}, /SURequireSignedFeed/],
+  ["binding on an older framework", { ...good, SURequireFeedBundleIdentifier: true }, {}, /2\.11\.0/],
+  ["binding stored as text", { ...good, SURequireFeedBundleIdentifier: "YES" }, {}, /SURequireFeedBundleIdentifier/],
   ["verification before extraction off", { ...good, SUVerifyUpdateBeforeExtraction: undefined }, {}, /SUVerifyUpdateBeforeExtraction/],
   ["a short safe-mode interval", { ...good, SUSignedFeedFailureExpirationInterval: 60 }, {}, /SUSignedFeedFailureExpirationInterval/],
   ["a DSA key", { ...good, SUPublicDSAKey: "x" }, {}, /SUPublicDSAKey/],

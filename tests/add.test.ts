@@ -142,7 +142,7 @@ test("the app template builds without write access and only the release job writ
   expect(attest["continue-on-error"]).toBeUndefined();
 });
 
-test("add finds an XcodeGen app with Sparkle and prints its hub entry", () => {
+test("add finds an XcodeGen app with Sparkle and prints its hub entry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "app-"));
   writeFileSync(
     join(dir, "project.yml"),
@@ -164,6 +164,9 @@ targets:
   const found = findApp(dir)!;
   expect(found).toEqual({ name: "Battistics", bundleId: "com.o.Battistics", feed: "appcast-2.xml", publicKey: `${"A".repeat(43)}=`, universal: false, build: "make app", appPath: "dist/Battistics.app" });
   const entry = appEntry("battistics", "o/battistics", found);
+  const notes = (await prepare(dir, "o/battistics", "battistics", addOptions([]))).notes.join("\n");
+  expect(notes).toContain("keep the existing Sparkle signing key");
+  expect(notes).not.toContain("--new");
   expect(entry).toContain("    kind: app\n    app: Battistics.app\n    bundle_id: com.o.Battistics\n");
   expect(entry).toContain('      darwin-arm64: "Battistics-{version}.app.tar.gz"');
   expect(entry).toContain("      feed: appcast-2.xml\n");
@@ -217,6 +220,15 @@ test("a hub without Apple credentials gets a Bun workflow without macOS builds",
   expect(flow).not.toContain("darwin");
   expect(flow).toContain("for t in linux-arm64 linux-x64 windows-x64; do");
   expect(bunWorkflow("tool", "src/cli.ts", pins)).toContain("darwin-arm64 darwin-x64");
+});
+
+test("new Mac apps build on macOS 26 and can keep their own build numbers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "add-"));
+  writeFileSync(join(dir, "project.yml"), "name: Sample\ntargets:\n  Sample:\n    type: application\n    info:\n      properties:\n        SUFeedURL: https://github.com/o/sample/releases/latest/download/appcast.xml\n");
+  const prepared = await prepare(dir, "o/sample", "sample", addOptions([]));
+  const flow = parse(readFileSync(join(dir, ".github/workflows/release.yml"), "utf8"));
+  expect(flow.jobs.build["runs-on"]).toBe("macos-26");
+  expect(prepared.notes.join(" ")).toContain("increasing positive integer");
 });
 
 test("a Mac app is refused before anything changes when the hub has no Apple credentials", async () => {

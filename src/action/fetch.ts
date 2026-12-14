@@ -13,6 +13,7 @@ import { type WorkItem, draftOrigin } from "../plan";
 import { writeTree } from "../extract";
 import { readSecret, requireVar } from "../mask";
 import { failure, warn } from "../report";
+import { STATE_PATH, type State, checkBuildOrder, parseState } from "../state";
 import { type InstallationToken, attestationToken, installationToken } from "../token";
 import { type DarwinArchive, type Fetched, type Manifest, saveManifest, workdir } from "../workdir";
 import { type Context, parseWork } from "./context";
@@ -113,6 +114,7 @@ export async function fetchMode(ctx: Context): Promise<void> {
   const appId = requireVar("TAPSTER_APP_ID");
   const pem = readSecret("TAPSTER_APP_PRIVATE_KEY");
   const manifest: Manifest = { items: [] };
+  let state: State | undefined;
   for (const item of parseWork(core.getInput("work"))) {
     const pkg = ctx.config.packages.find((p) => p.name === item.package);
     if (!pkg) {
@@ -156,6 +158,19 @@ export async function fetchMode(ctx: Context): Promise<void> {
           }
         }
         Object.assign(fetched, await unpackFetched(ctx, pkg, item.tag, dir, release.created_at));
+        if (isApp(pkg) && pkg.sparkle && fetched.app) {
+          state ??= parseState(await readFile(join(ctx.workspace, STATE_PATH), "utf8").catch((e) => {
+            if (e.code === "ENOENT") return null;
+            throw e;
+          }));
+          const build = fetched.app.facts.build;
+          for (const old of state.packages[pkg.name] ?? []) {
+            if (old.app) checkBuildOrder(item.tag, build, old.tag, old.app.build);
+          }
+          for (const other of manifest.items) {
+            if (other.package === pkg.name && other.app) checkBuildOrder(item.tag, build, other.tag, other.app.facts.build);
+          }
+        }
       }
       manifest.items.push(fetched);
     } catch (e) {

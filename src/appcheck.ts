@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, openSync, readSync, readdirSync, stat
 import { basename, dirname, join, relative, sep } from "node:path";
 import { type TarEntry, isMachO } from "./archive";
 import type { ChecksumLine } from "./checksums";
-import { type AppPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, bundleOwners, claimant, isApp, versionOf } from "./config";
+import { type AppPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, bundleOwners, claimant, integerBuild, isApp, versionOf } from "./config";
 import { TapsterError } from "./errors";
 import { bundleIdAllowed } from "./identity";
 import { type PlistValue, parsePlist } from "./plist";
@@ -19,7 +19,6 @@ const MACOS: Record<string, string> = {
   "26": "tahoe",
 };
 const TWENTY_DAYS = 20 * 24 * 60 * 60;
-const SPARKLE_FLOOR = [2, 9, 0];
 const CHECKED = [
   "CFBundleIdentifier",
   "CFBundleShortVersionString",
@@ -143,7 +142,10 @@ export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConf
   const str = (k: string) => (typeof info[k] === "string" ? (info[k] as string) : null);
   if (str("CFBundleIdentifier") !== pkg.bundle_id) throw refuse(`the app's bundle id is ${str("CFBundleIdentifier") ?? "missing"}, not ${pkg.bundle_id}`);
   if (str("CFBundleShortVersionString") !== version) throw refuse(`the app's version is ${str("CFBundleShortVersionString") ?? "missing"}, but the tag says ${version}`);
-  if (str("CFBundleVersion") !== version) throw refuse(`the app's CFBundleVersion is ${str("CFBundleVersion") ?? "missing"}, but the tag says ${version}`, "Stamp CFBundleVersion with the tag version, as today.");
+  const build = str("CFBundleVersion");
+  if (build === null || (build !== version && !integerBuild(build))) {
+    throw refuse("the app's CFBundleVersion is missing or invalid", `Set CFBundleVersion to ${version} or an increasing positive integer.`);
+  }
   const minimum = str("LSMinimumSystemVersion") ?? "";
   const macos = MACOS[minimum.split(".")[0] ?? ""];
   if (!/^\d+(\.\d+){0,2}$/.test(minimum) || !macos) throw refuse(`LSMinimumSystemVersion ${minimum || "is missing"} is not a macOS version tapster knows`);
@@ -160,6 +162,9 @@ export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConf
       throw refuse(`SUPublicEDKey ${publicKey ?? "is missing"} is not the key pinned in tapster.yml`, "Installed copies would reject the update; check sparkle.public_key.");
     }
     if (info.SURequireSignedFeed !== true) throw refuse("SURequireSignedFeed must be true so installed copies accept only the hub's feed");
+    const binding = info.SURequireFeedBundleIdentifier;
+    if (binding !== undefined && typeof binding !== "boolean") throw refuse("SURequireFeedBundleIdentifier must be a boolean");
+    const floor = binding ? [2, 11, 0] : [2, 9, 0];
     if (info.SUVerifyUpdateBeforeExtraction !== true) throw refuse("SUVerifyUpdateBeforeExtraction must be true; Sparkle refuses to start with SURequireSignedFeed alone");
     const interval = info.SUSignedFeedFailureExpirationInterval;
     if (interval !== undefined && (typeof interval !== "number" || interval < TWENTY_DAYS)) {
@@ -170,12 +175,15 @@ export async function appFacts(appDir: string, pkg: AppPackage, all: PackageConf
     if (versions.length === 0) throw refuse("the app has no Sparkle.framework in Contents/Frameworks");
     for (const v of versions) {
       const sv = (await read(join(sparkleVersions, v, "Resources", "Info.plist"))).CFBundleShortVersionString;
-      if (typeof sv !== "string" || !versionAtLeast(sv, SPARKLE_FLOOR)) throw refuse(`the embedded Sparkle is ${String(sv)}, older than 2.9.0, which ignores SURequireSignedFeed`, "Update Sparkle in the project.");
+      if (typeof sv !== "string" || !versionAtLeast(sv, floor)) {
+        const setting = binding ? "SURequireFeedBundleIdentifier" : "SURequireSignedFeed";
+        throw refuse(`${setting} needs Sparkle ${floor.join(".")} or newer, found ${String(sv)}`, "Update Sparkle in the project.");
+      }
     }
   }
   await checkContents(appDir, infoPath, pkg.bundle_id, pkg.cask.binaries ?? [], "cask.binaries", all, reserved, reader);
   if (pkg.dmg.volume_icon && !regular(appDir, pkg.dmg.volume_icon)) throw refuse(`${pkg.dmg.volume_icon}, set as dmg.volume_icon, is not a file in the app`, "Fix dmg.volume_icon in tapster.yml.");
-  return { version, build: version, minimumSystemVersion: minimum, macos, publicKey };
+  return { version, build, minimumSystemVersion: minimum, macos, publicKey };
 }
 
 export async function checkToolApp(appDir: string, app: ToolApp, all: PackageConfig[], readPlist: ReadPlist, reserved: Owner[] = []): Promise<void> {

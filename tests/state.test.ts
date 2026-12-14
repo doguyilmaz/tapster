@@ -1,8 +1,21 @@
 import { expect, test } from "bun:test";
-import { latestPublished, parseState, recordedChecksums, serializeState, upsert } from "../src/state";
+import { checkBuildOrder, latestPublished, parseState, recordedChecksums, serializeState, upsert } from "../src/state";
 import { TapsterError } from "../src/errors";
 
 const sum = "c".repeat(64);
+
+test("build numbers survive publication and must increase in release order", () => {
+  const app = { macos: "sequoia", identifiers: [], build: "999" };
+  const state = upsert(parseState(null), "sample", { tag: "v1.2.3", releaseId: 1, checksums: sum, status: "published", app });
+  const old = latestPublished(parseState(serializeState(state)), "sample")!;
+  expect(old.app?.build).toBe("999");
+  const check = (build: string) => checkBuildOrder("v1.2.4", build, old.tag, old.app?.build);
+  expect(() => check("1000")).not.toThrow();
+  for (const b of ["998", "999", "1.2.4"]) expect(() => check(b)).toThrow(/CFBundleVersion/);
+  expect(() => checkBuildOrder("v1.2.2", "998", old.tag, old.app?.build)).not.toThrow();
+  expect(() => checkBuildOrder("v1.2.4", "1.2.4", old.tag)).not.toThrow();
+  expect(() => checkBuildOrder("v1.2.4", "1", old.tag)).toThrow(/CFBundleVersion/);
+});
 
 test("upsert replaces by release id and keeps the newest first", () => {
   let s = parseState(null);

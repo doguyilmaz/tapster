@@ -126,7 +126,8 @@ and run the project's release workflow again.
 | `... holds ..., a Mach-O file not listed in binaries` | List every macOS executable of the archive under `binaries`. When it sits inside an app, the project's Configuration in tapster setup offers the `app` block read from the app's Info.plist. |
 | `tag ... is not like v1.2.3` | Use tags such as `v1.2.3` or `v1.2.3-rc.1`. |
 | `a release for this tag is already published; delete the draft` | Delete the extra draft. |
-| `the app's version is ..., but the tag says ...` | Stamp both version keys of the app with the tag's version. |
+| `the app's version is ..., but the tag says ...` | Set `CFBundleShortVersionString` to the tag without the leading `v`. |
+| `CFBundleVersion` is invalid or conflicts with a previous build | Use the tag version or an increasing positive integer. Keep the build sequence that installed copies use. |
 | `SUPublicEDKey ... is not the key pinned in tapster.yml` | The app and its entry name different Sparkle keys. Installed copies would reject the update. |
 
 ## Drafts that wait

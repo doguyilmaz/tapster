@@ -118,13 +118,17 @@ test("the DMG is signed with the app's key and the feed with the current key", (
     const { content, signature } = extractFeed(signed);
     const pub = (b64: string) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(b64, "base64")]), format: "der", type: "spki" });
     expect(verify(null, content, pub(current.pub), Buffer.from(signature, "base64"))).toBe(true);
+    const xml = content.toString("utf8");
+    expect(xml.split("<item>")[0]).toContain(`<sparkle:bundleIdentifier>${app.bundle_id}</sparkle:bundleIdentifier>`);
+    expect(xml).toContain(`<sparkle:version>${rotated.build}</sparkle:version>`);
+    expect(xml).toContain(`<sparkle:shortVersionString>${rotated.version}</sparkle:shortVersionString>`);
     const ed = content.toString("utf8").match(/sparkle:edSignature="([^"]+)"/)![1]!;
     expect(verify(null, dmg, pub(signedBy), Buffer.from(ed, "base64"))).toBe(true);
     expect(content.toString("utf8")).toContain('url="https://github.com/o/hafifpix/releases/download/v1.3.1/HafifPix-1.3.1.dmg" length="9"');
     expect(content.toString("utf8")).toContain("<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>");
   };
   check(current.pub, facts);
-  check(next.pub, { ...facts, publicKey: next.pub });
+  check(next.pub, { ...facts, build: "42001", publicKey: next.pub });
 });
 
 test("a Sparkle key that does not belong to the app stops the item", () => {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NAME, TAG, compareSemver, parseTag } from "./config";
+import { NAME, TAG, compareSemver, integerBuild, parseTag, versionOf } from "./config";
 import { TapsterError } from "./errors";
 
 export const STATE_PATH = ".tapster/state.json";
@@ -11,7 +11,11 @@ const entry = z
     releaseId: z.number().int().positive(),
     checksums: z.string().regex(/^[0-9a-f]{64}$/),
     status: z.enum(["publishing", "published"]),
-    app: z.object({ macos: z.string().regex(/^[a-z_]+$/), identifiers: z.array(z.string().regex(/^[A-Za-z0-9.-]+$/)) }).strict().optional(),
+    app: z.object({
+      macos: z.string().regex(/^[a-z_]+$/),
+      identifiers: z.array(z.string().regex(/^[A-Za-z0-9.-]+$/)),
+      build: z.string().refine(integerBuild).optional(),
+    }).strict().optional(),
   })
   .strict();
 const schema = z.object({ version: z.literal(1), packages: z.record(z.string().regex(NAME), z.array(entry)) }).strict();
@@ -47,6 +51,15 @@ export function upsert(s: State, pkg: string, e: StateEntry): State {
 
 export function latestPublished(s: State, pkg: string): StateEntry | undefined {
   return (s.packages[pkg] ?? []).filter((e) => e.status === "published" && parseTag(e.tag)!.pre === null).sort(byNewest)[0];
+}
+
+const buildVersion = (build: string) => parseTag(integerBuild(build) ? `v${build}.0.0` : `v${build}`)!;
+
+export function checkBuildOrder(tag: string, build: string, otherTag: string, otherBuild = versionOf(otherTag)): void {
+  const order = compareSemver(parseTag(tag)!, parseTag(otherTag)!);
+  if (Math.sign(order) !== Math.sign(compareSemver(buildVersion(build), buildVersion(otherBuild)))) {
+    throw new TapsterError(`CFBundleVersion ${build} for ${tag} conflicts with build ${otherBuild} for ${otherTag}`, "Use a higher build number for each newer version so Sparkle can offer the update.");
+  }
 }
 
 export function serializeState(s: State): string {

@@ -126,7 +126,8 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
         files.push(...out.files.filter((f) => f.name !== "checksums.txt"));
         remove.push(...out.remove);
         sums = out.files.find((f) => f.name === "checksums.txt")!.data;
-        apps.set(pkg.name, { macos: work.facts.macos, identifiers: work.identifiers });
+        const { macos, build, version } = work.facts;
+        apps.set(pkg.name, { macos, identifiers: work.identifiers, ...(build === version ? {} : { build }) });
       } else {
         const mtime = Math.floor(Date.parse(release.created_at) / 1000);
         const out = await toolOutputs(item, join(workdir(), pkg.name, tag), mtime);
