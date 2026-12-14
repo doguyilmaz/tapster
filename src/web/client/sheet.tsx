@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AddOptionsView, AddView, CommitResult, DiffView, InspectView, LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
 import { type OneGo, addInOneGo, oneGoRefusal } from "../oneclick";
 import type { ProjectFocus } from "../summary";
@@ -21,14 +21,19 @@ function Frame({ title, sub, onClose, children, focus }: { focus?: ProjectFocus;
   const close = useRef(onClose);
   close.current = onClose;
   useTrap(ref, () => close.current());
-  useEffect(() => {
-    if (!focus || !ref.current) return;
+  useLayoutEffect(() => {
+    if (!ref.current) return;
+    ref.current.scrollTop = 0;
+    if (!focus) return;
     const region = ref.current.querySelector<HTMLElement>(`[data-step="${focus}"]`);
     if (!region) return;
     if (region instanceof HTMLDetailsElement) region.open = true;
     region.tabIndex = -1;
     region.focus({ preventScroll: true });
-    region.scrollIntoView({ block: "start" });
+    if (focus === "config" || focus === "manage" || focus === "failure") {
+      const header = ref.current.querySelector(".sheet-head")!;
+      ref.current.scrollTop = region.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 16;
+    }
   }, [focus]);
   return (
     <>
@@ -39,7 +44,7 @@ function Frame({ title, sub, onClose, children, focus }: { focus?: ProjectFocus;
             <h2 id="sheet-title" class="section-title mono" style="font-size: 1.05rem; overflow-wrap: anywhere">
               {title}
             </h2>
-            <span class="faint small" style="overflow-wrap: anywhere">
+            <span class="faint small" title={typeof sub === "string" ? sub : undefined}>
               {sub}
             </span>
           </div>
@@ -451,6 +456,10 @@ function OtherClones({ path, others, details, onPick }: { path: string; others: 
 }
 
 export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget; hubName: string; onClose: () => void }) {
+  const [only, setOnly] = useState<ProjectStepId | undefined>(() => {
+    const id = target.focus;
+    return id === "config" || id === "manage" || id === "failure" ? undefined : id;
+  });
   const [path, setPath] = useState(target.path);
   const [others, setOthers] = useState(target.others);
   const listed = statuses.value?.hub === hubName ? (statuses.value.list.find((x) => x.repo.toLowerCase() === target.repo.toLowerCase() && (!target.name || x.name === target.name)) ?? null) : null;
@@ -482,12 +491,13 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
       if (id === request.current) setProblem(problemOf(e));
     }
   };
+  const needsClone = !only || only === "setup" || only === "protect" || only === "entry";
   useEffect(() => {
     setInfo(null);
     setProblem(null);
-    if (path) void inspect(path);
+    if (path && needsClone) void inspect(path);
     return () => { request.current++; };
-  }, [path]);
+  }, [path, needsClone]);
   useEffect(() => {
     if (!waiting) return;
     statusOf(target.repo, target.name)
@@ -523,7 +533,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     if (done.done) say("ok", `Added ${target.repo} and merged its hub entry.`);
   };
   const running = run !== null && run.steps.some((x) => x.state === "wait");
-  const addFixes = status !== null && (status.entry.state === "missing" || (!status.protection.ok && !status.protection.off) || (!status.setup.ok && (!info || !info.ready)));
+  const addFixes = needsClone && status !== null && (status.entry.state === "missing" || (!status.protection.ok && !status.protection.off) || (!status.setup.ok && (!info || !info.ready)));
   const fix = (id: ProjectStepId): ComponentChildren => {
     if (!path) return id === "setup" || addFixes ? <span class="muted small">No clone of it turned up on this computer. Add its folder in Projects or run tapster add in a clone.</span> : null;
     if (id !== "setup" || !info) return null;
@@ -547,16 +557,16 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     }
     return <span class="muted small">{info.branch === info.defaultBranch ? `The clone has tapster's files. Push ${info.branch}, then check again.` : `The clone's branch ${info.branch} has tapster's files. Merge it into ${info.defaultBranch} on GitHub.`}</span>;
   };
-  const card = status && <StatusCard s={status} onStatus={setStatus} fix={fix} onSettings={info && !added ? () => setEditing(true) : undefined} />;
+  const card = status && <StatusCard only={only} s={status} onStatus={setStatus} fix={fix} onSettings={!only && info && !added ? () => setEditing(true) : undefined} />;
   return (
-    <Frame focus={target.focus} title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={applying || running ? () => say("info", "Wait for the current step to finish.") : onClose}>
-      {path && !info && !problem && (
+    <Frame focus={editing ? undefined : target.focus} title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={applying || running ? () => say("info", "Wait for the current step to finish.") : onClose}>
+      {path && needsClone && !info && !problem && (!status || editing) && (
         <p class="row muted" role="status">
           <Spinner /> Reading the clone and its repository
         </p>
       )}
       <Problem problem={problem} />
-      {path && others.length > 0 && !added && !running && !applying && <OtherClones details={target.details} path={path} others={others} onPick={pick} />}
+      {!only && path && others.length > 0 && !added && !running && !applying && <OtherClones details={target.details} path={path} others={others} onPick={pick} />}
       {run && <RunSteps run={run} />}
       {waiting ? (
         <p class="row muted" role="status">
@@ -590,7 +600,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
           )}
           {!running && (card ?? <Spinner label="Reading the project's status" />)}
         </>
-      ) : status && (!editing || !info) ? (
+      ) : status && (!editing || (!info && problem)) ? (
         <>
           {card}
           {addFixes && info && (
@@ -603,6 +613,11 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
             </div>
           )}
           {addFixes && !path && <Cmd text="bunx @doguyilmaz/tapster add" />}
+          {needsClone && path && !info && !problem && <p class="row muted small" role="status"><Spinner /> Reading the clone and its repository</p>}
+          {only && <button class="text-link show-all" type="button" onClick={() => {
+            setOnly(undefined);
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(".sheet-head button")?.focus());
+          }}>All project details <Icon name="right" /></button>}
         </>
       ) : (
         info && (

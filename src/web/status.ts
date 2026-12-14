@@ -117,10 +117,16 @@ export function projectUpdates(s: ProjectStatus): { id: string; label: string; d
   return updates;
 }
 
+export function awaitingDraft(r: ProjectStatus["release"]): string | null {
+  if (!r.highest || r.draft || (r.atHead !== r.highest && r.changes?.since !== r.highest)) return null;
+  if (r.latest && compareSemver(parseTag(r.highest)!, parseTag(r.latest.tag)!) <= 0) return null;
+  return r.highest;
+}
+
 export function projectSteps(s: ProjectStatus): ProjectStep[] {
   if (s.unreadable) return [{ id: "setup", state: "attention", label: "GitHub did not show it" }];
   const r = s.release;
-  const tagged = r.highest && (!r.latest || compareSemver(parseTag(r.highest)!, parseTag(r.latest.tag)!) > 0) && (r.atHead === r.highest || r.changes?.since === r.highest);
+  const tagged = awaitingDraft(r);
   const next = r.suggest ? bumps(r.highest)[r.suggest.kind] : r.next;
   const automatic = r.auto === "daily" || r.auto === "push";
   const releaseLabel = automatic ? "Automatic releases enabled" : r.autoTag ? "Check release settings" : `Release ${next}`;

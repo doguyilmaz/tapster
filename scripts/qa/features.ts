@@ -101,8 +101,14 @@ try {
   await page.clickText("aims", ".project-item button");
   await has("Auto · daily"); await has("New commits");
   assert(await page.eval("!document.querySelector('.sheet') && location.search === '?package=aims'"));
+  const reads = "performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname === '/api/projects/inspect').length";
+  const beforeReview = await page.eval<number>(reads);
   await page.click(".inspect");
   await page.waitFor("document.activeElement?.dataset.step === 'app'");
+  assert.equal(await page.eval(reads), beforeReview, "access review does not inspect the clone");
+  assert.equal(await page.eval("document.querySelectorAll('.sheet [data-step]').length"), 1);
+  await page.click(".sheet .show-all");
+  await page.waitFor("document.querySelector('.sheet [data-step=release]')");
   await close();
   check("project selection opens a read-only view and Review access focuses the App step");
   assert(await page.eval("Boolean(document.querySelector('.project-change-dot'))"), "new commits dot");
@@ -143,14 +149,23 @@ try {
   assert.equal(requests.filter((r) => r.endsWith("/scan")).length, 1);
   assert.equal(requests.filter((r) => r.endsWith("/status")).length, 1);
   check("health checks remain available and a refresh reads the project list once");
-  for (const width of [1280, 1024, 900, 768, 390, 320]) {
-    await page.size(width, 900);
-    assert(await page.eval("document.documentElement.scrollWidth <= innerWidth"), `list overflow at ${width}`);
+  for (const [width, height] of [[1490, 774], [1280, 668], [1024, 630], [900, 540], [768, 900], [390, 790], [320, 568]] as const) {
+    await page.size(width, height);
+    assert(await page.eval("document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight"), `page overflow at ${width}×${height}`);
+    assert(await page.eval("document.querySelector('.reading').scrollWidth <= document.querySelector('.reading').clientWidth"), `detail overflow at ${width}`);
+    if (width >= 1280) assert(await page.eval("document.querySelector('.reading').scrollHeight <= document.querySelector('.reading').clientHeight"), `short release summary should fit at ${width}`);
+    if (width > 860) {
+      assert(await page.eval("document.querySelector('.sync').getBoundingClientRect().bottom === innerHeight"), "refresh stays at the bottom of the list");
+      await page.eval("document.querySelector('.reading').scrollTop = 800");
+      assert(await page.eval("document.querySelector('.top').getBoundingClientRect().top === 0 && scrollY === 0"), "scrolling details keeps navigation visible");
+      await page.eval("document.querySelector('.reading').scrollTop = 0");
+    }
     assert(await page.eval("Array.from(document.querySelectorAll('.wiring button, .project-item')).every(e => e.scrollWidth <= e.clientWidth + 1)"), `row overflow at ${width}`);
     await page.shot(join(out, `projects-${width}.png`));
   }
   check("project list fits desktop, 390px and 320px");
   await page.click(".all-projects");
+  assert(await page.eval("document.activeElement?.matches('.select-project[aria-current]') && document.activeElement.textContent.includes('aims')"), "return to the same project in the list");
   await page.shot(join(out, "list-320.png"));
   await page.clickText("remoteonly", ".project-item button");
   await page.clickText("Locate clone");
