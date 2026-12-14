@@ -1,5 +1,5 @@
 import { post } from "./api";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 import type { LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
 import { addingProject, clones, go, hub, hubName, lastChecked, loadClones, loadStatuses, problemOf, saveRoots, savedRoots, selectedPackage, session, statusError, statuses, tilde } from "./state";
 import { type SheetTarget, ProjectSheet } from "./sheet";
@@ -59,7 +59,7 @@ export function Projects() {
       setScanning(false);
     }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!name) return;
     const recent = lastChecked.value && Date.now() - lastChecked.value < 15_000 && !statusError.value;
     if (!recent) void run(roots, false);
@@ -68,7 +68,7 @@ export function Projects() {
   useEffect(() => {
     if (statusError.value) setOpen(null);
   }, [statusError.value]);
-  if (!h) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
+  if (!h && adding) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
   const browse = async () => {
     setPicking(true);
     setProblem(null);
@@ -91,9 +91,10 @@ export function Projects() {
     setFolder("");
     void run(next);
   };
-  const scan = clones.value?.hub === h.name ? clones.value.scan : null;
-  const listed = statuses.value?.hub === h.name ? statuses.value.list : null;
+  const scan = clones.value?.hub === name ? clones.value.scan : null;
+  const listed = statuses.value?.hub === name ? statuses.value.list : null;
   const showAdd = adding || listed?.length === 0;
+  const showDirectory = !showAdd && (listed !== null || !statusError.value);
   const projects = scan?.projects ?? [];
   const local = clonePaths(projects);
   const target = adding ? listed?.find((s) => s.name === selectedPackage.value) : null;
@@ -106,8 +107,8 @@ export function Projects() {
   const other = projects.filter((p) => !p.kind && !inHub(p));
   const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, details: p.details, listed: inHub(p) });
   return (
-    <div class={showAdd ? "stack workspace add" : listed ? "project-page" : "stack workspace"}>
-      {(showAdd || !listed) && <div class="spread">
+    <div class={showAdd ? "stack workspace add" : showDirectory ? "project-page" : "stack workspace"}>
+      {!showDirectory && <div class="spread">
         <div class="stack tight">
           <h1 class="title">{target ? `Locate ${target.name}` : showAdd ? listed?.length === 0 ? "Add your first project" : "Add project" : "Projects"}</h1>
           <p class="muted" role="status">{target ? `Choose the folder containing ${target.repo} to edit its release settings.` : showAdd ? "Choose a local clone to connect to this hub." : statusError.value ? "Could not refresh projects" : "Checking GitHub…"}</p>
@@ -140,16 +141,9 @@ export function Projects() {
       )}
       {listed && statusError.value && <p role="status">Showing the last available projects. Refresh before making changes.</p>}
       {showAdd && !listed && !statusError.value && <p class="row muted" role="status"><Spinner /> Checking hub entries</p>}
-      {!showAdd && !listed && !statusError.value && h.packages.length > 0 && (
-        <div class="card list pending" aria-busy="true">
-          {h.packages.map((p) => <div class="item" key={p.name}>
-            <span class="name">{p.repo}{p.name !== p.repo.split("/")[1] && ` · ${p.name}`}</span>
-            <span class="muted small">Checking release</span>
-          </div>)}
-        </div>
-      )}
-      {!showAdd && listed && <Directory
+      {showDirectory && <Directory
         list={listed}
+        packages={h?.packages ?? []}
         paths={new Map([...local].map(([k, p]) => [k, p.path]))}
         onOpen={(s, focus) => setOpen({ ...targetOf(s, local, focus === "settings"), focus: focus === "settings" ? undefined : focus })}
         refreshing={scanning}
@@ -202,7 +196,7 @@ export function Projects() {
           </p>
         </>
       )}
-      {open && !statusError.value && (
+      {open && h && !statusError.value && (
         <ProjectSheet
           key={`${h.name}:${open.repo}:${open.name}`}
           target={open}
