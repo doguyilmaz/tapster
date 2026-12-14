@@ -366,5 +366,5 @@ jobs:
             "plain-linux":["linux: signed 1 checked package with key", "tapster: failed (gpg exited with"],
             "masked-linux":["linux: signed 1 checked package with key", "tapster: failed (gpg exited with"],
             "plain-api":["opened the hub's health issue #1", "fixture-linux v0.0.9: published", "Casks/fixture-linux.rb: rendered",
-            "fixture-linux v0.0.9: failed (the release was published while tapster worked on it",
+            "fixture-linux v0.0.9: failed (the release is no longer a draft.",
             "returned 500", "returned 404", "returned 422", "network error"]}
