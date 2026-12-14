@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX, RefObject } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
 import type { AppStart, HubView, ProjectStatus, Problem as ProblemView } from "../contract";
 import { DIFF_MARK, capFirst, changedOnly, lineDiff } from "../steps";
 import { get } from "./api";
@@ -435,10 +435,10 @@ const open: RefObject<HTMLElement>[] = [];
 
 // Keeps focus inside a modal dialog, closes it on Escape and gives focus back to where it was. Only the dialog opened last listens.
 export function useTrap(ref: RefObject<HTMLElement>, onClose: () => void): void {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     open.push(ref);
-    ref.current?.querySelector<HTMLElement>("button")?.focus();
+    ref.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
     const keys = (e: KeyboardEvent) => {
       if (open[open.length - 1] !== ref) return;
       if (e.key === "Escape") onClose();
@@ -462,7 +462,7 @@ export function useTrap(ref: RefObject<HTMLElement>, onClose: () => void): void 
     return () => {
       removeEventListener("keydown", keys);
       open.splice(open.indexOf(ref), 1);
-      before?.focus();
+      before?.focus({ preventScroll: true });
     };
   }, []);
 }

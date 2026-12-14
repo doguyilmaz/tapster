@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HubView, ProjectStatus } from "../src/web/contract";
-import { bumps, canRelease, followSteps, highestTag, nextTag, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
+import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
 import { projectSummary } from "../src/web/summary";
 import { stops } from "../src/web/steps";
 
@@ -239,6 +239,14 @@ test("a failed draft takes priority over unfinished setup and can never look pub
   expect(projectSummary(s)).toMatchObject({ title: "Signing failed", detail: failure.reason, group: "attention", focus: "failure" });
   expect(projectSummary({ ...s, unreadable: "Not found" }).title).toBe("Repository unavailable");
   expect(projectSummary({ ...s, release: { ...s.release, unverified: true } }).title).toBe("Release status unverified");
+});
+
+test("tracking keeps the unpublished tag when the branch advances before the draft opens", () => {
+  const release = { ...aims().release, highest: "v0.2.2", atHead: null, changes: { since: "v0.2.2", commits: 2 } };
+  expect(awaitingDraft(release)).toBe("v0.2.2");
+  expect(projectSummary(aims({ release }))).toMatchObject({ group: "active", title: "Tagged v0.2.2" });
+  expect(awaitingDraft({ ...release, latest: { tag: "v0.2.2", url: "release", byHub: true } })).toBeNull();
+  expect(awaitingDraft({ ...release, draft: { tag: "v0.2.2", url: "draft", note: null } })).toBeNull();
 });
 
 test("the project summary distinguishes a held draft, a tagged build and a published version", () => {
