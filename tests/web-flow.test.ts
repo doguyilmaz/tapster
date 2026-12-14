@@ -427,10 +427,18 @@ test("the files step says whether moving the pin changes what runs in the hub", 
   const flow = files.get(".github/workflows/tapster.yml")!;
   files.set(".github/workflows/tapster.yml", flow.replace(/doguyilmaz\/tapster@[0-9a-f]{40} # \S+/g, `doguyilmaz/tapster@${"a".repeat(40)} # v1.0.0`));
   const body = { hub: "octo/homebrew-fresh", every: null, remove: [], readme: false };
+  const impact = async () => (await call("GET", `/api/hub/update-impact?hub=${body.hub}&version=1.7.5`)).data;
+  const start = fake.calls.length;
+  fake.tapsterCompare = { status: "ahead" };
+  expect(await impact()).toEqual({ update: null });
+  expect(fake.calls.slice(start).some((c) => c.endsWith(`/compare/${"a".repeat(40)}...v1.7.5`))).toBe(true);
+  expect(fake.calls.slice(start).every((c) => c.startsWith("GET "))).toBe(true);
   fake.tapsterCompare = { status: "ahead", files: [{ filename: "src/web/client/setup.tsx" }, { filename: "README.md" }] };
+  expect(await impact()).toEqual({ update: "optional" });
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toMatchObject({ from: "v1.0.0", changed: [] });
   fake.tapsterCompare = { status: "ahead", files: [{ filename: "dist/index.js" }, { filename: "src/action/check.ts" }] };
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toMatchObject({ changed: ["dist/index.js"] });
+  expect(await impact()).toEqual({ update: "needed" });
   fake.tapsterCompare = null;
   files.set(".github/workflows/tapster.yml", flow);
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toBeNull();

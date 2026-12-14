@@ -266,7 +266,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
       readme: readme !== null,
       workflow,
       pinned: pinned ? `${pinned[2]} (${pinned[1]!.slice(0, 7)})` : null,
-      update: code ? (code.changed.length ? "needed" : "optional") : null,
+      update: impact(code?.changed ?? null),
       every: flow ? everyFromFlow(flow) : null,
     },
     packages: (parsed?.config.packages ?? []).map((p) => ({ name: p.name, repo: p.repo, kind: isApp(p) ? "app" : p.kind, macos: macosCode(p), certificate: p.certificate ?? null })),
@@ -449,17 +449,27 @@ const filesQuery = z.object({ hub: z.string(), every: z.number().int().nullable(
 const HUB_CODE = /^(dist\/|action\.yml$|templates\/hub\/)/;
 export const hubCodeFiles = (files: string[]) => files.filter((f) => HUB_CODE.test(f));
 
-async function hubCode(gh: GitHub, flow: string | null, target: string | null): Promise<HubCode | null> {
-  const pinned = flow ? PIN.exec(flow) : null;
-  if (!pinned || !target || pinned[1] === target) return null;
+function impact(changed: string[] | null): HubView["files"]["update"] {
+  return changed ? (changed.length ? "needed" : "optional") : null;
+}
+
+async function hubChanges(gh: GitHub, pinned: RegExpExecArray, target: string): Promise<string[] | null> {
   try {
     const cmp = await gh.json<{ status: string; files?: { filename: string }[] }>("GET", `/repos/doguyilmaz/tapster/compare/${pinned[1]}...${target}`);
-    if (cmp.status !== "ahead") return null;
-    const files = (cmp.files ?? []).map((f) => f.filename);
-    return { from: pinned[2]!, to: `v${TAPSTER.version}`, changed: files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files), compare: `https://github.com/doguyilmaz/tapster/compare/${pinned[1]!.slice(0, 12)}...${target.slice(0, 12)}` };
+    if (cmp.status !== "ahead" || !Array.isArray(cmp.files)) return null;
+    const files = cmp.files.map((f) => f.filename);
+    return files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files);
   } catch {
     return null;
   }
+}
+
+async function hubCode(gh: GitHub, flow: string | null, target: string | null): Promise<HubCode | null> {
+  const pinned = flow ? PIN.exec(flow) : null;
+  if (!pinned || !target || pinned[1] === target) return null;
+  const changed = await hubChanges(gh, pinned, target);
+  if (!changed) return null;
+  return { from: pinned[2]!, to: `v${TAPSTER.version}`, changed, compare: `https://github.com/doguyilmaz/tapster/compare/${pinned[1]!.slice(0, 12)}...${target.slice(0, 12)}` };
 }
 
 export async function filePlan(pin: string | null, gh: GitHub, hub: string, every: number | null, remove: string[], readme: boolean, read: (p: string) => Promise<string | null>): Promise<FilesView> {
@@ -631,6 +641,14 @@ export const hubRoutes: Routes = {
     const early = takeWarm<HubView>(c.s, `hub:${asked}`);
     const { gh, hub } = await hubFrom(c, asked);
     return (await early) ?? hubView(c.s, gh, hub);
+  },
+  // Compare the proposed release, not the version currently serving the page.
+  "GET /api/hub/update-impact": async (c) => {
+    const version = z.string().regex(/^\d+\.\d+\.\d+$/).parse(c.url.searchParams.get("version"));
+    const { gh, hub } = await hubFrom(c, c.url.searchParams.get("hub"));
+    const flow = await readHubFile(gh, hub, FLOW, "main");
+    const pinned = flow ? PIN.exec(flow) : null;
+    return { update: pinned ? impact(await hubChanges(gh, pinned, `v${version}`)) : null };
   },
   "POST /api/hub/protect": protect,
   "POST /api/hub/app": appStart,
