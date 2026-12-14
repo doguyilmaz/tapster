@@ -482,6 +482,9 @@ body:has(.sheet, .confirm) { overflow: hidden; }
 /* confirm */
 .confirm-back { position: fixed; inset: 0; background: rgb(10 12 18 / 0.5); z-index: 60; animation: fade 0.15s ease-out; }
 .confirm { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow-y: auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow), 0 30px 60px -20px rgb(0 0 0 / 0.4); padding: 1.25rem 1.4rem; display: grid; gap: 0.9rem; z-index: 61; animation: fade 0.15s ease-out; }
+.confirm:has(.diff) { width: min(960px, calc(100vw - 2rem)); grid-template-columns: minmax(0, 1fr); }
+.confirm .log { grid-template-columns: minmax(0, 1fr); }
+.confirm .diff { white-space: pre-wrap; overflow-wrap: anywhere; }
 .confirm-actions { justify-content: flex-end; }
 /* banners */
 .banner { margin-bottom: 1.25rem; }

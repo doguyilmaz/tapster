@@ -61,12 +61,16 @@ it in. Use Chrome or Edge for the app.
 
 ## Update tapster
 
-When a new release is out, the page says `tapster 1.7.5 is available`. Click **Update**, then confirm. tapster:
+The CLI and web panel update together. When the panel announces a new release, it shows the installed and target
+versions alongside the GitHub workflow version. Choose **Update this Mac only** (or **Update this computer only**)
+to leave GitHub alone. Confirm **Update CLI and panel** to start the local upgrade.
+
+Tapster takes these steps in order.
 
 1. runs the upgrade of your install: `brew update` and `brew upgrade --cask tapster` for Homebrew,
    `bun add -g @doguyilmaz/tapster@<version>` for Bun, `npm install -g @doguyilmaz/tapster@<version>` for npm;
 2. checks that the new `tapster --version` reports that version;
-3. on macOS, checks that the new binary's signature is valid and comes from the Apple Team ID of the running one;
+3. for Homebrew on macOS, checks that the new binary's signature is valid and comes from the Apple Team ID of the running one;
 4. restarts. The page waits for the new version and reloads where you were.
 
 If a check fails, the running version stays. The page shows the reason and the command to run yourself. If the new
@@ -74,7 +78,7 @@ binary was already in place, tapster also turns the service off, so the unchecke
 you update by hand, `tapster service install` turns it on again.
 
 If you upgraded from a terminal, the page detects that a newer version is already installed and offers **Restart
-with …**. It checks the installed binary before restarting and keeps the page's pairing. `tapster upgrade` also
+panel with …**. It checks the installed binary before restarting and keeps the page's pairing. `tapster upgrade` also
 restarts the service after the package manager finishes. Opening `tapster` from a newer installed version
 refreshes an older service before opening its page. The header shows the version serving the interface.
 
@@ -86,12 +90,15 @@ tapster service restart
 
 ## Update the hub
 
-**Update and review hub** verifies the local version after restart and opens a separate review for the hub.
-**Update this Mac only** leaves the hub untouched. If the hub moves after review, inspect the new diff before approving it.
+The hub publishes releases on GitHub using the version pinned in its workflow. Before the local update, the panel
+compares that pin with the proposed release. If the release code is unchanged, the workflow update is optional.
 
-The hub keeps running the tapster version its workflow pins until you move it. After an update the page says
-`The hub runs tapster 1.7.4` and whether the new version changes the code that runs in the hub. **Update the hub** lists
-the files it changes and writes them to `main` in one commit, as the Hub files step does. You confirm first.
+Choose **Update and review hub** to check the workflow again after the new panel starts. If the release code changes,
+the panel opens a separate review. If the comparison fails, use **Review workflow** to inspect the files manually.
+
+Check the repository, branch and file changes. Only **Commit to main** writes to GitHub. Cancel to keep the new
+local version and the existing workflow. Use **Review workflow** to try again without reinstalling. If the hub
+changes during review, Tapster requires a fresh preview before committing.
 
 ## Check on it
 
