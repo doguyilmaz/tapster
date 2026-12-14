@@ -37,7 +37,7 @@ export function concern(item: string, reason: string, fix: string): void {
   warn(`${f.item}: ${f.reason}. ${f.fix}`);
 }
 
-export function failure(item: string, err: unknown): void {
+export function failure(item: string, err: unknown, releaseId?: number): void {
   const e =
     err instanceof TapsterError
       ? err
@@ -47,7 +47,7 @@ export function failure(item: string, err: unknown): void {
         );
   addFinding(item, e.reason, e.fix);
   record({ item, result: "failed", detail: `${e.reason}. ${e.fix}` });
-  core.error(oneLine(scrub(`${item}: ${e.reason}`)));
+  core.error(oneLine(scrub(`${item}: ${e.reason}`)), releaseId ? { title: `tapster draft ${releaseId}` } : {});
 }
 
 export async function writeSummary(): Promise<void> {

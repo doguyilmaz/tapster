@@ -107,7 +107,7 @@ async function appStart(c: Ctx): Promise<AppStart> {
   const state = randomBytes(16).toString("hex");
   for (const [k, p] of c.s.pending) if (Date.now() - p.at > HOLD) c.s.pending.delete(k);
   c.s.pending.set(state, { hub, owner: login, at: Date.now(), kind: "doorbell" });
-  const manifest = doorbellManifest(login, hub, `http://127.0.0.1:${c.s.port}/app/callback`) as { name: string };
+  const manifest = doorbellManifest(login, hub, `http://${c.req.headers.get("host")}/app/callback`) as { name: string };
   return { action: `https://github.com/settings/apps/new?state=${state}`, manifest: JSON.stringify(manifest), permissions: permissionLines(manifest), name: manifest.name };
 }
 

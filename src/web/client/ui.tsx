@@ -74,6 +74,19 @@ const PATHS: Record<string, JSX.Element> = {
   ),
   power: <path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  back: <path d="m10 5-7 7 7 7M3 12h18" />,
+  filter: <path d="M3 6h18M6 12h12m-9 6h6" />,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 6v6l4 2" /></>,
+  tag: <><path d="M3 3h9l9 9-9 9-9-9z" /><circle cx="8" cy="8" r="1.2" /></>,
+  branch: <><circle cx="6" cy="5" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="6" cy="19" r="2.5" /><path d="M6 8v8m12-7c0 6-12 2-12 8" /></>,
+  projects: <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />,
+  pulse: <path d="M2 12h5l3-8 4 16 3-8h5" />,
+  sliders: <><path d="M3 6h4m4 0h10M3 18h10m4 0h4" /><circle cx="9" cy="6" r="2" /><circle cx="15" cy="18" r="2" /></>,
+  search: <><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></>,
+  terminal: <path d="m5 6 6 6-6 6m8 0h6" />,
+  screen: <path d="M3 4h18v13H3zM12 17v3m-4 0h8" />,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></>,
+  moon: <path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z" />,
   circle: <circle cx="12" cy="12" r="9" />,
   git: (
     <>
@@ -430,7 +443,7 @@ export function useTrap(ref: RefObject<HTMLElement>, onClose: () => void): void 
       if (open[open.length - 1] !== ref) return;
       if (e.key === "Escape") onClose();
       if (e.key !== "Tab" || !ref.current) return;
-      const items = [...ref.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex='-1'])")];
+      const items = [...ref.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex='-1'])")].filter((el) => el.getClientRects().length && !el.closest("[inert]"));
       const first = items[0];
       const last = items[items.length - 1];
       if (!first || !last) return;

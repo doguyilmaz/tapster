@@ -1,8 +1,7 @@
-import { analyzeRelease, AutoReleaseError } from "../auto/analysis";
+import { analyzeClones } from "../auto/local";
 import { AUTO_FILE, autoMode } from "../cli/auto";
 import { currentRepo } from "../cli/gh";
 import { tagCommit, tagRefs } from "../cli/hubpr";
-import { readGit } from "../clone";
 import { parseHub, waitingSiblings } from "../config";
 import { noteIn } from "../draftnote";
 import type { GitHub } from "../github";
@@ -22,21 +21,7 @@ async function inspect(local: Local, repo: string, sha: string, highest: string 
   const here = await currentRepo(local.cwd).catch(() => "");
   const clones = here.toLowerCase() === repo.toLowerCase() ? [local.cwd]
     : scanClones(defaultRoots(local.home, local.cwd)).found.filter((f) => f.repo.toLowerCase() === repo.toLowerCase()).map((f) => f.path);
-  for (const path of clones) {
-    const git = async (...args: string[]) => {
-      const r = await readGit(path, ["--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args], { maxOutput: 16 << 20 });
-      if (r.code !== 0) throw new Error("Incomplete history");
-      return r.stdout;
-    };
-    try {
-      if ((await git("rev-parse", "--is-shallow-repository")).trim() !== "false") continue;
-      if (base) await git("merge-base", "--is-ancestor", base, sha);
-      return await analyzeRelease(git, sha, highest, base, bump);
-    } catch (e) {
-      if (e instanceof AutoReleaseError) return { unavailable: e.message };
-    }
-  }
-  return { unavailable: "No complete local history verified for the default branch and highest tag. Check ancestry and sync a full clone before planning." };
+  return analyzeClones(clones, sha, highest, base, bump);
 }
 
 export async function releasePreview(gh: GitHub, hub: string, repo: string, local: Local, bump?: Bump) {
@@ -46,6 +31,7 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   const match = (p: { repo: string | null }) => p.repo?.toLowerCase() === repo.toLowerCase();
   const pkgs = all.filter(match);
   const blockers = (parsed?.invalid.filter(match) ?? []).map(({ reason, fix }) => ({ reason, fix }));
+  if (pkgs.some((p) => p.paused)) blockers.push({ reason: "Publishing is paused.", fix: "Resume the repository in Projects." });
   if (!pkgs.length && !blockers.length) blockers.push({ reason: "Project missing from this hub.", fix: "Propose the entry through tapster setup or tapster add." });
   const branch = (await gh.getRepo(repo)).default_branch;
   const tip = await headOf(gh, repo, branch);

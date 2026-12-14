@@ -97,6 +97,11 @@ export async function sampleHome(fake: FakeHub): Promise<string> {
   await clone("notes", { "README.md": "# notes\n" });
   await clone("website", { "package.json": "{}\n", "package-lock.json": "{}\n" });
   await clone("borrowed", { "go.mod": "module x\n" }, "someone");
+  for (const name of ["aims", "ebb", "hafifpix", "lockstep"]) {
+    const repo = fake.get(`${fake.login}/${name}`)!;
+    repo.files ??= new Map();
+    repo.head = (await git(join(home, "Developer", name), ["rev-parse", "HEAD"])).stdout.trim();
+  }
   return home;
 }
 

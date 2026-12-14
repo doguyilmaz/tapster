@@ -54,15 +54,17 @@ export function Stopped() {
 export function AccountGate() {
   const acc = account.value;
   useEffect(() => {
+    let active = true;
     let wait = 3000;
     let timer = 0;
     const tick = async () => {
       if (!document.hidden) await loadAccount();
+      if (!active) return;
       wait = Math.min(wait * 1.4, 15000);
       timer = window.setTimeout(tick, wait);
     };
     timer = window.setTimeout(tick, wait);
-    return () => clearTimeout(timer);
+    return () => { active = false; clearTimeout(timer); };
   }, []);
   const checking = (
     <p class="row muted small">

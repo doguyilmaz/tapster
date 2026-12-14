@@ -27,6 +27,13 @@ export const remember = (key: string, value: string | null) => {
 export const recall = saved;
 
 export const path = signal(location.pathname);
+const stepFromUrl = () => location.pathname === "/setup" ? new URLSearchParams(location.search).get("step") : null;
+export const openStop = signal(stepFromUrl());
+const extraFromUrl = () => stepFromUrl() === "extras" ? new URLSearchParams(location.search).get("tool") : null;
+export const openExtra = signal(extraFromUrl());
+const packageFromUrl = () => location.pathname === "/projects" ? new URLSearchParams(location.search).get("package") : null;
+export const selectedPackage = signal(packageFromUrl());
+export const addingProject = signal(location.pathname === "/projects" && new URLSearchParams(location.search).has("add"));
 export const session = signal<SessionView | null>(null);
 export const account = signal<AccountView | null>(null);
 export const accountError = signal<Problem | null>(null);
@@ -75,16 +82,30 @@ export function restoreHub(): void {
   hubCached.value = true;
 }
 
+function readRoute(): void {
+  path.value = location.pathname;
+  addingProject.value = location.pathname === "/projects" && new URLSearchParams(location.search).has("add");
+  openStop.value = stepFromUrl();
+  openExtra.value = extraFromUrl();
+  selectedPackage.value = packageFromUrl();
+}
+
 export function go(to: string, replace = false): void {
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
-  path.value = location.pathname;
+  readRoute();
   window.scrollTo({ top: 0 });
 }
 
-addEventListener("popstate", () => {
-  path.value = location.pathname;
-});
+export function pickStep(step: string, tool?: string): void {
+  if (step === openStop.value && (!tool || tool === openExtra.value)) return;
+  const query = new URLSearchParams({ step });
+  if (tool) query.set("tool", tool);
+  history.pushState(null, "", `/setup?${query}`);
+  readRoute();
+}
+
+addEventListener("popstate", readRoute);
 
 export function say(tone: "ok" | "error" | "info", text: string): void {
   toast.value = { tone, text };
@@ -116,12 +137,17 @@ export function chooseHub(name: string | null, load = true): void {
     doorbellResult.value = null;
     dropView();
   }
+  loading = null;
+  hubRequest++;
+  scanRequest++;
+  hubLoading.value = false;
   hubName.value = name;
   remember(HUB_KEY, name);
   hub.value = null;
   if (hubCached.value) settle(null);
   hubError.value = null;
   statuses.value = null;
+  lastChecked.value = null;
   if (statusCached.value) settleStatuses(null);
   statusError.value = null;
   clones.value = null;
@@ -132,6 +158,7 @@ export function chooseHub(name: string | null, load = true): void {
 }
 
 export const statuses = signal<{ hub: string; list: ProjectStatus[] } | null>(null);
+export const lastChecked = signal<number | null>(null);
 export const statusError = signal<Problem | null>(null);
 export const statusCached = signal(false);
 
@@ -163,36 +190,37 @@ function restoreStatuses(name: string): void {
 }
 
 let loading: { hub: string; done: Promise<void> } | null = null;
+let hubRequest = 0;
+let scanRequest = 0;
 
-// The last list paints at once while GitHub is asked again; a failed answer drops it, so nothing stale stays on the page.
-export function loadStatuses(): Promise<void> {
+// The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
+export function loadStatuses(force = false): Promise<void> {
   const name = hubName.value;
   if (!name) return Promise.resolve();
-  if (loading?.hub === name) return loading.done;
+  if (!force && loading?.hub === name) return loading.done;
   restoreStatuses(name);
-  const done = (async () => {
+  const request = { hub: name, done: Promise.resolve() };
+  loading = request;
+  request.done = (async () => {
     try {
       const view = await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}`);
-      if (hubName.value !== name) return;
+      if (loading !== request) return;
       statuses.value = { hub: name, list: view.projects };
       statusError.value = null;
+      lastChecked.value = Date.now();
       saveStatuses(name, view.projects);
       if (statusCached.value) settleStatuses(view.projects);
     } catch (e) {
-      if (hubName.value === name) {
+      if (loading === request) {
         statusError.value = problemOf(e);
-        if (statusCached.value) {
-          statuses.value = null;
-          remember(STATUS_KEY, null);
-          settleStatuses(null);
-        }
+        remember(STATUS_KEY, null);
+        if (statusCached.value) settleStatuses(null);
       }
     } finally {
-      loading = null;
+      if (loading === request) loading = null;
     }
   })();
-  loading = { hub: name, done };
-  return done;
+  return request.done;
 }
 
 // Reads every package of the repository and answers the one named or else the first; each replaces its own row.
@@ -200,14 +228,16 @@ export async function statusOf(repo: string, name?: string): Promise<ProjectStat
   const hub = hubName.value;
   if (!hub) return null;
   const list = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
-  const s = list.find((x) => x.name === name) ?? list[0] ?? null;
+  if (hubName.value !== hub) return null;
+  const s = name ? list.find((x) => x.name === name && x.entry.state !== "missing") ?? null : list[0] ?? null;
   const now = statuses.value;
   const listed = list.filter((x) => x.entry.state !== "missing");
-  if (listed.length && now?.hub === hub) {
+  if (now?.hub === hub) {
     const same = (a: ProjectStatus, b: ProjectStatus) => a.name === b.name && a.repo.toLowerCase() === b.repo.toLowerCase();
-    statuses.value = { hub, list: [...now.list.map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
+    statuses.value = { hub, list: [...now.list.filter((x) => x.repo.toLowerCase() !== repo.toLowerCase() || listed.some((y) => same(x,y))).map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
     if (!statusCached.value) saveStatuses(hub, statuses.value.list);
   }
+  if (name && !s) throw new ApiError({ reason: "This package is no longer listed", fix: "Close the project and refresh the list." }, 0);
   return s;
 }
 
@@ -229,24 +259,26 @@ export const clones = signal<{ hub: string; scan: ScanView } | null>(null);
 export async function loadClones(extra = savedRoots()): Promise<void> {
   const name = hubName.value;
   if (!name) return;
+  const id = ++scanRequest;
   const scan = await post<ScanView>("/api/projects/scan", { hub: name, extra });
-  if (hubName.value === name) clones.value = { hub: name, scan };
+  if (scanRequest === id) clones.value = { hub: name, scan };
 }
 
 export async function loadHub(): Promise<void> {
   const name = hubName.value;
   if (!name) return;
+  const id = ++hubRequest;
   hubLoading.value = true;
   try {
     const view = await get<HubView>(`/api/hub?hub=${encodeURIComponent(name)}`);
-    if (hubName.value === name) {
+    if (hubRequest === id) {
       hub.value = view;
       hubError.value = null;
       saveView(view);
       if (hubCached.value) settle(view);
     }
   } catch (e) {
-    if (hubName.value === name) {
+    if (hubRequest === id) {
       hubError.value = problemOf(e);
       if (hubCached.value) {
         hub.value = null;
@@ -255,7 +287,7 @@ export async function loadHub(): Promise<void> {
       }
     }
   } finally {
-    hubLoading.value = false;
+    if (hubRequest === id) hubLoading.value = false;
   }
 }
 
@@ -271,8 +303,6 @@ export function setMac(name: string, choice: MacChoice): void {
   remember(MAC_KEY(name), choice);
   macChoice.value = { ...macChoice.value, [name]: choice };
 }
-
-export const openStop = signal<string | null>(null);
 
 export const appResult = signal<Answer | null>(null);
 

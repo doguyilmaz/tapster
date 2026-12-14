@@ -222,7 +222,9 @@ test("the update lands through the person's checked merge, and the card then sho
   const shownBefore = { hub: HUB, name: "aims", repo: "octo/aims", entry: pending.entry, sha: pending.head };
   expect(reason(await call("POST", "/api/projects/entry/merge", { ...shownBefore, before: AIMS_APP }))).toBe("the entry of aims on main changed since this page read it");
   expect(reason(await call("POST", "/api/projects/entry/merge", shownBefore))).toBe("the entry of aims on main changed since this page read it");
-  const done = await call("POST", "/api/projects/entry/merge", { ...shownBefore, before: entryText(MAIN, "aims") });
+  const shown = { ...shownBefore, before: entryText(MAIN, "aims") };
+  expect(reason(await call("POST", "/api/projects/entry/merge", shown))).toBe("The signing identity changed");
+  const done = await call("POST", "/api/projects/entry/merge", { ...shown, approveIdentity: true });
   expect(done.data).toEqual({ merged: true, deleted: true });
   expect(hub().files!.get("tapster.yml")).toBe(MAIN.replace(AIMS, `${AIMS_APP.replace(/^/gm, "  ")}\n`));
   expect(await hubCheck()).toEqual([]);

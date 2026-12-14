@@ -62,7 +62,7 @@ let ok: { name: string; repo: string; entry: string; sha: string };
 
 test("adding a project opens the hub entry and the page reads it with the pull request's head commit", async () => {
   const path = join(home, "Developer", "ebb");
-  added = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
+  added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
   expect(added.entry).toContain("  - name: ebb");
   expect(added.head).toBe(fake.branchHead(HUB, "tapster-add-ebb"));
   shown = (await status("octo/ebb")).entry;
@@ -178,7 +178,7 @@ test("the person's merge lands the entry on main, deletes the branch and passes 
   expect(hub().history!.activity[0]).toMatchObject({ actor: "octo", type: "push", after: hub().head });
   expect(await hubCheck()).toEqual([]);
   expect((await status("octo/ebb")).entry).toEqual({ state: "merged", pr: null, proposal: null, blocked: null });
-  expect((await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false })).status).toBe(200);
+  expect((await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false, approval: (await call("POST", "/api/hub/files/preview", { hub: HUB, every: null, remove: [], readme: false })).data.approval })).status).toBe(200);
 });
 
 test("the same merge by anyone else is what the hub's check stops", async () => {
@@ -199,7 +199,7 @@ test("a rebase-only hub gets one plain commit, and a branch GitHub would not del
   fake.track(HUB);
   r.merges = ["rebase"];
   const path = join(home, "Developer", "hafifpix");
-  const pix = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
+  const pix = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
   fake.fetch = async (input, init) => (init?.method === "DELETE" ? new Response(JSON.stringify({ message: "Forbidden" }), { status: 403 }) : real(input, init));
   const done = await merge({ name: "hafifpix", repo: "octo/hafifpix", entry: pix.entry, sha: pix.head });
   restore();

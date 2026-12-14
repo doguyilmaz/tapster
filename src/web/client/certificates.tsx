@@ -69,11 +69,11 @@ export function CertificateAssignment({ h, project, onDone, onCancel }: { h: Hub
       setProposal(null);
     } catch (error) {
       void loadHub();
-      void loadStatuses();
+      void loadStatuses(true);
       throw error;
     }
     await loadHub();
-    void loadStatuses();
+    void loadStatuses(true);
     say("ok", label ? `${project.name} now uses certificate ${label}. Store any missing credentials in Certificates for single apps.` : `${project.name} now uses the hub's default certificate.`);
     onDone?.();
   });

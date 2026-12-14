@@ -57,7 +57,7 @@ test("adding it from the page proposes its own entry and leaves the release work
   const flow = readFileSync(join(aims, ".github/workflows/release.yml"), "utf8");
   const preview = (await call("POST", "/api/projects/preview", { hub: HUB, path: aims, options })).data as unknown as DiffView;
   expect(preview.files).toEqual([]);
-  const added = (await call("POST", "/api/projects/add", { hub: HUB, path: aims, options })).data as unknown as AddView;
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: aims })).data.revision, hub: HUB, path: aims, options })).data as unknown as AddView;
   expect(added.lines.join("\n")).toContain("aims-usage is a new package of octo/aims, beside aims");
   expect(added.files).toEqual([]);
   expect(added.pr).toBe(fake.get(HUB)!.pulls[0]!.html_url);
@@ -66,4 +66,14 @@ test("adding it from the page proposes its own entry and leaves the release work
   const scan = (await call("POST", "/api/projects/scan", { hub: HUB, extra: [] })).data as unknown as ScanView;
   expect(scan.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: true, proposed: null });
   expect(scan.projects.find((p) => p.repo === "octo/aims")?.adds).toBeUndefined();
+
+  for (let refresh = 0; refresh < 2; refresh++) {
+    const start = fake.calls.length;
+    const view = await call("GET", `/api/projects/status?hub=${HUB}`);
+    expect(view.data.projects).toHaveLength(2);
+    const calls = fake.calls.slice(start);
+    for (const path of ["releases", "keys", "actions/secrets", "git/matching-refs/tags/v"]) {
+      expect(calls.filter((c) => c === `GET /repos/octo/aims/${path}`)).toHaveLength(1);
+    }
+  }
 });

@@ -16,11 +16,18 @@ Dependabot cannot open pull requests in that project. `tapster add` warns you wh
 bunx @doguyilmaz/tapster add --allow-dependabot
 ```
 
-The rules then leave branches named `dependabot/...` open. The hub entry gets `protection: dependabot`, so the hub
-accepts that opening only where you wrote it down. If the project is already in the hub, add `protection: dependabot` to its entry in
-`tapster.yml` yourself. Otherwise the hub refuses the project.
+For a new package this requests the branch exception and records `protection: dependabot` in the proposed entry.
+For a repository already using strict protection, first review a hub change covering every package from the repository.
+Choose **Manage publishing and protection** in Projects or open a pull request from the terminal.
 
-Running `tapster add` again later keeps these branches open.
+```sh
+tapster policy example --hub octo/homebrew-tap --allow-dependabot --apply
+```
+
+After merging, run `tapster add --allow-dependabot` in the project clone to apply the exception.
+The presence of a Dependabot file alone never grants an exception. To restore strict coverage, run `tapster add --strict`
+and review the corresponding `tapster policy example --hub octo/homebrew-tap --strict --apply` change.
+Check the result with `tapster doctor` in the hub clone.
 
 :::danger[Careful]
 Those branches are open to anything with write access to the project, the hub's App included. Someone with a stolen

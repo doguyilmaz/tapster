@@ -12,6 +12,7 @@ import { changeText } from "../web/steps";
 import { openPull } from "../web/api/entry";
 import { BUNDLE_ID, NAME, appName } from "../config";
 import { GitHubError, TapsterError } from "../errors";
+import { changedPaths, checkRevision } from "../web/git";
 import { readGit } from "../clone";
 import { run, runPath } from "../run";
 import type { GitHub } from "../github";
@@ -347,21 +348,20 @@ export function appWorkflow(b: AppBuild, pins: Pins): string {
     .replace("__RING__\n", `${ringStep(6)}\n`);
 }
 
-export async function protectProject(gh: GitHub, repo: string, deployKeys = false, dependabot = false): Promise<string> {
+export async function protectProject(gh: GitHub, repo: string, deployKeys = false, dependabot?: boolean): Promise<string> {
   const branch = (await gh.getRepo(repo)).default_branch;
   const done = await createProtection(gh, repo, branch, deployKeys, dependabot);
-  const kept = [done.deployKeys && !deployKeys ? "--auto-tag" : "", done.dependabot && !dependabot ? "--allow-dependabot" : ""].filter(Boolean);
-  const keptNote = kept.length ? ` It keeps what an earlier ${kept.join(" and ")} opened.` : "";
-  if (done.status === "exists") return `- ${repo} is already protected: only an admin can create, move or delete its branches and tags.${keptNote}`;
+  if (done.status !== "unavailable" && (done.dependabot || done.deployKeys)) return `- ${repo} has active rulesets.${done.dependabot ? " Writers can change dependabot/** branches." : ""}${done.deployKeys ? " Deploy keys can push tags." : ""}`;
+  if (done.status === "exists") return `- ${repo} is already protected: only an admin can create, move or delete its branches and tags.`;
   if (done.status === "created") {
-    return `- protected ${repo}: only you can create, move or delete branches and tags; workflows and Apps, the hub's included, cannot. Release tags come from you; GitHub then notes "Bypassed rule violations", which is your admin right at work.${done.dependabot ? " Branches named dependabot/... stay open, so Dependabot can open pull requests; the hub accepts that only with protection: dependabot in its entry." : ""}${keptNote}`;
+    return `- protected ${repo}: only you can create, move or delete branches and tags; workflows and Apps, the hub's included, cannot. Release tags come from you; GitHub then notes "Bypassed rule violations", which is your admin right at work.`;
   }
   return `- GitHub does not enforce rulesets on ${repo} (private repositories need a paid plan for them). A stolen App key could tag code the hub would sign. Make it public or use a paid plan. To accept the risk, set protection: off for this package in the hub's tapster.yml; until then the hub refuses it.`;
 }
 
 // update: what add does with an update of an entry the hub already has. The terminal proposes it; the setup page shows
 // it and leaves the click to the person.
-export type AddOptions = { hub: string | null; force: boolean; workflow: string; autoTag: boolean; auto: AutoMode | null; certificate?: string; dependabot: boolean; update: "propose" | "show" };
+export type AddOptions = { hub: string | null; force: boolean; workflow: string; autoTag: boolean; auto: AutoMode | null; certificate?: string; dependabot: boolean; strict?: boolean; update: "propose" | "show" };
 
 export function addOptions(args: string[]): AddOptions {
   const opts: AddOptions = { hub: null, force: false, workflow: "release.yml", autoTag: false, auto: null, dependabot: false, update: "propose" };
@@ -375,6 +375,7 @@ export function addOptions(args: string[]): AddOptions {
       opts.auto = mode === "push" || mode === "off" ? mode : "daily";
       if (mode === "daily" || mode === "push" || mode === "off") i++;
     }
+    else if (a === "--strict") opts.strict = true;
     else if (a === "--allow-dependabot") opts.dependabot = true;
     else if (a === "--certificate") {
       const label = args[++i];
@@ -385,6 +386,7 @@ export function addOptions(args: string[]): AddOptions {
     else if (a === "--workflow" && args[i + 1] && /^[A-Za-z0-9._-]+\.ya?ml$/.test(args[i + 1]!)) opts.workflow = args[++i]!;
     else throw new TapsterError(`unknown option ${a}`, "Run tapster add --help for the options.");
   }
+  if (opts.strict && opts.dependabot) throw new TapsterError("Conflicting branch policies", "Choose either --strict or --allow-dependabot.");
   if (opts.auto && opts.auto !== "off") opts.autoTag = true;
   if (opts.auto && opts.workflow === "tapster-auto.yml") throw new TapsterError("the release and automatic tagging workflows need different files", "Keep tapster-auto.yml for automatic tagging and name the build workflow with --workflow.");
   return opts;
@@ -655,17 +657,32 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
 
 export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"] };
 
-export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound): Promise<Added> {
+export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, revision?: string): Promise<Added> {
   const { slug } = facts;
-  const { name, existing, sibling } = addTarget(dir, repo, await hubEntries(gh, hub));
+  const entries = await hubEntries(gh, hub);
+  const { name, existing, sibling } = addTarget(dir, repo, entries);
+  const policies = entries.filter((p) => p.repo.toLowerCase() === repo.toLowerCase() && p.state === "merged").map((p) => p.protection);
+  if (opts.dependabot && policies.some((p) => p !== "dependabot")) {
+    throw new TapsterError("The merged hub policy does not allow the Dependabot exception", "Review and merge the Dependabot policy for every package of this repository in Projects first. No rules were changed.");
+  }
+  const preserve = policies.length > 0 && policies.every((p) => p === "dependabot") && !opts.strict && !opts.dependabot;
+  const branchPolicy = preserve ? undefined : opts.dependabot;
   if (existing && opts.certificate) throw new TapsterError(`${name} already has a hub entry`, "Change its signing certificate under Configuration in tapster setup, or edit its hub entry. Release settings do not change an existing entry's certificate.");
   const apple = facts.apple || Boolean(opts.certificate || existing?.certificate);
   const project = await gh.getRepo(repo);
-  const prepared = await prepare(dir, repo, name, opts, apple, undefined, project.default_branch, sibling, existing ? asFound : fill);
+  const writes = new Map<string, string>();
+  const prepared = await prepare(dir, repo, name, opts, apple, async (path, text) => { writes.set(path, text); }, project.default_branch, sibling, existing ? asFound : fill);
+  if (revision) {
+    if (await currentRepo(dir) !== repo) throw new TapsterError("The clone changed", "Inspect the project again.");
+    await checkRevision(gh, dir, repo, revision);
+    const changed = await changedPaths(dir, [...writes.keys()]);
+    if (changed.length) throw new TapsterError("The project files changed", "Review the clone again.");
+  }
+  for (const [path, text] of writes) await writeInside(dir, path, text);
   for (const n of prepared.notes) say(n);
   if (opts.autoTag) say(await setupAutoTag(gh, repo, project.default_branch));
-  say(await protectProject(gh, repo, opts.autoTag, opts.dependabot));
-  if (!opts.dependabot && [".github/dependabot.yml", ".github/dependabot.yaml"].some((f) => existsSync(join(dir, f)))) {
+  say(await protectProject(gh, repo, opts.autoTag, branchPolicy));
+  if (branchPolicy === false && [".github/dependabot.yml", ".github/dependabot.yaml"].some((f) => existsSync(join(dir, f)))) {
     say("- Dependabot cannot open pull requests here now: GitHub does not let personal repositories exempt it from the rules.");
     say("  To keep it, run tapster add --allow-dependabot. Branches named dependabot/... then stay open to anything with write access, the hub's App included, so a stolen App key could run your workflows on its own code there.");
   }
@@ -690,7 +707,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
   let pr = existing?.pr ?? null;
   let head: string | null = null;
   if (entry) {
-    entry = entryExtras(entry, { kind: prepared.kind, workflow: opts.workflow, dependabot: opts.dependabot });
+    entry = entryExtras(entry, { kind: prepared.kind, workflow: opts.workflow, dependabot: opts.dependabot || preserve });
     const cask = goreleaserCask(prepared.original ?? null, { mac: apple, bundleId: (app) => bundleIdIn(dir, app), commands: ((parse(entry) as { binaries?: string[] }[])[0]?.binaries ?? []).map((b) => b.split("/").pop()!) });
     if (cask.lines.length) entry = `${entry}\n${cask.lines.join("\n")}`;
     const own = cask.description && descProblems(cask.description, name).length === 0 ? cask.description : null;
@@ -743,8 +760,11 @@ export async function add(args: string[]): Promise<void> {
   const gh = await userGitHub();
   const { hub, remember } = await resolveHub(dir, opts.hub);
   const facts = await hubFacts(gh, hub);
+  const live = await checkRevision(gh, dir, repo);
+  const dirty = await changedPaths(dir, [`.github/workflows/${opts.workflow}`, AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml"]);
+  if (dirty.length) throw new TapsterError(`Local changes in ${dirty.join(", ")}`, "Commit or stash them before running tapster add.");
   await remember();
-  await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound);
+  await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, live.revision);
   const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup, under Projects.");
   console.log(`\nReview the changes with git diff, then commit and push them.\n${hint}`);
 }

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppStart, FilesView, HubView, InstallView, Problem as ProblemView } from "../contract";
 import { post } from "./api";
-import { type Stop, type StopId, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
+import { type Stop, type StopId, capFirst, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
 import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
 import { clonePaths, targetOf } from "./projects";
 import { type SheetTarget, ProjectSheet } from "./sheet";
-import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
-import { StatusRows } from "./status";
+import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
+import { SetupProjects } from "./directory";
 import { Extras } from "./extras";
 import { confirm } from "./confirm";
 import { Badge, Busy, Cmd, Done, Head, Icon, ManifestForm, Note, Out, Problem, Spinner, useAction, useInstall } from "./ui";
@@ -380,14 +380,20 @@ function Files({ h }: { h: HubView }) {
   const [written, setWritten] = useState(false);
   const others = h.protect.others.map((o) => o.file);
   useEffect(() => {
-    void load(async () => setView(await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove, readme })));
+    let stale = false;
+    setView(null);
+    void load(async () => {
+      const next = await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove, readme });
+      if (!stale) setView(next);
+    });
+    return () => { stale = true; };
   }, [h.name, every, remove.join(","), readme]);
   const changes = view?.files.filter((f) => f.change !== "same") ?? [];
   const write = async () => {
     const n = changes.length;
     if (!(await confirm(`Write ${n === 1 ? "the change" : `the ${n} changes`} to main?`, <p>tapster writes them to {h.name}'s main in one commit.</p>, "Write to main"))) return;
     await run(async () => {
-      const res = await post<{ result: string }>("/api/hub/files", { hub: h.name, every, remove, readme });
+      const res = await post<{ result: string }>("/api/hub/files", { hub: h.name, every, remove, readme, approval: view?.approval });
       setWritten(true);
       await loadHub();
       setView(await post<FilesView>("/api/hub/files/preview", { hub: h.name, every, remove: [], readme: false }));
@@ -520,21 +526,24 @@ function Files({ h }: { h: HubView }) {
 function Projects({ h }: { h: HubView }) {
   const [open, setOpen] = useState<SheetTarget | null>(null);
   useEffect(() => {
-    void loadStatuses();
     if (clones.value?.hub !== h.name) void loadClones().catch(() => undefined);
+    void loadStatuses();
   }, [h.name]);
   const list = statuses.value?.hub === h.name ? statuses.value.list : null;
   const local = clonePaths(clones.value?.hub === h.name ? clones.value.scan.projects : []);
   return (
     <div class="panel">
-      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="tapster finds the projects cloned on this computer and adds them to the hub: it prepares the release workflow, protects the repository and proposes the hub entry. Open a project to see where it stands." />
+      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="Open a project to review its release workflow, permissions and publishing status. Add another from a local clone." />
       <Problem problem={statusError.value} />
       {list === null && h.packages.length > 0 && !statusError.value && (
         <p class="row muted" role="status">
           <Spinner /> Reading where your projects stand
         </p>
       )}
-      {list !== null && list.length > 0 && <StatusRows list={list} paths={new Map([...local].map(([k, p]) => [k, p.path]))} onOpen={(s) => setOpen(targetOf(s, local))} onSettings={(s) => setOpen(targetOf(s, local, true))} />}
+      {list !== null && list.length > 0 && <div inert={!!statusError.value}><SetupProjects list={list} onOpen={(s, focus) => {
+        if (focus === "settings" && !local.has(s.repo.toLowerCase())) go(`/projects?add&package=${encodeURIComponent(s.name)}`);
+        else setOpen(targetOf(s, local, focus === "settings"));
+      }} /></div>}
       {open && <ProjectSheet key={open.repo} target={open} hubName={h.name} onClose={() => setOpen(null)} />}
       {h.invalid.length > 0 && (
         <Note tone="warn" title="The hub leaves these entries out">
@@ -548,7 +557,7 @@ function Projects({ h }: { h: HubView }) {
         </Note>
       )}
       <div class="row">
-        <button type="button" class="btn primary" onClick={() => go("/projects")}>
+        <button type="button" class="btn primary" onClick={() => go("/projects?add")}>
           {h.packages.length ? "Add more projects" : "Find my projects"}
           <Icon name="arrow" />
         </button>
@@ -559,15 +568,17 @@ function Projects({ h }: { h: HubView }) {
 
 function Ready({ h }: { h: HubView }) {
   return (
-    <div class="card pad row" style="gap: 1.25rem; flex-wrap: nowrap">
-      <img src="/courier.webp" alt="" width="96" height="96" style="border-radius: 20%; flex: none" />
+    <section class="hub-ready">
+      <img src="/courier.webp" alt="" width="128" height="128" />
       <div class="stack tight">
-        <h2 class="section-title" style="font-size: 1.15rem">
-          {h.name} is ready
-        </h2>
-        <p class="muted">Each project shows its release mode and pending changes below. Release settings lets you choose daily Auto, Auto after each push or Manual. The hub signs and publishes new drafts; Health shows its runs.</p>
+        <h2 class="title">Your hub is ready</h2>
+        <p class="muted">{h.name} checks drafts and publishes releases. Choose a project to see its next step.</p>
+        <div class="row">
+          <button type="button" class="btn primary" onClick={() => go("/projects")}>Open projects</button>
+          <button type="button" class="btn quiet" onClick={() => go("/health")}>Check hub health</button>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -582,12 +593,15 @@ export function Back({ title }: { title: string }) {
 
 export function Setup() {
   const h = hub.value;
-  const [open, setOpen] = useState<StopId | "extras" | null>(() => {
-    const asked = openStop.value as StopId | null;
-    openStop.value = null;
-    return asked;
-  });
   const panelRef = useRef<HTMLDivElement>(null);
+  const routeRef = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const rail = routeRef.current;
+    const active = rail?.querySelector<HTMLElement>(".open");
+    if (!rail || !active || rail.scrollWidth <= rail.clientWidth) return;
+    const offset = active.getBoundingClientRect().left - rail.getBoundingClientRect().left;
+    if (offset < 0 || offset + active.offsetWidth > rail.clientWidth) rail.scrollLeft += offset - (rail.clientWidth - active.offsetWidth) / 2;
+  });
   const kept = useRef<StopId | null>(null);
   void macChoice.value;
   const ready = Boolean(h && h.name === hubName.value);
@@ -628,16 +642,21 @@ export function Setup() {
   const first = appResult.value?.kind === "created" ? "app" : firstOpen(list);
   if (hubCached.value || statusCached.value) kept.current = first;
   else if (kept.current === first) kept.current = null;
+  const requested = openStop.value;
+  const open = requested === "extras" ? requested : list.find((s) => s.id === requested)?.id;
   const current = open ?? kept.current ?? first;
   const done = list.filter((s) => s.state === "done" || s.state === "skipped").length;
   const next = list.find((s) => s.state === "now" || s.state === "attention");
+  const showReady = !next && !open && !kept.current && appResult.value?.kind !== "created";
   const pick = (id: StopId | "extras") => {
-    setOpen(id);
-    if (window.matchMedia("(max-width: 900px)").matches) panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    pickStep(id);
+    if (window.matchMedia("(max-width: 900px)").matches) {
+      requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" }));
+    }
   };
   const gate = (what: string, el: preact.JSX.Element) => (h.protect.environment ? el : <ProtectFirst h={h} what={what} onGo={() => pick("protect")} />);
   const panel: Record<StopId | "extras", preact.JSX.Element> = {
-    extras: <Extras h={h} />,
+    extras: <Extras key={h.name} h={h} />,
     protect: <Protect h={h} />,
     app: h.app.id || h.app.held || appResult.value?.kind === "unstored" ? <App key={h.name} h={h} /> : gate("Create the GitHub App", <App key={h.name} h={h} />),
     macos: <Mac h={h} choice={choice} />,
@@ -647,32 +666,30 @@ export function Setup() {
     project: <Projects h={h} />,
   };
   return (
-    <div class="stack" style="gap: 1.5rem">
+    <div class="stack setup-page">
       <div class="spread">
         <div class="stack tight">
-          <p class="eyebrow">
-            {done} of {list.length} done{next ? `. Next: ${next.name}` : ""}
-            {hubLoading.value && !hubCached.value && <Spinner label="Checking GitHub" />}
-          </p>
-          <h1 class="title">{next ? `Set up ${h.name}` : `${h.name} is set up`}</h1>
+          <h1 class="title">Hub setup</h1>
+          <Out href={h.url} class="hub-address">{h.name}</Out>
         </div>
-        <Out href={h.url} class="btn quiet">
-          {h.name} on GitHub
-        </Out>
+        <div class="completion">
+          <span>{done} of {list.length} steps complete</span>
+          {hubLoading.value && !hubCached.value && <Spinner label="Checking GitHub" />}
+          <div class="progress" aria-hidden="true">
+            {list.map((item) => <span key={item.id} class={item.state} />)}
+          </div>
+        </div>
       </div>
-      <div class="progress" aria-hidden="true">
-        <span style={`width: ${(done / list.length) * 100}%`} />
-      </div>
-      {!next && <Ready h={h} />}
       {h.empty && <Note tone="info" title={`${h.name} has no commits yet`}>tapster gives it a first commit when it writes the hub files.</Note>}
       <div class="setup">
-        <ol class="route" aria-label="Setup steps">
+        <ol class="route" aria-label="Setup steps" ref={routeRef}>
           {list.map((s, i) => (
-            <li key={s.id} class={`${s.state}${s.id === current ? " open" : ""}`}>
-              <button type="button" onClick={() => pick(s.id)} aria-current={s.id === current ? "step" : undefined} aria-label={`${s.name}: ${s.status.join(". ")}${s.state === "now" ? ". Next" : s.state === "attention" ? ". Needs you" : ""}`}>
+            <li key={s.id} class={`${s.state}${!showReady && s.id === current ? " open" : ""}`}>
+              <button type="button" onClick={() => pick(s.id)} aria-current={!showReady && s.id === current ? "step" : undefined} aria-label={`${s.name}: ${s.status.join(". ")}${s.state === "now" ? ". Next" : s.state === "attention" ? ". Needs you" : ""}`}>
                 <Dot stop={s} index={i} />
                 <span>
                   <span class="stop-name">{s.name}</span>
+                  <span class="compact">{s.state === "attention" ? "Needs you" : s.state === "now" ? "Next" : capFirst(s.state)}</span>
                   {s.status.map((line) => (
                     <span class="stop-state" key={line}>
                       {line}
@@ -683,19 +700,20 @@ export function Setup() {
             </li>
           ))}
           <li class={`extra${extras.attention ? " attention" : ""}${current === "extras" ? " open" : ""}`}>
-            <button type="button" onClick={() => pick("extras")} aria-current={current === "extras" ? "step" : undefined} aria-label={extras.attention ? `Optional extras: ${extras.status}. Needs you` : undefined}>
+            <button type="button" onClick={() => pick("extras")} aria-current={current === "extras" ? "step" : undefined} aria-label={`Optional extras: ${extras.status}${extras.attention ? ". Needs you" : ""}`}>
               <span class="dot">
                 <Icon name={extras.attention ? "alert" : "plus"} />
               </span>
               <span>
                 <span class="stop-name">Optional extras</span>
+                <span class="compact">{extras.attention ? "Needs you" : "Optional"}</span>
                 <span class="stop-state">{extras.status}</span>
               </span>
             </button>
           </li>
         </ol>
         <div class="card pad stack" ref={panelRef} style="gap: 1.5rem">
-          {panel[current]}
+          {showReady ? <Ready h={h} /> : panel[current]}
           {(() => {
             const at = list.findIndex((s) => s.id === current);
             const here = list[at];

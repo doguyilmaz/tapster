@@ -162,8 +162,16 @@ test("keys held in memory are forgotten after an hour", async () => {
   expect(s.sparkle.size).toBe(0);
 });
 
+test("setup serves its bundled typeface and license from the same origin", async () => {
+  const { call } = app();
+  const font = await call("/geist.woff2");
+  expect(font.headers.get("content-type")).toBe("font/woff2");
+  expect(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString()).toBe("wOF2");
+  expect(await (await call("/geist-license.txt")).text()).toContain("SIL OPEN FONT LICENSE");
+});
+
 test("the page keeps a strict CSP: no inline script, no eval and nothing from another origin", async () => {
-  expect(CSP).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'");
+  expect(CSP).toBe("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'");
   expect(PAGE).not.toMatch(/<script(?![^>]*\ssrc="\/app\.js")/);
   expect(PAGE).not.toMatch(/\son\w+=/);
   const script = await webScript();
@@ -256,4 +264,16 @@ test("the always-on service can be installed as an app; the one-shot session can
   const once = app();
   expect(await (await once.call("/")).text()).not.toContain("manifest");
   expect((await once.call("/app.webmanifest")).status).toBe(404);
+});
+
+test("tapster.localhost pairs once on the exact port and requires a matching origin", async () => {
+  const { s, call } = app();
+  const host = "tapster.localhost:8277";
+  const body = JSON.stringify({ code: s.link().split("#c=")[1] });
+  const pair = (target: string, origin: string) => call("/api/claim", { host: target, method: "POST", headers: { origin }, body });
+  expect((await pair("other.localhost:8277", "http://other.localhost:8277")).status).toBe(421);
+  expect((await pair("tapster.localhost:8278", "http://tapster.localhost:8278")).status).toBe(421);
+  expect((await pair(host, "http://127.0.0.1:8277")).status).toBe(403);
+  expect((await pair(host, `http://${host}`)).status).toBe(200);
+  expect((await pair("127.0.0.1:8277", "http://127.0.0.1:8277")).status).not.toBe(200);
 });

@@ -1,3 +1,5 @@
+import { analyzeClones } from "../../auto/local";
+import { releaseFailure } from "./failure";
 import { parse } from "yaml";
 import { z } from "zod";
 import { noteIn } from "../../draftnote";
@@ -12,7 +14,7 @@ import { type HubEntry, type TagRef, hubEntries, hubFacts, installLink, releaseS
 import type { CommitView, FollowView, ProjectStatus, StatusView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { changesRelease, highestTag, nextTag, skipFix, skipMarker, suggestBump, tagProblem } from "../status";
-import { configOf } from "./config";
+import { configOf, fileAt } from "./config";
 import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
@@ -102,6 +104,7 @@ export function setupProblems(o: { kind: string; branch: string; workflowName: s
 type Shared = {
   gh: GitHub;
   hub: string;
+  scans: Session["scans"];
   memo: Map<string, unknown>;
   hubText: Promise<string | null>;
   pulls: Promise<Pull[]>;
@@ -122,7 +125,7 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
   const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
-  return { gh, hub, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+  return { gh, hub, scans: s.scans, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
 }
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
@@ -181,15 +184,23 @@ const begin = (gh: GitHub, repo: string, project = gh.getRepo(repo)): Start => (
 
 async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<ProjectStatus> {
   const { gh } = sh;
-  // HEAD is the default branch, so these reads need not wait for the repository's details.
-  const read = (path: string) => readHubFile(gh, e.repo, path, "HEAD");
+  // Read files at the same revision as the release decision, even if the branch moves during refresh.
+  const read = (path: string) => start.tip.then((tip) =>
+    tip && /^[0-9a-f]{40,64}$/.test(tip.sha)
+      ? fileAt(gh, e.repo, path, tip.sha, sh.memo)
+      : readHubFile(gh, e.repo, path, "HEAD"),
+  );
+  // Comparing the tip and checking drafts need tags and releases, independent of the workflow files.
+  const versions = early(Promise.all([
+    gh.listReleases(e.repo).catch(() => null) as Promise<Release[] | null>,
+    tagRefs(gh, e.repo).catch(() => null),
+    start.tip,
+  ]));
   const reads = early(
     Promise.all([
       e.kind === "go" ? read(".goreleaser.yaml").then((t) => t ?? read(".goreleaser.yml")) : Promise.resolve(null),
       read(`.github/workflows/${e.workflow}`),
       gh.json<{ title: string }[]>("GET", `/repos/${e.repo}/keys`).catch(() => []),
-      gh.json<Release[]>("GET", `/repos/${e.repo}/releases?per_page=30`).catch(() => []),
-      tagRefs(gh, e.repo).catch(() => null),
       gh.json<{ secrets: { name: string }[] }>("GET", `/repos/${e.repo}/actions/secrets?per_page=100`).then((r) => releaseSecrets(r.secrets.map((x) => x.name)), () => []),
       e.state === "proposed"
         ? proposal(gh, sh.hub, e.name, "main", "add", sh.pulls).then(
@@ -203,23 +214,54 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const project = await start.project;
   const branch = project.default_branch;
   const problemsP = early(e.protection === "off" ? Promise.resolve([]) : protectionProblems(gh, e.repo, branch, "admin", e.protection === "dependabot").catch(() => ["GitHub did not show the repository's rulesets"]));
-  const [[goreleaser, workflow, keys, releases, listed, secrets, proposed, auto], tip] = await Promise.all([reads, start.tip]);
+  const [releaseList, listed, tip] = await versions;
+  const releases = releaseList ?? [];
   const refs = listed ?? [];
   const latest = newest(releases.filter((r) => !r.draft));
-  const draft = newest(releases.filter((r) => r.draft && TAG.test(r.tag_name) && (!latest || compareSemver(parseTag(r.tag_name)!, parseTag(latest.tag_name)!) > 0)));
   const highest = highestTag([...refs.map((r) => r.name), ...releases.map((r) => r.tag_name)]);
   const headP = early(withParentTag(gh, e.repo, tip, listed));
   const atHeadP = early(tip ? tagAt(gh, e.repo, refs, tip.sha) : Promise.resolve(null));
   const comparisonP = early(atHeadP.then(async (atHead) => {
     let changes: ProjectStatus["release"]["changes"] = null;
     if (!tip || !highest || atHead) return { changes, suggest: null };
+    const clones = await sh.scans.get(sh.hub) ?? [];
+    const paths = clones.filter((c) => c.repo.toLowerCase() === e.repo.toLowerCase()).map((c) => c.path);
+    const ref = refs.find((r) => r.name === highest);
+    if (paths.length && ref) {
+      const base = await tagCommit(gh, e.repo, ref).catch(() => null);
+      if (base) {
+        const local = await analyzeClones(paths, tip.sha, highest, base, "auto");
+        if ("decision" in local && local.decision) {
+          const { kind, reason } = local.decision;
+          return { changes: local.commits ? { since: highest, commits: local.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason };
+        }
+      }
+    }
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
-    return { changes, suggest: messages?.length ? suggestBump(messages, highest) : null };
+    return { changes, estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
   }));
+  const drafts = releases.filter((r) => r.draft && TAG.test(r.tag_name));
+  const settings = (await sh.packages).find((p) => p.name === e.name);
+  const matching = drafts.filter((r) => settings && Object.values(settings.assets).some((pattern) =>
+    r.assets.some((asset) => asset.name === pattern.replaceAll("{version}", r.tag_name.slice(1)))));
+  const candidates = matching.length ? matching : drafts;
+  let draft = newest(candidates);
+  let unverified = false;
+  let failure = null;
+  if (draft) {
+    try {
+      const runs = await hubRunList(gh, sh.hub, true);
+      for (const item of [draft, ...candidates.filter((r) => r !== draft)]) {
+        failure = await releaseFailure(gh, sh.hub, runs, e.name, item, sh.memo);
+        if (failure) { draft = item; break; }
+      }
+    } catch { unverified = true; }
+  }
+  const [goreleaser, workflow, keys, secrets, proposed, auto] = await reads;
   const configP = early(
     e.state === "merged"
       ? Promise.all([sh.hubText, sh.facts]).then(([hubText, facts]) =>
-          configOf(gh, { hub: sh.hub, apple: (facts?.apple ?? false) || Boolean(e.certificate), hubText, name: e.name, repo: e.repo, kind: e.kind, ref: tip?.sha ?? branch, goreleaser, workflow: workflow === null ? null : { name: `.github/workflows/${e.workflow}`, text: workflow }, releases, memo: sh.memo, pulls: sh.pulls }).catch((err) =>
+          configOf(gh, { hub: sh.hub, apple: (facts?.apple ?? false) || Boolean(e.certificate), hubText, name: e.name, repo: e.repo, kind: e.kind, ref: tip?.sha ?? branch, goreleaser, workflow: workflow === null ? null : { name: `.github/workflows/${e.workflow}`, text: workflow }, releases: failure && draft ? [draft] : releases, memo: sh.memo, pulls: sh.pulls }).catch((err) =>
             err instanceof TapsterError || err instanceof GitHubError ? null : Promise.reject(err),
           ),
         )
@@ -237,19 +279,26 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     repo: e.repo,
     url: project.html_url,
     kind: e.kind,
+    ...(e.paused || others.some((p) => p.paused) ? { paused: true } : {}),
     defaultBranch: branch,
     setup: { ok: setup.length === 0, problems: setup, triggers: workflow ? releaseTriggers(workflow) : [] },
-    protection: { ok: problems.length === 0, off: e.protection === "off", problems },
+    protection: { ok: problems.length === 0, dependabot: e.protection === "dependabot", off: e.protection === "off", problems },
     entry: { state: e.state, pr: e.pr, ...proposed },
     app: { ...reachOf(checks, e.name, e.repo, state), installUrl: facts?.slug ? installLink(facts.slug, ownerId, project.id) : "" },
     release: {
+      ...(!releaseList || releaseList.length >= 1000 ? { unavailable: true } : {}),
+      ...(unverified ? { unverified: true } : {}),
+      ...(drafts.length > 1 ? { multiple: true } : {}),
+      ...(failure ? { failure } : {}),
       latest: latest ? { tag: latest.tag_name, url: latest.html_url, byHub: published.some((p) => p.tag === latest.tag_name && p.status === "published") } : null,
-      draft: draft ? { tag: draft.tag_name, url: draft.html_url, note: noteIn(draft.body), ...(waiting.length ? { waiting } : {}) } : null,
+      draft: draft ? { id: draft.id, tag: draft.tag_name, url: draft.html_url, note: noteIn(draft.body), ...(waiting.length ? { waiting } : {}) } : null,
       highest,
       next: nextTag(highest),
       autoTag: auto === "daily" || auto === "push" || (auto !== "off" && keys.some((k) => k.title === "tapster tags")),
       auto,
       atHead,
+      ...(comparison.decision ? { decision: comparison.decision } : {}),
+      ...(comparison.estimate && comparison.suggest ? { estimate: true } : {}),
       suggest: comparison.suggest,
       changes: comparison.changes,
       head,
@@ -317,6 +366,15 @@ async function status(c: Ctx): Promise<StatusView> {
   const name = c.url.searchParams.get("name");
   if (only !== null && (!REPO.test(only) || only.split("/")[0]!.toLowerCase() !== login.toLowerCase())) throw new TapsterError(`${only} is not one of your repositories`, "Reload the page and try again.");
   const gh = limited(direct, 8);
+  // Packages share reads only within this status response. A refresh always checks GitHub again.
+  const reads = new Map<string, Promise<unknown>>();
+  const json = gh.json.bind(gh);
+  gh.json = <T>(method: string, url: string, body?: unknown): Promise<T> => {
+    if (method !== "GET" || body !== undefined) return json<T>(method, url, body);
+    const result = reads.get(url) ?? json<T>(method, url);
+    reads.set(url, result);
+    return result as Promise<T>;
+  };
   const sh = shared(c.s, gh, hub, login);
   const entries = await hubEntries(gh, hub, { text: sh.hubText, pulls: sh.pulls });
   if (only === null) return statuses(sh, entries, begun(gh, entries), entries);
@@ -333,9 +391,10 @@ const releaseBody = z.object({ hub: z.string(), repo: z.string().regex(REPO), ta
 
 // name: one package of the repository; without it, the first the hub lists, as tags and the doorbell serve them all.
 export async function hubProject(gh: GitHub, hub: string, repo: string, name?: string | null): Promise<HubEntry> {
-  const entry = (await hubEntries(gh, hub)).find((e) => e.repo.toLowerCase() === repo.toLowerCase() && (!name || e.name === name));
+  const entries = (await hubEntries(gh, hub)).filter((e) => e.repo.toLowerCase() === repo.toLowerCase());
+  const entry = entries.find((e) => !name || e.name === name);
   if (!entry) throw new TapsterError(`${name ? `${name} of ${repo}` : repo} is not in ${hub}`, "Add the project to the hub first.");
-  return entry;
+  return entries.some((p) => p.paused) ? { ...entry, paused: true } : entry;
 }
 
 async function release(c: Ctx) {
@@ -343,17 +402,20 @@ async function release(c: Ctx) {
   const { gh, login } = await me(c.s);
   const hub = checkHub(body.hub, login);
   const entry = await hubProject(gh, hub, body.repo);
+  if (entry.paused) throw new TapsterError("Publishing is paused", "Resume the project before tagging.");
   const branch = (await gh.getRepo(entry.repo)).default_branch;
   const head = await headOf(gh, entry.repo, branch);
   if (!head) throw new TapsterError(`GitHub did not show the latest commit on ${branch}`, "Try again in a moment.");
   if (head.sha !== body.sha) throw new TapsterError(`${branch} moved since this page read it`, `It now ends at ${head.sha.slice(0, 7)}, ${head.subject}. Check that commit, then click Release again.`);
-  const [refs, releases] = await Promise.all([tagRefs(gh, entry.repo), gh.json<{ tag_name: string }[]>("GET", `/repos/${entry.repo}/releases?per_page=100`)]).catch(() => {
+  const [refs, releases] = await Promise.all([tagRefs(gh, entry.repo), gh.listReleases(entry.repo)]).catch(() => {
     throw new TapsterError(`GitHub did not list the tags of ${entry.repo}`, "Try again in a moment. tapster releases only once it has checked the versions.");
   });
   if (head.skip) throw new TapsterError(`the latest commit on ${branch} says ${head.skip}`, skipFix(branch, (await withParentTag(gh, entry.repo, head, refs))!));
   const done = { tag: body.tag, sha: body.sha };
   const at = await tagAt(gh, entry.repo, refs, head.sha);
   if (at === body.tag) return done;
+  const pending = releases.find((r) => r.draft && TAG.test(r.tag_name));
+  if (pending || releases.length >= 1000) throw new TapsterError(pending ? `Draft ${pending.tag_name} is still open` : "Could not verify every draft", "Review existing drafts before creating another tag.");
   if (at) throw new TapsterError(`${branch} has nothing new since ${at}`, `Push the changes you want to release to ${branch}, then click Release again.`);
   const problem = tagProblem(body.tag, highestTag([...refs.map((r) => r.name), ...releases.map((r) => r.tag_name)]));
   if (problem) throw new TapsterError(`${body.tag} cannot be released`, `${problem}.`);
@@ -375,23 +437,55 @@ async function follow(c: Ctx): Promise<FollowView> {
   if (!TAG.test(tag)) throw new TapsterError(`${tag} is not a version tag`, "Reload the page and try again.");
   const entry = await hubProject(gh, hub, c.url.searchParams.get("repo") ?? "", c.url.searchParams.get("name"));
   const [runs, releases, stateText, hubRuns] = await Promise.all([
-    gh.json<{ workflow_runs: { status: string; conclusion: string | null; html_url: string }[] }>("GET", `/repos/${entry.repo}/actions/runs?event=push&branch=${encodeURIComponent(tag)}&per_page=5`).catch(() => ({ workflow_runs: [] })),
-    gh.json<Release[]>("GET", `/repos/${entry.repo}/releases?per_page=30`).catch(() => []),
+    gh.json<{ workflow_runs: { status: string; conclusion: string | null; html_url: string }[] }>("GET", `/repos/${entry.repo}/actions/workflows/${encodeURIComponent(entry.workflow)}/runs?event=push&branch=${encodeURIComponent(tag)}&per_page=5`),
+    gh.listReleases(entry.repo) as Promise<Release[]>,
     readHubFile(gh, hub, ".tapster/state.json", "main").catch(() => null),
-    hubRunList(gh, hub),
+    hubRunList(gh, hub, true).catch(() => null),
   ]);
   const state = stateOf(stateText);
   const run = runs.workflow_runs[0];
-  const latest = hubRuns[0];
-  const found = releases.find((r) => r.tag_name === tag);
+  const latest = hubRuns?.find((r) => r.status !== "completed");
+  const id = c.url.searchParams.get("draftId");
+  const found = releases.find((r) => r.tag_name === tag && (!id || String(r.id) === id));
+  if (id && !found) throw new TapsterError("The draft changed or was removed", "Refresh the project to see its current releases.");
+  let unverified = !hubRuns;
+  const failure = found?.draft && hubRuns ? await releaseFailure(gh, hub, hubRuns, entry.name, found, c.s.memo).catch(() => { unverified = true; return null; }) : null;
   const byHub = (state.packages[entry.name] ?? []).some((p) => p.tag === tag && p.status === "published");
   return {
+    ...(found?.draft ? { draftId: found.id, failure } : {}),
+    ...(unverified ? { unverified: true } : {}),
+    ...(releases.filter((r) => r.draft && TAG.test(r.tag_name)).length > 1 ? { multiple: true } : {}),
     run: run ? { status: run.status, conclusion: run.conclusion, url: run.html_url } : null,
     draft: found?.draft ? { url: found.html_url, note: noteIn(found.body) } : null,
     published: found && !found.draft ? { url: found.html_url, byHub } : null,
     hub: `https://github.com/${hub}/actions/workflows/tapster.yml`,
     hubRun: latest ? { status: latest.status, conclusion: latest.conclusion, url: latest.html_url } : null,
   };
+}
+
+async function retry(c: Ctx) {
+  const body = await readJson(c.req, z.object({ hub: z.string(), repo: z.string().regex(REPO), name: z.string(), tag: z.string().regex(TAG), draftId: z.number().int() }).strict());
+  const { gh, login } = await me(c.s);
+  const hub = checkHub(body.hub, login);
+  const entry = await hubProject(gh, hub, body.repo, body.name);
+  const releases = await gh.listReleases(entry.repo);
+  const open = releases.filter((r) => r.draft && TAG.test(r.tag_name));
+  if (open.length > 1 || releases.length >= 1000) throw new TapsterError("The hub checks all drafts for this repository", "Resolve the other drafts on GitHub before retrying this one.");
+  const draft = open.find((r) => r.id === body.draftId && r.tag_name === body.tag);
+  if (!draft || entry.state !== "merged" || entry.paused) throw new TapsterError("This draft is no longer ready for a retry", "Refresh the project.");
+  const failure = await releaseFailure(gh, hub, await hubRunList(gh, hub, true), entry.name, draft, c.s.memo);
+  if (failure && /bundle[ _-]?(id|identifier)|helper path/i.test(failure.reason)) {
+    const identityAt = async (ref: string) => {
+      if (!ref) return null;
+      const text = await readHubFile(gh, hub, "tapster.yml", ref);
+      const pkg = text && parseHub(text, login).config.packages.find((p) => p.name === entry.name && p.repo.toLowerCase() === entry.repo.toLowerCase());
+      if (!pkg) return null;
+      return "bundle_id" in pkg ? JSON.stringify([pkg.bundle_id, pkg.cask.binaries, pkg.code]) : JSON.stringify([pkg.app?.bundle_id, pkg.app?.binaries]);
+    };
+    const [old, current] = await Promise.all([identityAt(failure.head), identityAt("main")]);
+    if (!old || !current || old === current) throw new TapsterError("The signing configuration still needs review", "Correct the identity in Configuration and merge the update first.");
+  }
+  return startHubRun(c.s, gh, hub, entry.name);
 }
 
 async function publish(c: Ctx): Promise<{ started: boolean; run: string | null; doorbell: boolean }> {
@@ -413,4 +507,5 @@ export const statusRoutes: Routes = {
   "POST /api/projects/release": release,
   "GET /api/projects/follow": follow,
   "POST /api/projects/publish": publish,
+  "POST /api/projects/retry": retry,
 };

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { TapsterError } from "../errors";
+import { manage, manageHelp, managementCommands } from "./manage";
 import { add } from "./add";
 import { doctor } from "./doctor";
 import { init } from "./init";
@@ -15,6 +16,7 @@ const usage = `tapster: publish your projects' releases from one Homebrew tap
   tapster setup       same as tapster; kept for existing commands and scripts
   tapster service     keep tapster setup running on this computer: install, uninstall, status, logs
   tapster init        set up this hub clone; run it again to finish or repair the setup
+  tapster pause, resume, remove, disconnect, policy  review a hub change for a package
   tapster add         prepare this project clone and propose it to the hub
   tapster doctor      check the hub's setup and name the fix for each finding
   tapster mcp         serve tapster's tools to an AI assistant over MCP (stdio)
@@ -76,12 +78,13 @@ const help: Record<string, string> = {
   When the token reaches several accounts, tapster asks which one. CLOUDFLARE_ACCOUNT_ID answers that in advance.`,
   add: `tapster add: prepare this project clone and propose it to the hub
 
-  tapster add [--hub owner/repo] [--workflow file.yml] [--auto [daily|push|off]] [--auto-tag] [--certificate label] [--allow-dependabot] [--force]
+  tapster add [--hub owner/repo] [--workflow file.yml] [--auto [daily|push|off]] [--auto-tag] [--certificate label] [--strict|--allow-dependabot] [--force]
     --hub               the hub that publishes this project (remembered in git config)
     --workflow          the workflow that runs GoReleaser, if not release.yml
     --certificate       an app-specific Developer ID certificate label for a new hub entry
     --auto-tag          let the project's release workflow push tags with a deploy key
     --auto [daily|push|off]  pick versions and tag automatically (daily by default); off disables it
+    --strict            restore coverage of every branch, including Dependabot branches
     --allow-dependabot  leave branches named dependabot/... open so Dependabot can open pull requests
     --force             replace an existing release workflow`,
   doctor: `tapster doctor: check the hub's setup on GitHub and name the command that fixes each finding
@@ -110,6 +113,10 @@ try {
   else if (cmd === "service") await service(args);
   else if (cmd === "mcp") await mcp(args);
   else if (cmd === "init") await init(args);
+  else if (managementCommands.some((key) => key === cmd)) {
+    if (args.includes("--help") || args.includes("-h")) console.log(manageHelp);
+    else await manage(cmd, args);
+  }
   else if (cmd === "add") await add(args);
   else if (cmd === "doctor") {
     if (args.length) throw new TapsterError(`unknown option ${args.join(" ")}`, "tapster doctor takes no options.");

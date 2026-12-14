@@ -6,7 +6,7 @@ import type { GitHub, Release } from "../../github";
 import { readHubFile } from "../../hubcommit";
 import { entryText } from "../../hubentry";
 import type { ConfigView } from "../contract";
-import { type Pull, openPull, proposal } from "./entry";
+import { type Pull, openPull, proposal, signingChange } from "./entry";
 
 const SKIP = /(^|\/)(\.git|\.build|build|dist|DerivedData|node_modules|Pods|Carthage)\/|\.(app|xcodeproj)\//;
 
@@ -25,7 +25,7 @@ async function bytesAt(gh: GitHub, repo: string, path: string, ref: string): Pro
 }
 
 // A file at a commit never changes, so the session keeps it by the commit's sha.
-function fileAt(gh: GitHub, repo: string, path: string, sha: string, memo?: Map<string, unknown>): Promise<string | null> {
+export function fileAt(gh: GitHub, repo: string, path: string, sha: string, memo?: Map<string, unknown>): Promise<string | null> {
   const key = `file:${repo}:${path}@${sha}`;
   const known = memo?.get(key) as Promise<string | null> | undefined;
   if (known) return known;
@@ -121,7 +121,8 @@ export async function configOf(gh: GitHub, o: ConfigInput): Promise<ConfigView |
   if (pull) {
     try {
       const p = await proposal(gh, o.hub, o.name, "main", "update", o.pulls);
-      return { entry, update: null, from: [], manual: [], pending: { pr: p.url, head: p.head, entry: p.entry, blocked: null } };
+      const warning = { identityChange: signingChange(entry, p.entry) };
+      return { entry, ...warning, update: null, from: [], manual: [], pending: { pr: p.url, head: p.head, entry: p.entry, blocked: null } };
     } catch (e) {
       if (!(e instanceof TapsterError)) throw e;
       return { entry, update: null, from: [], manual: [], pending: { pr: pull.html_url, head: null, entry: null, blocked: `${e.reason}. ${e.fix}` } };

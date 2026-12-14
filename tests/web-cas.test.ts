@@ -80,7 +80,7 @@ test("the owner's own push in between gets a fresh check, then the change is pla
 
 test("the hub files write refuses the same race", async () => {
   between(() => push(".github/workflows/evil.yml", "jobs: {}\n", "mallory"));
-  const raced = await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false });
+  const raced = await call("POST", "/api/hub/files", { hub: HUB, every: null, remove: [], readme: false, approval: (await call("POST", "/api/hub/files/preview", { hub: HUB, every: null, remove: [], readme: false })).data.approval });
   fake.fetch = real;
   expect(reason(raced)).toStartWith("main changed in ways only you may change it: .github/workflows/evil.yml changed after your last push");
   expect(hub().files!.has(".github/workflows/tapster.yml")).toBe(false);
@@ -126,4 +126,67 @@ test("moving main with force: false takes any fast-forward and lets a rewind to 
   expect((await api("PATCH", "/git/refs/heads/main", { sha: side, force: false })).status).toBe(422);
   hub().head = start;
   expect((await api("PATCH", "/git/refs/heads/main", { sha: b, force: false })).status).toBe(200);
+});
+
+test("a new owner commit invalidates an approved workflow plan", async () => {
+  const q = { hub: HUB, every: null, remove: [], readme: false };
+  const { approval } = (await call("POST", "/api/hub/files/preview", q)).data;
+  await push("NOTES.md", "new owner edit\n", "octo");
+  const result = await call("POST", "/api/hub/files", { ...q, approval });
+  expect(reason(result)).toBe("The hub changed after your review");
+});
+
+test("management previews are read-only, reuse a matching PR and reject a stale merge", async () => {
+  await push("tapster.yml", YML, "octo");
+  const q = { hub: HUB, repo: "octo/ebb", name: "ebb", action: "pause" };
+  const request = (stage: string, approval?: unknown, head?: unknown) => call("POST", "/api/projects/manage", { ...q, stage, approval, head });
+  const before = fake.calls.length;
+  const preview = await request("preview");
+  expect(preview.data.affected).toEqual(["ebb"]);
+  expect(fake.calls.slice(before).every((c) => c.startsWith("GET "))).toBe(true);
+  expect((await request("propose", "invalid")).status).toBe(400);
+  const { approval } = preview.data;
+  const opened = await request("propose", approval);
+  const pull = opened.data.pull as { head: string; url: string };
+  expect(pull?.head).toBeTruthy();
+  expect((await request("propose", approval)).data.pull).toMatchObject(pull);
+  expect(hub().files!.get("tapster.yml")).toBe(YML);
+  expect((await request("merge", approval, "0".repeat(40))).status).toBe(400);
+  await push("tapster.yml", YML + "# owner edit\n", "octo");
+  expect((await request("merge", approval, pull.head)).status).toBe(400);
+  await push("tapster.yml", YML, "octo");
+  expect((await request("merge", approval, pull.head)).data).toMatchObject({ merged: true });
+  expect(hub().files!.get("tapster.yml")).toContain("paused: true");
+  expect(hub().branches.has("tapster-pause-ebb")).toBe(false);
+});
+
+test("a retry after the proposal commit opens its PR without rewriting the branch", async () => {
+  await push("tapster.yml", YML, "octo");
+  const q = { hub: HUB, repo: "octo/ebb", name: "ebb", action: "disconnect" };
+  const preview = (await call("POST", "/api/projects/manage", { ...q, stage: "preview" })).data;
+  const propose = () => call("POST", "/api/projects/manage", { ...q, stage: "propose", approval: preview.approval });
+  const branch = "tapster-disconnect-ebb";
+  const main = hub().head;
+  const at = fake.calls.length;
+  let failed = false;
+  fake.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (!failed && init?.method === "POST" && path === `/repos/${HUB}/pulls`) {
+      failed = true;
+      return Response.json({ message: "temporarily unavailable" }, { status: 403 });
+    }
+    if (path === `/repos/${HUB}/compare/${main}...${fake.branchHead(HUB, branch)}`) {
+      return Response.json({ total_commits: 1, merge_base_commit: { sha: main }, files: [{ filename: "tapster.yml", status: "modified" }] });
+    }
+    return real(input, init);
+  };
+  try {
+    expect((await propose()).status).not.toBe(200);
+    expect(failed).toBe(true);
+    expect(hub().branches.get(branch)?.get("tapster.yml")).toBe(preview.after as string);
+    const second = await propose();
+    expect(second.data.pull).toMatchObject({ head: fake.branchHead(HUB, branch) });
+    expect(since(at, `PUT /repos/${HUB}/contents/tapster.yml`)).toBe(1);
+    expect(hub().files!.get("tapster.yml")).toBe(YML);
+  } finally { fake.fetch = real; }
 });

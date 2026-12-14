@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { AddOptionsView, AddView, CommitResult, DiffView, InspectView, Problem as ProblemView, ProjectStatus } from "../contract";
+import type { AddOptionsView, AddView, CommitResult, DiffView, InspectView, LocalProject, Problem as ProblemView, ProjectStatus } from "../contract";
 import { type OneGo, addInOneGo, oneGoRefusal } from "../oneclick";
+import type { ProjectFocus } from "../summary";
 import type { ProjectStepId } from "../status";
 import { notes } from "../steps";
 import { post } from "./api";
@@ -13,11 +14,22 @@ import { BranchSync } from "./sync";
 import { Badge, Busy, Cmd, DiffBlock, Icon, Note, Problem, Spinner, useTrap } from "./ui";
 
 // name: one package of a repository that publishes several; without it the sheet shows the repository's first.
-export type SheetTarget = { repo: string; name?: string; path: string | null; others: string[]; listed: boolean; settings?: boolean };
+export type SheetTarget = { repo: string; name?: string; path: string | null; others: string[]; details?: LocalProject["details"]; listed: boolean; settings?: boolean; focus?: ProjectFocus };
 
-function Frame({ title, sub, onClose, children }: { title: string; sub: ComponentChildren; onClose: () => void; children: ComponentChildren }) {
+function Frame({ title, sub, onClose, children, focus }: { focus?: ProjectFocus; title: string; sub: ComponentChildren; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
-  useTrap(ref, onClose);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useTrap(ref, () => close.current());
+  useEffect(() => {
+    if (!focus || !ref.current) return;
+    const region = ref.current.querySelector<HTMLElement>(`[data-step="${focus}"]`);
+    if (!region) return;
+    if (region instanceof HTMLDetailsElement) region.open = true;
+    region.tabIndex = -1;
+    region.focus({ preventScroll: true });
+    region.scrollIntoView({ block: "start" });
+  }, [focus]);
   return (
     <>
       <div class="sheet-back" onClick={onClose} />
@@ -100,7 +112,7 @@ function Sends({ ahead, unpushed }: Pick<CommitResult, "ahead" | "unpushed">) {
   );
 }
 
-function Changes({ repo, path, files, ahead, unpushed }: { repo: string; path: string; files: string[] } & Pick<CommitResult, "ahead" | "unpushed">) {
+function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: string; path: string; files: string[] } & Pick<CommitResult, "ahead" | "unpushed" | "revision">) {
   const [diff, setDiff] = useState<DiffView | null>(null);
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -130,7 +142,7 @@ function Changes({ repo, path, files, ahead, unpushed }: { repo: string; path: s
       class="btn primary"
       onClick={() =>
         act("push", async () => {
-          await post("/api/projects/push", { path });
+          await post("/api/projects/push", { path, revision: committed?.revision ?? revision });
           setPushed(true);
           say("ok", `Pushed ${repo}.`);
         })
@@ -165,7 +177,7 @@ function Changes({ repo, path, files, ahead, unpushed }: { repo: string; path: s
                   busy={busy === "commit"}
                   class="btn primary"
                   onClick={() =>
-                    act("commit", async () => setCommitted(await post<CommitResult>("/api/projects/commit", { path, files: real.map((f) => f.path) })))
+                    act("commit", async () => setCommitted(await post<CommitResult>("/api/projects/commit", { path, revision, snapshot: diff.snapshot, files: real.map((f) => f.path) })))
                   }
                 >
                   Commit {real.length === 1 ? "this file" : "these files"}
@@ -184,15 +196,17 @@ function Changes({ repo, path, files, ahead, unpushed }: { repo: string; path: s
 
 const ONE_GO = "tapster.oneGo";
 
-function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }: { info: InspectView; hubName: string; status: ProjectStatus | null; onAdded: (a: AddView) => void; onOneGo: (o: AddOptionsView) => void; onSynced: () => void; onCancel: (() => void) | null }) {
+function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onCancel }: { info: InspectView; hubName: string; status: ProjectStatus | null; onBusy: (busy: boolean) => void; onAdded: (a: AddView) => void; onOneGo: (o: AddOptionsView) => void; onCancel: (() => void) | null }) {
   const [workflow, setWorkflow] = useState(info.workflow ?? "release.yml");
   const [autoTag, setAutoTag] = useState(status?.release.autoTag ?? false);
   const [auto, setAuto] = useState<AddOptionsView["auto"]>(info.auto ?? null);
-  const [dependabot, setDependabot] = useState(info.dependabot);
+  const [dependabot, setDependabot] = useState(false);
+  const [strict, setStrict] = useState(false);
   const [force, setForce] = useState(false);
   const [certificate, setCertificate] = useState<string | null>(null);
   const [oneGo, setOneGo] = useState(recall(ONE_GO) === "1");
   const [preview, setPreview] = useState<DiffView | null>(null);
+  const previewId = useRef(0);
   const [busy, setBusy] = useState<"add" | "preview" | null>(null);
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const noWorkflow = info.kind === "go" && info.workflows.length === 0;
@@ -201,28 +215,31 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
   const certificateOffered = macosOffered && !info.inHub && !info.proposed;
   const h = hub.value;
   const badCertificate = certificateOffered && !validCertificateLabel(certificate);
-  const options = { workflow, autoTag: automatic || (auto !== "off" && autoTag), auto, dependabot, force, ...(certificateOffered && certificate ? { certificate } : {}) };
+  const options = { workflow, autoTag: automatic || (auto !== "off" && autoTag), auto, dependabot, strict, force, ...(certificateOffered && certificate ? { certificate } : {}) };
   const shares = info.shares ?? [];
   // A second package needs its files added to the existing workflow by hand first, so it is not added in one go.
-  const offered = (!status || status.entry.state === "missing") && shares.length === 0;
+  const offered = !info.proposed && !info.inHub && (!status || status.entry.state === "missing") && shares.length === 0;
   const refusal = offered && oneGo ? oneGoRefusal(info) : null;
   const inOneGo = offered && oneGo && !refusal;
-  useEffect(() => setPreview(null), [workflow, autoTag, auto, dependabot, force, certificate]);
+  useEffect(() => { previewId.current++; setPreview(null); }, [workflow, autoTag, auto, dependabot, strict, force, certificate]);
   const act = async (what: "add" | "preview", f: () => Promise<void>) => {
     setBusy(what);
+    if (what === "add") onBusy(true);
     setProblem(null);
     try {
       await f();
     } catch (e) {
       setProblem(problemOf(e));
     } finally {
+      if (what === "add") onBusy(false);
       setBusy(null);
     }
   };
-  const add = () => {
+  const add = async () => {
+    if (dependabot && !(await confirm("Allow writers on Dependabot branches?", <p>Anyone with write access to {info.repo}, including the hub App, could run workflows on dependabot/** branches. This changes GitHub rules even if the next step fails.</p>, "Allow exception"))) return;
     if (inOneGo) return onOneGo(options);
     return act("add", async () => {
-      onAdded(await post<AddView>("/api/projects/add", { hub: hubName, path: info.path, options }));
+      onAdded(await post<AddView>("/api/projects/add", { hub: hubName, path: info.path, revision: info.revision, options }));
       void loadHub();
     });
   };
@@ -237,6 +254,8 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
         <dd>{KIND[info.kind]}</dd>
         <dt>Branch</dt>
         <dd class="mono">{info.branch}</dd>
+        <dt>GitHub</dt>
+        <dd>{info.behind == null || info.ahead === null ? "Branch comparison unavailable" : `${info.ahead} ahead · ${info.behind} behind ${info.defaultBranch}`}</dd>
         <dt>Repository</dt>
         <dd>
           {info.private ? "Private" : "Public"}, {info.protected ? "protected by tapster's rulesets" : "not protected yet"}
@@ -252,7 +271,6 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
           </span>
         </Note>
       )}
-      <BranchSync info={info} onSynced={onSynced} />
       {info.dirty.length > 0 && (
         <Note tone="warn" title="Uncommitted changes in files tapster edits">
           <span>{info.dirty.join(", ")}. Commit or stash them first, so tapster's changes stay apart from yours.</span>
@@ -310,9 +328,11 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
             For workflows that decide the version and tag by themselves. tapster adds a deploy key that only the default branch's release environment can use; the rulesets let deploy keys tag.
           </Switch>
         )}
-        <Switch checked={dependabot} onChange={setDependabot} title="Keep Dependabot's pull requests">
+        {info.policy === "dependabot" && <Switch checked={strict} onChange={(v) => { setStrict(v); setDependabot(false); }} title="Restore strict branch coverage">Block writes to dependabot/** under the same rules as every other branch.</Switch>}
+        {(!info.policy || info.policy === "dependabot") && <Switch checked={dependabot} onChange={(v) => { setDependabot(v); setStrict(false); }} title="Allow Dependabot branches">
           {info.dependabot ? "This clone uses Dependabot. " : ""}Branches named dependabot/... stay open to anything with write access, the hub's App included, so a stolen App key could run your workflows on its own code there.
-        </Switch>
+        </Switch>}
+        {info.policy === "on" && <p class="muted small">Strict branch coverage. Review a policy change in the project before allowing Dependabot branches.</p>}
       </div>
       <div class="stack tight">
         <h3 class="section-title">What tapster does</h3>
@@ -323,7 +343,7 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
           </li>
           <li>
             <Icon name="right" />
-            <span>Protects {info.repo}: only you can create, move or delete branches and tags.</span>
+            <span>Checks branch and tag rules on {info.repo}. {dependabot ? "Writers can change dependabot/** branches." : info.policy === "dependabot" && !strict ? "Keeps the current Dependabot setting." : "Covers all branches."}</span>
           </li>
           <li>
             <Icon name="right" />
@@ -356,17 +376,21 @@ function AddForm({ info, hubName, status, onAdded, onOneGo, onSynced, onCancel }
       )}
       {refusal && (
         <Note tone="warn" title="Not in one go for this clone">
-          <span>{refusal} Add then runs step by step.</span>
+          <span>{refusal} Turn off one go to continue manually.</span>
         </Note>
       )}
-      {inOneGo && preview && <Diff view={preview} />}
+      {preview && <Diff view={preview} />}
       <Problem problem={problem} />
       <div class="row">
-        <Busy busy={busy === "add"} class="btn primary" onClick={add} disabled={noWorkflow || badCertificate || busy !== null}>
+        <Busy busy={busy === "add"} class="btn primary" onClick={add} disabled={!!refusal || info.branch !== info.defaultBranch || info.behind !== 0 || info.dirty.length > 0 || noWorkflow || badCertificate || busy !== null}>
           {inOneGo ? "Add, commit, push and merge" : status ? "Update the project" : `Add to ${hubName}`}
         </Busy>
-        {inOneGo && !preview && (
-          <Busy busy={busy === "preview"} class="btn secondary" disabled={noWorkflow || badCertificate || busy !== null} onClick={() => act("preview", async () => setPreview(await post<DiffView>("/api/projects/preview", { hub: hubName, path: info.path, options })))}>
+        {!preview && (
+          <Busy busy={busy === "preview"} class="btn secondary" disabled={noWorkflow || badCertificate || busy !== null} onClick={() => act("preview", async () => {
+            const id = ++previewId.current;
+            const view = await post<DiffView>("/api/projects/preview", { hub: hubName, path: info.path, options });
+            if (id === previewId.current) setPreview(view);
+          })}>
             <Icon name="eye" />
             Check the changes first
           </Busy>
@@ -404,14 +428,18 @@ function RunSteps({ run }: { run: OneGo }) {
   );
 }
 
-function OtherClones({ path, others, onPick }: { path: string; others: string[]; onPick: (p: string) => void }) {
+function OtherClones({ path, others, details, onPick }: { path: string; others: string[]; details?: LocalProject["details"]; onPick: (p: string) => void }) {
+  const label = (dir: string) => {
+    const f = details?.find((d) => d.path === dir);
+    return f ? `${tilde(dir)} · ${f.branch ?? "detached HEAD"}${f.changed ? " · " + new Date(f.changed).toLocaleString() : ""}` : tilde(dir);
+  };
   return (
     <Note tone="info" title="This repository has more than one clone here">
-      <span>tapster uses {tilde(path)}, the clone on the default branch or the one changed last. You can pick another:</span>
+      <span>Selected {label(path)}. Initial choices prefer a matching folder name, then the default branch and recent activity.</span>
       <ul class="log">
         {others.map((o) => (
           <li key={o} class="row" style="justify-content: space-between">
-            <code>{tilde(o)}</code>
+            <code>{label(o)}</code>
             <button type="button" class="btn secondary small" onClick={() => onPick(o)}>
               Use this clone
             </button>
@@ -432,6 +460,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [editing, setEditing] = useState(Boolean(target.settings && target.path));
   const [added, setAdded] = useState<AddView | null>(null);
+  const [applying, setApplying] = useState(false);
   const [run, setRun] = useState<OneGo | null>(null);
   const cached = useRef(statusCached.value);
   useEffect(() => {
@@ -441,11 +470,23 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     }
     cached.current = statusCached.value;
   }, [statusCached.value]);
-  const inspect = (dir: string) => post<InspectView>("/api/projects/inspect", { hub: hubName, path: dir }).then(setInfo, (e) => setProblem(problemOf(e)));
+  const request = useRef(0);
+  const inspect = async (dir: string) => {
+    const id = ++request.current;
+    try {
+      const next = await post<InspectView>("/api/projects/inspect", { hub: hubName, path: dir });
+      if (id !== request.current) return;
+      if (next.path !== dir || next.repo.toLowerCase() !== target.repo.toLowerCase()) throw new Error("Clone changed");
+      setInfo(next);
+    } catch (e) {
+      if (id === request.current) setProblem(problemOf(e));
+    }
+  };
   useEffect(() => {
     setInfo(null);
     setProblem(null);
     if (path) void inspect(path);
+    return () => { request.current++; };
   }, [path]);
   useEffect(() => {
     if (!waiting) return;
@@ -455,6 +496,8 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   }, []);
   const pick = (p: string) => {
     setOthers([...others.filter((o) => o !== p), ...(path ? [path] : [])]);
+    request.current++;
+    setInfo(null);
     setPath(p);
     setEditing(false);
     setAdded(null);
@@ -490,7 +533,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
       return (
         <>
           <span class="muted small">The clone has tapster's files. Commit and push them, then merge them into {info.defaultBranch} if you work on another branch.</span>
-          <Changes repo={target.repo} path={info.path} files={info.dirty} ahead={info.ahead} unpushed={info.unpushed} />
+          <Changes repo={target.repo} path={info.path} revision={info.revision} files={info.dirty} ahead={info.ahead} unpushed={info.unpushed} />
         </>
       );
     }
@@ -498,7 +541,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
       return (
         <>
           <span class="muted small">The clone's last commit has tapster's files but is not on GitHub yet.</span>
-          <Changes repo={target.repo} path={info.path} files={[]} ahead={info.ahead} unpushed={info.unpushed} />
+          <Changes repo={target.repo} path={info.path} revision={info.revision} files={[]} ahead={info.ahead} unpushed={info.unpushed} />
         </>
       );
     }
@@ -506,14 +549,14 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
   };
   const card = status && <StatusCard s={status} onStatus={setStatus} fix={fix} onSettings={info && !added ? () => setEditing(true) : undefined} />;
   return (
-    <Frame title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={onClose}>
+    <Frame focus={target.focus} title={status ? projectTitle(status) : target.repo} sub={path ? tilde(path) : "No clone on this computer"} onClose={applying || running ? () => say("info", "Wait for the current step to finish.") : onClose}>
       {path && !info && !problem && (
         <p class="row muted" role="status">
           <Spinner /> Reading the clone and its repository
         </p>
       )}
       <Problem problem={problem} />
-      {path && others.length > 0 && !added && <OtherClones path={path} others={others} onPick={pick} />}
+      {path && others.length > 0 && !added && !running && !applying && <OtherClones details={target.details} path={path} others={others} onPick={pick} />}
       {run && <RunSteps run={run} />}
       {waiting ? (
         <p class="row muted" role="status">
@@ -539,10 +582,10 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
               </li>
             ))}
           </ul>
-          {!running && !run?.done && (
+          {!running && !run?.done && info && (
             <section class="stack tight">
               <h3 class="section-title">Review and commit the changes</h3>
-              <Changes repo={target.repo} path={path!} files={added.files} ahead={info?.ahead ?? null} unpushed={info?.unpushed ?? []} />
+              <Changes repo={target.repo} path={info.path} revision={info.revision} files={added.files} ahead={info?.ahead ?? null} unpushed={info?.unpushed ?? []} />
             </section>
           )}
           {!running && (card ?? <Spinner label="Reading the project's status" />)}
@@ -563,7 +606,12 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
         </>
       ) : (
         info && (
-          <AddForm
+          <>
+          <BranchSync key={info.path} info={info} onBusy={setApplying} onSynced={async () => {
+            if (path) await inspect(path);
+            void loadClones().catch(() => undefined);
+          }} />
+          <AddForm key={info.revision} onBusy={setApplying}
             info={info}
             hubName={hubName}
             status={status}
@@ -572,12 +620,9 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
               onAdded(a);
             }}
             onOneGo={(o) => void oneGo(o)}
-            onSynced={() => {
-              if (path) void inspect(path);
-              void loadClones().catch(() => undefined);
-            }}
-            onCancel={status ? () => setEditing(false) : null}
+            onCancel={status && !applying ? () => setEditing(false) : null}
           />
+          </>
         )
       )}
     </Frame>

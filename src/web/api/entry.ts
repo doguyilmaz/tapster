@@ -62,8 +62,17 @@ export async function proposal(gh: GitHub, hub: string, name: string, main = "ma
   return { number: pr.number, head: pr.head.sha, entry, repo: pkg.repo, text: text!, url: pr.html_url, main: before! };
 }
 
+export function signingChange(before: string, after: string): string | undefined {
+  const id = (text: string) => {
+    const row = parse(text)[0];
+    return row.bundle_id ?? row.app?.bundle_id;
+  };
+  const from = id(before), to = id(after);
+  if (from !== to) return `Bundle ID changes from ${from ?? "unset"} to ${to ?? "unset"}. Verify the app and its helpers before signing.`;
+}
+
 const entryBody = { hub: z.string(), name: z.string().regex(NAME).max(100), repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/), entry: z.string().max(20_000) };
-const mergeBody = z.object({ ...entryBody, before: z.string().max(20_000).optional(), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
+const mergeBody = z.object({ ...entryBody, approveIdentity: z.boolean().optional(), before: z.string().max(20_000).optional(), sha: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
 
 const ref = (gh: GitHub, hub: string, branch: string) => gh.json<{ object: { sha: string } }>("GET", `/repos/${hub}/git/ref/heads/${branch}`).then((r) => r.object.sha);
 
@@ -85,6 +94,9 @@ async function land(c: Ctx, kind: PullKind): Promise<{ merged: true; deleted: bo
       if (p.entry !== body.entry) throw new TapsterError(WORDS[kind].differs, STALE);
       if (kind === "update" && entryText(p.main, body.name) !== body.before) throw new TapsterError(`the entry of ${body.name} on main changed since this page read it`, STALE);
       if (p.repo.toLowerCase() !== body.repo.toLowerCase()) throw new TapsterError(`the entry publishes ${p.repo}, not ${body.repo}`, REVIEW);
+      if (kind === "update" && body.before && signingChange(body.before, p.entry) && !body.approveIdentity) {
+        throw new TapsterError("The signing identity changed", "Review the new bundle ID and approve it separately before merging.");
+      }
       const settings = await gh.json<{ allow_merge_commit?: boolean }>("GET", `/repos/${hub}`);
       number = p.number;
       return {
@@ -126,14 +138,15 @@ function listedAs(text: string, name: string, repo: string): string {
 }
 
 // Checks an edited entry as the full tapster.yml with only that entry replaced; the page asks on every keystroke.
-async function check(c: Ctx): Promise<{ before: string; problem: { reason: string; fix: string } | null; same: boolean }> {
+async function check(c: Ctx): Promise<{ identityChange?: string; before: string; problem: { reason: string; fix: string } | null; same: boolean }> {
   const body = await readJson(c.req, editBody);
   const { gh, login } = await me(c.s);
   const hub = checkHub(body.hub, login);
   const text = await mainText(c.s, gh, hub);
   const before = listedAs(text, body.name, body.repo);
   try {
-    return { before, problem: null, same: withEntryText(text, body.name, body.entry, hub.split("/")[0]!) === text };
+    const same = withEntryText(text, body.name, body.entry, hub.split("/")[0]!) === text;
+    return { before, problem: null, same, identityChange: signingChange(before, body.entry) };
   } catch (e) {
     if (!(e instanceof TapsterError)) throw e;
     return { before, problem: { reason: e.reason, fix: e.fix }, same: false };

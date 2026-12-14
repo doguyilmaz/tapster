@@ -64,17 +64,78 @@ test("status counts commits once, keeps the count for large ranges and never mar
   } finally { fake.fetch = fetch; }
 });
 
+test("release comparison starts while the pinned workflow is still loading", async () => {
+  const fetch = fake.fetch;
+  app.s.memo.clear();
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let waiting = false;
+  let compared = false;
+  fake.fetch = async (input, init) => {
+    const path = decodeURIComponent(String(input));
+    if (path.includes("/repos/octo/aims/contents/.github/workflows/")) {
+      waiting = true;
+      await pending;
+    }
+    if (path.includes("/repos/octo/aims/compare/")) compared = true;
+    return fetch(input, init);
+  };
+  const result = aims();
+  try {
+    await Bun.sleep(0);
+    expect(waiting).toBe(true);
+    expect(compared).toBe(true);
+  } finally {
+    release();
+    await result.finally(() => { fake.fetch = fetch; });
+  }
+});
+
+test("status starts GitHub reads but waits for the active clone scan before estimating a release", async () => {
+  const fetch = fake.fetch;
+  let finish!: (paths: { repo: string; path: string }[]) => void;
+  app.s.scans.set(HUB, new Promise((resolve) => { finish = resolve; }));
+  let compared = false;
+  let started = false;
+  fake.fetch = async (input, init) => {
+    if (String(input).includes("/repos/octo/aims/commits/HEAD")) started = true;
+    if (String(input).includes("/repos/octo/aims/compare/")) compared = true;
+    return fetch(input, init);
+  };
+  try {
+    const result = aims();
+    await Bun.sleep(0);
+    expect(started).toBe(true);
+    expect(compared).toBe(false);
+    finish([]);
+    await result;
+    expect(compared).toBe(true);
+  } finally {
+    finish([]);
+    app.s.scans.delete(HUB);
+    fake.fetch = fetch;
+  }
+});
+
 test("project status distinguishes automatic releases from manual mode even when the key remains", async () => {
   const repo = fake.get("octo/aims")!;
   const before = repo.files!.get(AUTO_FILE);
+  const initial = repo.head;
   const keys = repo.keys.slice();
   try {
     repo.keys.push({ title: "tapster tags", read_only: false });
+    repo.head = "d".repeat(40);
     repo.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
     expect((await aims()).release).toMatchObject({ auto: "daily", autoTag: true });
+    const start = fake.calls.length;
+    expect((await aims()).release.auto).toBe("daily");
+    expect(fake.calls.slice(start)).not.toContain(`GET /repos/octo/aims/contents/${AUTO_FILE}`);
+    expect(fake.calls.slice(start)).toContain("GET /repos/octo/aims/commits/HEAD");
+    repo.head = "e".repeat(40);
     repo.files!.set(AUTO_FILE, autoWorkflow("off", "main"));
     expect((await aims()).release).toMatchObject({ auto: "off", autoTag: false });
   } finally {
+    repo.head = initial;
     repo.keys.splice(0, repo.keys.length, ...keys);
     if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);
   }
@@ -328,8 +389,8 @@ test("following a release shows its run, then the draft with the hub's note, the
 test("adding a clone that already has tapster's files changes nothing and its diff says so", async () => {
   const path = join(home, "Developer", "aims");
   const info = (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
-  expect(info).toMatchObject({ inHub: true, ready: true, dirty: [], ahead: null });
-  const added = (await call("POST", "/api/projects/add", { hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
+  expect(info).toMatchObject({ inHub: true, ready: true, dirty: [], ahead: 0 });
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
   expect(added.files).toEqual([]);
   expect(added.lines.join("\n")).toContain("octo/homebrew-tap already has the entry for aims");
   const diff = (await call("POST", "/api/projects/diff", { path, files: [".goreleaser.yaml", ".github/workflows/release.yml"] })).data as unknown as DiffView;
@@ -359,4 +420,47 @@ test("the status reads the hub's tapster.yml once, lists its pull requests once 
   expect(urls.filter((u) => u.includes(`/repos/${HUB}/contents/tapster.yml?ref=main`))).toHaveLength(1);
   expect(urls.filter((u) => u.includes(`/repos/${HUB}/pulls?`))).toEqual([`https://api.github.com/repos/${HUB}/pulls?state=open&per_page=100`]);
   expect(peak).toBe(8);
+});
+
+test("an unannotated draft uses only a matching failed job and cannot be blindly retried or retagged", async () => {
+  const repo = fake.get("octo/aims")!;
+  const hub = fake.get(HUB)!;
+  const tag = "v0.9.0";
+  const draft = { id: 777, tag_name: tag, draft: true, prerelease: false, created_at: "2026-10-21T10:00:00Z", published_at: null, assets: [], body: "notes", html_url: "https://github.com/octo/aims/releases/tag/v0.9.0" };
+  repo.releases.unshift(draft);
+  const failed = (id: number, name: string) => {
+    const url = `https://github.com/${HUB}/actions/runs/${id}`;
+    const shared = { status: "completed", conclusion: "failure" };
+    const at = "2026-10-21T10:05:00Z";
+    return { id, event: "workflow_dispatch", created_at: at, head_sha: hub.head, html_url: url, ...shared,
+      jobs: [{ id: id + 100, name: "sign", completed_at: at, html_url: `${url}/job/${id + 100}`, ...shared,
+        annotations: [{ title: "", annotation_level: "failure", message: `${name} ${tag}: the app's bundle id is different` }] }] };
+  };
+  hub.runs.unshift(failed(9902, "other"), failed(9901, "aims"));
+  const count = hub.dispatches;
+  const follow = () => call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&name=aims&tag=${tag}`);
+  expect((await follow()).data.failure).toMatchObject({ run: 9901, step: "sign", url: hub.runs[1]!.jobs![0]!.html_url });
+  expect((await aims()).release.failure?.run).toBe(9901);
+  repo.releases.unshift({ ...draft, id: 778, tag_name: "v0.9.2" });
+  expect((await aims()).release).toMatchObject({ multiple: true, draft: { id: 777 }, failure: { run: 9901 } });
+  expect((await follow()).data.multiple).toBe(true);
+  repo.releases.shift();
+  expect((await call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&name=aims&tag=${tag}&draftId=778`)).status).toBe(400);
+  const original = fake.fetch;
+  fake.fetch = async (url, init) => String(url).includes("/actions/workflows/tapster.yml/runs") ? Response.json({}, { status: 403 }) : original(url, init);
+  try {
+    expect((await follow()).data.unverified).toBe(true);
+    expect((await aims()).release.unverified).toBe(true);
+  } finally { fake.fetch = original; }
+  const retry = (draftId: number) => call("POST", "/api/projects/retry", { hub: HUB, name: "aims", repo: "octo/aims", tag, draftId });
+  expect((await retry(776)).status).toBe(400);
+  expect((await retry(777)).status).toBe(400);
+  expect((await call("POST", "/api/projects/release", { hub: HUB, repo: "octo/aims", tag: "v0.9.1", sha: repo.head })).status).toBe(400);
+  expect(hub.dispatches).toBe(count);
+  expect(repo.tags.has("v0.9.1")).toBe(false);
+  hub.runs.splice(0, 2);
+  expect((await follow()).data.failure).toBeNull();
+  expect((await retry(777)).data.started).toBe(true);
+  expect((await retry(777)).data.started).toBe(false);
+  expect(hub.dispatches).toBe(count + 1);
 });

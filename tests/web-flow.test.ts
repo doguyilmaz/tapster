@@ -130,7 +130,7 @@ test("hub files are previewed, then written in one commit that removes the old w
   ]);
   expect(view.readme).toBe(true);
   expect(view.foreign).toEqual([]);
-  expect((await call("POST", "/api/hub/files", body)).data).toEqual({ result: "committed" });
+  expect((await call("POST", "/api/hub/files", { ...body, approval: (await call("POST", "/api/hub/files/preview", body)).data.approval })).data).toEqual({ result: "committed" });
   const files = fake.get("octo/homebrew-tap")!.files!;
   expect(files.get("README.md")).toBe("# mine\n");
   expect(files.has(".github/workflows/tests.yml")).toBe(false);
@@ -160,7 +160,7 @@ test("a project is inspected, added, diffed and committed, touching only tapster
   expect(info).toMatchObject({ repo: "octo/ebb", kind: "go", workflows: ["release.yml"], workflow: "release.yml", dependabot: true, protected: false, inHub: false, apple: true });
   expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: "/etc" })).status).toBe(400);
   expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: join(home, "Developer", "borrowed") })).status).toBe(400);
-  const added = (await call("POST", "/api/projects/add", { hub: "octo/homebrew-tap", path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
+  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: path })).data.revision, hub: "octo/homebrew-tap", path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
   expect(added.files).toEqual([".goreleaser.yaml", ".github/workflows/release.yml"]);
   expect(added.pr).toContain("/pull/");
   expect(added.entry).toContain("protection: dependabot");
@@ -175,7 +175,7 @@ test("a project is inspected, added, diffed and committed, touching only tapster
   await run("git", ["-C", path, "config", "commit.gpgsign", "false"]);
   await Bun.write(join(path, "unrelated.txt"), "mine");
   await run("git", ["-C", path, "add", "unrelated.txt"]);
-  expect((await call("POST", "/api/projects/commit", { path, files: added.files })).data).toEqual({ committed: true, ahead: null, unpushed: [] });
+  expect((await call("POST", "/api/projects/commit", { path, files: added.files, revision: info.revision, snapshot: added.snapshot })).data).toMatchObject({ committed: true, ahead: 1 });
   const last = (await run("git", ["-C", path, "show", "--name-only", "--format=%s", "HEAD"])).stdout;
   expect(last).toContain("Release through the tapster hub");
   expect(last).toContain(".goreleaser.yaml");
@@ -232,7 +232,7 @@ test("a new tap starts empty, gets protected and receives tapster's README as it
   const body = { hub: "octo/homebrew-fresh", every: null, remove: [], readme: false };
   const preview = (await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView;
   expect(preview.files.map((f) => f.path)).toEqual(["tapster.yml", ".tapster/state.json", "README.md", ".github/workflows/tapster.yml"]);
-  expect((await call("POST", "/api/hub/files", body)).data).toEqual({ result: "committed" });
+  expect((await call("POST", "/api/hub/files", { ...body, approval: (await call("POST", "/api/hub/files/preview", body)).data.approval })).data).toEqual({ result: "committed" });
   const files = fake.get("octo/homebrew-fresh")!.files!;
   expect(files.get("README.md")).toContain("brew trust octo/fresh");
   expect(files.has(".github/workflows/tapster.yml")).toBe(true);
@@ -427,10 +427,18 @@ test("the files step says whether moving the pin changes what runs in the hub", 
   const flow = files.get(".github/workflows/tapster.yml")!;
   files.set(".github/workflows/tapster.yml", flow.replace(/doguyilmaz\/tapster@[0-9a-f]{40} # \S+/g, `doguyilmaz/tapster@${"a".repeat(40)} # v1.0.0`));
   const body = { hub: "octo/homebrew-fresh", every: null, remove: [], readme: false };
+  const impact = async () => (await call("GET", `/api/hub/update-impact?hub=${body.hub}&version=1.7.5`)).data;
+  const start = fake.calls.length;
+  fake.tapsterCompare = { status: "ahead" };
+  expect(await impact()).toEqual({ update: null });
+  expect(fake.calls.slice(start).some((c) => c.endsWith(`/compare/${"a".repeat(40)}...v1.7.5`))).toBe(true);
+  expect(fake.calls.slice(start).every((c) => c.startsWith("GET "))).toBe(true);
   fake.tapsterCompare = { status: "ahead", files: [{ filename: "src/web/client/setup.tsx" }, { filename: "README.md" }] };
+  expect(await impact()).toEqual({ update: "optional" });
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toMatchObject({ from: "v1.0.0", changed: [] });
   fake.tapsterCompare = { status: "ahead", files: [{ filename: "dist/index.js" }, { filename: "src/action/check.ts" }] };
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toMatchObject({ changed: ["dist/index.js"] });
+  expect(await impact()).toEqual({ update: "needed" });
   fake.tapsterCompare = null;
   files.set(".github/workflows/tapster.yml", flow);
   expect(((await call("POST", "/api/hub/files/preview", body)).data as unknown as FilesView).hubCode).toBeNull();

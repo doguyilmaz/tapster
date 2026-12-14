@@ -257,6 +257,10 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const pending = await pendingIds(hubGh, ctx.hub);
   reportInvalid(ctx.invalid, only);
   for (const pkg of ctx.config.packages) {
+    if (pkg.paused || siblings(pkg, ctx.config.packages).some((p) => p.paused)) {
+      core.info(`${pkg.name}: publishing is paused for ${pkg.repo}`);
+      continue;
+    }
     const label = siblings(pkg, ctx.config.packages).length ? pkg.name : undefined;
     if (only && pkg.name !== only && !siblings(pkg, ctx.config.packages).some((s) => s.name === only)) continue;
     let tok: InstallationToken | undefined;

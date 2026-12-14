@@ -8,8 +8,8 @@ import { HubChooser } from "./hubs";
 import { Projects } from "./projects";
 import { Back, Setup } from "./setup";
 import { landing } from "../steps";
-import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hubCached, hubName, loadAccount, loadHub, openStop, path, problemOf, restoreHub, say, session, statusCached, toast } from "./state";
-import { Icon, Note, Spinner } from "./ui";
+import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubName, loadAccount, loadHub, path, problemOf, recall, remember, restoreHub, say, session, statusCached, toast } from "./state";
+import { Icon, Note, Problem, Spinner } from "./ui";
 import { Confirm } from "./confirm";
 import { Banners, watchTapster } from "./update";
 
@@ -20,11 +20,10 @@ const choosing = signal(false);
 function readReturn(): void {
   const l = landing(location.search);
   if (!l) return;
-  history.replaceState(null, "", location.pathname);
+  go(l.open === "extras" ? "/setup?step=extras&tool=doorbell" : "/setup?step=app", true);
   if (l.hub && l.hub !== hubName.value) chooseHub(l.hub, false);
   appResult.value = l.app;
   doorbellResult.value = l.doorbell;
-  openStop.value = l.open;
   back.value = l;
 }
 
@@ -47,12 +46,18 @@ async function start(): Promise<void> {
   }
   readReturn();
   if (!back.value) restoreHub();
+  if (path.value === "/" && hub.value?.packages.length && !back.value) go("/projects", true);
   boot.value = { kind: "ready" };
   const signedIn = loadAccount();
   const here = session.value.here.hub;
-  if (!hubName.value && here) chooseHub(here);
-  else if (hubName.value) void loadHub();
+  if (!hubName.value && here) chooseHub(here, false);
+  const chosen = hubName.value;
+  const loading = chosen ? loadHub() : Promise.resolve();
   await signedIn;
+  if (path.value === "/" && hubName.value && !back.value) {
+    await loading;
+    if (path.value === "/" && hub.value?.name === chosen && hub.value.packages.length) go("/projects", true);
+  }
   watchTapster();
 }
 
@@ -70,17 +75,25 @@ async function quit(): Promise<void> {
   boot.value = { kind: "stopped" };
 }
 
-function Link({ to, children }: { to: string; children: string }) {
-  const current = path.value === to || (to === "/setup" && path.value === "/");
+const themes = ["system", "light", "dark"] as const;
+type Theme = typeof themes[number];
+const theme = signal<Theme>(themes.find((t) => t === recall("tapster.theme")) ?? "system");
+const applyTheme = (t: Theme) => {
+  theme.value = t;
+  document.documentElement.dataset.theme = t;
+};
+applyTheme(theme.value);
+
+function Link({ to, icon, children }: { to: string; icon: "package" | "sliders" | "pulse"; children: string }) {
+  const current = !choosing.value && (path.value === to || (to === "/setup" && path.value === "/"));
   return (
-    <a
-      href={to}
-      aria-current={current ? "page" : undefined}
-      onClick={(e) => {
-        e.preventDefault();
-        go(to);
-      }}
-    >
+    <a href={to} aria-current={current ? "page" : undefined} onClick={(e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      choosing.value = false;
+      if (path.value !== to || location.search) go(to);
+    }}>
+      <Icon name={icon} />
       {children}
     </a>
   );
@@ -88,49 +101,44 @@ function Link({ to, children }: { to: string; children: string }) {
 
 function Header() {
   const acc = account.value;
+  const name = hubName.value;
   return (
     <header class="top">
-      <div class="stripe" />
+      <a href="#main" class="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <div class="bar">
-        <a
-          class="brand"
-          href="/setup"
-          onClick={(e) => {
-            e.preventDefault();
-            go("/setup");
-          }}
-        >
-          <img src="/logo.webp" alt="" width="28" height="28" />
-          tapster <small title={session.value ? `Running tapster ${session.value.version}` : undefined}>setup{session.value && ` · ${session.value.version}`}</small>
-        </a>
-        {hubName.value && (
+        <div class="brand" title={session.value ? `tapster ${session.value.version}` : "tapster"}>
+          <img src="/logo.webp" alt="" width="36" height="36" />
+          tapster
+        </div>
+        {name && <>
+          <button type="button" class="picker" onClick={() => (choosing.value = !choosing.value)} aria-label={`Hub: ${name}. Choose another hub`} aria-expanded={choosing.value} title={name}>
+            <span><small>{name.split("/")[0]} / </small>{name.split("/")[1]}</span>
+            <Icon name="down" />
+          </button>
           <nav class="nav" aria-label="Sections">
-            <Link to="/setup">Setup</Link>
-            <Link to="/projects">Projects</Link>
-            <Link to="/health">Health</Link>
+            <Link to="/projects" icon="package">Projects</Link>
+            <Link to="/health" icon="pulse">Health</Link>
+            <Link to="/setup" icon="sliders">Setup</Link>
           </nav>
-        )}
+        </>}
+        <span class="checking" role="status" aria-live="polite">
+          {(hubCached.value || statusCached.value) && <><Spinner label="" />Checking GitHub…</>}
+        </span>
         <div class="end">
-          {hubName.value && (
-            <button type="button" class="picker" onClick={() => (choosing.value = true)} aria-label={`Hub: ${hubName.value}. Choose another hub`}>
-              <Icon name="package" />
-              <span>{hubName.value}</span>
-              <Icon name="down" />
-            </button>
-          )}
-          <span class="checking" role="status" aria-live="polite">
-            {(hubCached.value || statusCached.value) && (
-              <>
-                <Spinner label="" />
-                Checking GitHub…
-              </>
-            )}
-          </span>
-          {acc?.state === "ok" && <span class="who">@{acc.login}</span>}
+          {acc?.state === "ok" && <span class="who" title={acc.login}>@{acc.login}</span>}
+          <label class="appearance" title={`Appearance (${theme.value})`}>
+            <Icon name={theme.value === "system" ? "screen" : theme.value === "light" ? "sun" : "moon"} />
+            <select aria-label="Appearance" value={theme.value} onChange={(e) => {
+              const value = e.currentTarget.value as Theme;
+              remember("tapster.theme", value);
+              applyTheme(value);
+            }}>
+              {themes.map((t) => <option key={t} value={t}>{t[0]!.toUpperCase() + t.slice(1)}</option>)}
+            </select>
+          </label>
           {session.value?.service === false && (
-            <button type="button" class="btn quiet small" onClick={quit} title="Stop tapster setup">
+            <button type="button" class="quit" onClick={quit} title="Stop tapster setup" aria-label="Stop tapster setup">
               <Icon name="power" />
-              Close
             </button>
           )}
         </div>
@@ -164,8 +172,12 @@ function Page() {
       />
     );
   }
-  if (path.value === "/projects") return <Projects />;
-  if (path.value === "/health") return <Health />;
+  if (path.value === "/projects" || path.value === "/health") {
+    if (hubError.value) return <div class="stack"><Problem problem={hubError.value} /><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div>;
+    if (path.value === "/health" && !hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
+  }
+  if (path.value === "/projects") return <Projects key={hubName.value} />;
+  if (path.value === "/health") return <Health key={hubName.value} />;
   return <Setup />;
 }
 
@@ -175,22 +187,23 @@ function App() {
   if (b.kind === "stopped") return <Stopped />;
   if (b.kind === "no-session" || b.kind === "failed") return <NoSession problem={b.kind === "failed" ? b.problem : null} />;
   const acc = account.value;
+  if (!acc && accountError.value) return <AccountGate />;
   if (!acc && back.value) {
     return (
       <>
         <Header />
-        <main id="main">
+        <main id="main" tabIndex={-1}>
           <Back title={back.value.title} />
         </main>
       </>
     );
   }
-  if (!acc && !(hubCached.value && !accountError.value)) return <Waiting text="Checking your GitHub sign-in" />;
+  if (!acc && !hubCached.value) return <Waiting text="Checking your GitHub sign-in" />;
   if (acc && (acc.state !== "ok" || acc.missing.length)) return <AccountGate />;
   return (
     <>
       <Header />
-      <main id="main">
+      <main id="main" tabIndex={-1}>
         <Banners />
         <Page />
       </main>

@@ -69,7 +69,7 @@ export type AppStart = { action: string; manifest: string; permissions: string[]
 export type FilePlan = { path: string; content: string; before: string | null; change: "create" | "update" | "same" | "remove" };
 
 export type HubCode = { from: string; to: string; changed: string[]; compare: string };
-export type FilesView = { files: FilePlan[]; kept: string[]; pin: string; notes: string[]; foreign: string[]; readme: boolean; hubCode: HubCode | null };
+export type FilesView = { approval?: string; files: FilePlan[]; kept: string[]; pin: string; notes: string[]; foreign: string[]; readme: boolean; hubCode: HubCode | null };
 
 export type ProjectKind = "go" | "bun" | "app";
 
@@ -81,6 +81,7 @@ export type LocalProject = {
   inHub: boolean;
   proposed: string | null;
   others: string[];
+  details?: { path: string; branch: string | null; changed: number }[];
   // adds: the package tapster add would propose for an app of this clone that the hub does not list yet.
   adds?: string | null;
 };
@@ -88,6 +89,9 @@ export type LocalProject = {
 export type ScanView = { projects: LocalProject[]; roots: string[]; others: number; truncated: boolean };
 
 export type InspectView = {
+  revision: string;
+  behind: number | null;
+  policy?: "on" | "off" | "dependabot";
   auto?: "daily" | "push" | "off" | null;
   path: string;
   repo: string;
@@ -115,17 +119,17 @@ export type InspectView = {
 
 export type Unpushed = { sha: string; subject: string; tapster: boolean };
 
-export type CommitResult = { committed: boolean; ahead: number | null; unpushed: Unpushed[] };
+export type CommitResult = { revision: string; committed: boolean; ahead: number | null; unpushed: Unpushed[] };
 
 export type SyncView =
   | { state: "changes"; files: string[] }
   | { state: "synced"; branch: string; from: string | null; stashed: boolean; fetched: boolean; pulled: number; diverged: { ahead: number; behind: number } | null };
 
-export type AddOptionsView = { workflow: string; autoTag: boolean; auto?: "daily" | "push" | "off" | null; certificate?: string; dependabot: boolean; force: boolean };
+export type AddOptionsView = { strict?: boolean; workflow: string; autoTag: boolean; auto?: "daily" | "push" | "off" | null; certificate?: string; dependabot: boolean; force: boolean };
 
-export type AddView = { lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[] };
+export type AddView = { snapshot: string; lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[] };
 
-export type DiffView = { files: { path: string; before: string | null; after: string | null; change: "create" | "update" | "same" | "remove" }[] };
+export type DiffView = { snapshot?: string; files: { path: string; before: string | null; after: string | null; change: "create" | "update" | "same" | "remove" }[] };
 
 // skip, parent and changesRelease are set only when the commit's message carries a skip marker. parent.tag stays
 // undefined until tapster has read the tags.
@@ -156,19 +160,26 @@ export type ProjectStatus = {
   kind: string;
   defaultBranch: string;
   setup: { ok: boolean; problems: string[]; triggers: string[] };
-  protection: { ok: boolean; off: boolean; problems: string[] };
+  protection: { ok: boolean; dependabot?: boolean; off: boolean; problems: string[] };
   entry: { state: "merged" | "proposed" | "missing"; pr: string | null; proposal: { head: string; entry: string } | null; blocked: string | null };
   app: ReachView & { installUrl: string };
+  paused?: boolean;
   release: {
+    failure?: ReleaseFailure | null;
+    unavailable?: boolean;
+    unverified?: boolean;
+    multiple?: boolean;
     latest: { tag: string; url: string; byHub: boolean } | null;
     // waiting: the other packages of the repository whose files the draft still lacks; the hub holds it for them.
-    draft: { tag: string; url: string; note: string | null; waiting?: string[] } | null;
+    draft: { id?: number; tag: string; url: string; note: string | null; waiting?: string[] } | null;
     highest: string | null;
     next: string;
     autoTag: boolean;
     auto?: "daily" | "push" | "off" | null;
     changes?: { since: string; commits: number } | null;
     atHead: string | null;
+    decision?: string;
+    estimate?: boolean;
     suggest: { kind: "patch" | "minor" | "major"; reason: string } | null;
     head: CommitView | null;
   };
@@ -190,14 +201,19 @@ export type ConfigView = {
   pending: { pr: string; head: string | null; entry: string | null; blocked: string | null } | null;
 };
 
-export type EntryCheck = { before: string; problem: Problem | null; same: boolean };
+export type EntryCheck = { identityChange?: string; before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 5;
+export const STATUS_VIEW_VERSION = 6;
 
 export type StatusView = { projects: ProjectStatus[] };
 
+export type ReleaseFailure = { reason: string; step: string; url: string; head: string; run: number };
 export type FollowView = {
+  unverified?: boolean;
+  multiple?: boolean;
+  failure?: ReleaseFailure | null;
+  draftId?: number;
   run: { status: string; conclusion: string | null; url: string } | null;
   draft: { url: string; note: string | null } | null;
   published: { url: string; byHub: boolean } | null;

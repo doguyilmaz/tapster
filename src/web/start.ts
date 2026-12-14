@@ -15,6 +15,7 @@ import { hubRoutes, appCallback, warmStart } from "./api/hub";
 import { doorbellRoutes } from "./api/doorbell";
 import { keyRoutes } from "./api/keys";
 import { linuxRoutes } from "./api/linux";
+import { manageRoutes } from "./api/manage";
 import { entryRoutes } from "./api/entry";
 import { projectRoutes } from "./api/projects";
 import { statusRoutes } from "./api/status";
@@ -56,6 +57,7 @@ export function routes(s: Session, quit: () => void): Routes {
     ...projectRoutes,
     ...statusRoutes,
     ...entryRoutes,
+    ...manageRoutes,
     ...updateRoutes,
     "GET /api/session": async (): Promise<SessionView> => {
       const repo = await currentRepo(s.deps.cwd).catch(() => null);
@@ -126,13 +128,13 @@ const STABLE = new Set(["brew", "bun", "npm"]);
 
 async function openService(d: Deps, open: boolean): Promise<boolean> {
   if (TAPSTER.sha !== null) await refreshService(serviceFiles(d.home).sock, TAPSTER.version);
-  const answer = (await askService(serviceFiles(d.home).sock, "pair")) as { link?: unknown } | null;
+  const answer = (await askService(serviceFiles(d.home).sock, "pair")) as { link?: unknown; friendly?: boolean } | null;
   const link = typeof answer?.link === "string" && /^http:\/\/127\.0\.0\.1:\d{4,5}\/#c=[0-9a-f]{32}$/.test(answer.link) ? answer.link : null;
   if (!link) return false;
   d.log(`tapster setup runs as a service on this computer at ${new URL(link).origin}.`);
-  d.log(open ? "It opens in your browser now. If it does not, open this link (it works once):" : "Open this link in your browser (it works once):");
+  d.log(open && answer?.friendly ? "Opening tapster.localhost. If your browser cannot reach it, use this one-time fallback link:" : "Open this link in your browser (it works once):");
   d.log(`\n  ${link}\n`);
-  if (open) d.open(link);
+  if (open) d.open(answer?.friendly === true ? link.replace("127.0.0.1", "tapster.localhost") : link);
   return true;
 }
 
@@ -214,10 +216,10 @@ export async function setup(args: string[], deps?: Deps): Promise<void> {
   const show = () => {
     const link = s.link();
     d.log(`\n  ${link}\n`);
-    if (o.open) d.open(link);
+    if (o.open) d.open(link.replace("127.0.0.1", "tapster.localhost"));
   };
   d.log(`tapster setup runs on this computer at http://127.0.0.1:${server.port}. Your keys go from here to your own GitHub account only.`);
-  d.log(o.open ? "It opens in your browser now. If it does not, open this link (it works once):" : "Open this link in your browser (it works once):");
+  d.log(o.open ? "Opening tapster.localhost. If your browser cannot reach it, use this one-time fallback link:" : "Open this link in your browser (it works once):");
   show();
   d.log("Press Enter for a fresh link, for example after closing the tab. Ctrl+C stops tapster setup.");
   if (STABLE.has(installKind(d.where))) d.log("To keep tapster setup running on this computer, run tapster service install.");

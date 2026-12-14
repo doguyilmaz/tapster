@@ -190,3 +190,13 @@ test("running add again keeps the deploy keys and the Dependabot branches it all
   expect(bodies[1]!.bypass_actors.some((a) => a.actor_type === "DeployKey")).toBe(false);
   expect(bodies[1]!.conditions.ref_name.exclude).toEqual(["refs/heads/dependabot/**"]);
 });
+
+test("an explicit strict choice restores branch coverage without removing tag key access", async () => {
+  const keys = [...admin, { actor_id: null, actor_type: "DeployKey", bypass_mode: "always" }];
+  const open = { conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/heads/dependabot/**"] } } };
+  const f = fake([tags({ bypass_actors: keys }), branch(open)]);
+  await createProtection(f.gh, "o/p", "main", false, false);
+  const changes = f.writes.map(([, , b]) => b as { target: string; conditions: { ref_name: { exclude: string[] } }; bypass_actors: { actor_type: string }[] });
+  expect(changes.find((b) => b.target === "branch")!.conditions.ref_name.exclude).toEqual([]);
+  expect(changes.find((b) => b.target === "tag")!.bypass_actors.some((a) => a.actor_type === "DeployKey")).toBe(true);
+});

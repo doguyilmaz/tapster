@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CloneFacts, cloneFacts, defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, scanClones } from "../src/web/scan";
+import { type CloneFacts, cloneFacts, defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, scanClones, scanFolders } from "../src/web/scan";
 
 const base = mkdtempSync(join(tmpdir(), "scan-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -169,4 +169,16 @@ test("tapster add never writes through a link in the clone", async () => {
   symlinkSync(join(outside, "planted.yml"), join(dangling, ".github", "workflows", "release.yml"));
   await expect(writeInside(dangling, ".github/workflows/release.yml", "x")).rejects.toThrow(/not a regular file/);
   expect(readdirSync(outside)).toEqual([]);
+});
+
+test("the web scan yields to other requests and keeps the same limits and results", async () => {
+  const root = join(base, "folders");
+  for (let i = 0; i < 65; i++) clone(join(root, String(i)), `https://github.com/me/tool-${i}`);
+  let served = false;
+  setImmediate(() => { served = true; });
+  const scan = await scanFolders([root]);
+  expect(served).toBe(true);
+  expect(scan.found.length).toBe(65);
+  expect(scan).toEqual(scanClones([root]));
+  expect(await scanFolders([root], { maxDirs: 33 })).toEqual(scanClones([root], { maxDirs: 33 }));
 });

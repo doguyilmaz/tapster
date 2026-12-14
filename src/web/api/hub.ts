@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { parse } from "yaml";
+import { digest } from "../git";
 import { z } from "zod";
 import { type HubConfig, isApp, macosCode, parseHub } from "../../config";
 import { GitHubError, TapsterError } from "../../errors";
@@ -193,6 +194,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   const stateP = read(".tapster/state.json");
   const readmeP = read("README.md");
   const flowP = read(FLOW);
+  const codeP = flowP.then((flow) => pinState(flow, TAPSTER, s.deps.pin) === "older" ? hubCode(gh, flow, s.deps.pin ?? TAPSTER.sha) : null);
   const flowsP = onMain(get<{ name: string; type: string }[]>("/contents/.github/workflows?ref=main").catch(() => []), []).then(async (dir) => {
     const others = dir.filter((x) => x.type === "file" && /\.ya?ml$/.test(x.name) && x.name !== "tapster.yml");
     return Object.fromEntries(await Promise.all(others.map(async (f) => [f.name, (await read(`.github/workflows/${f.name}`)) ?? ""] as const)));
@@ -204,7 +206,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   });
   const linuxP = Promise.all([configP, parsedP, secretsP]).then(([config, parsed, secrets]) => linuxView(s, hub, config, parsed?.config ?? null, secrets.map((x) => x.name)));
   const selectedFor = actionsP.then((a) => (a.allowed_actions === "selected" ? selectedP : null));
-  quiet(emptyP, envP, varsP, secretsP, policiesP, rulesetsP, actionsP, selectedFor, tokenPermsP, configP, stateP, readmeP, flowP, flowsP, installP, linuxP);
+  quiet(emptyP, envP, varsP, secretsP, policiesP, rulesetsP, actionsP, selectedFor, tokenPermsP, configP, stateP, readmeP, flowP, codeP, flowsP, installP, linuxP);
   const repo = await repoP;
   const [empty, env, vars, secrets, policies, rulesets, actions, selected, tokenPerms, issues, config, state, readme, flow, flows, install, linux] = await Promise.all([
     emptyP,
@@ -243,7 +245,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   const hasApple = Boolean(v("TAPSTER_TEAM_ID")) || names(secrets).includes("MACOS_NOTARY_KEY");
   const pinned = flow ? PIN.exec(flow) : null;
   const workflow = pinState(flow, TAPSTER, s.deps.pin);
-  const code = workflow === "older" ? await hubCode(gh, flow, s.deps.pin ?? TAPSTER.sha) : null;
+  const code = await codeP;
   const issue = issues.find((i) => i.title === ISSUE_TITLE && i.user?.login === "github-actions[bot]");
   return {
     name: hub,
@@ -264,7 +266,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
       readme: readme !== null,
       workflow,
       pinned: pinned ? `${pinned[2]} (${pinned[1]!.slice(0, 7)})` : null,
-      update: code ? (code.changed.length ? "needed" : "optional") : null,
+      update: impact(code?.changed ?? null),
       every: flow ? everyFromFlow(flow) : null,
     },
     packages: (parsed?.config.packages ?? []).map((p) => ({ name: p.name, repo: p.repo, kind: isApp(p) ? "app" : p.kind, macos: macosCode(p), certificate: p.certificate ?? null })),
@@ -305,7 +307,7 @@ async function appStart(c: Ctx): Promise<AppStart> {
   const state = randomBytes(16).toString("hex");
   for (const [k, p] of c.s.pending) if (Date.now() - p.at > 3_600_000) c.s.pending.delete(k);
   c.s.pending.set(state, { hub, owner: login, at: Date.now() });
-  const manifest = appManifest(login, hub, `http://127.0.0.1:${c.s.port}/app/callback`) as { name: string };
+  const manifest = appManifest(login, hub, `http://${c.req.headers.get("host")}/app/callback`) as { name: string };
   return { action: `https://github.com/settings/apps/new?state=${state}`, manifest: JSON.stringify(manifest), permissions: permissionLines(manifest), name: manifest.name };
 }
 
@@ -447,17 +449,27 @@ const filesQuery = z.object({ hub: z.string(), every: z.number().int().nullable(
 const HUB_CODE = /^(dist\/|action\.yml$|templates\/hub\/)/;
 export const hubCodeFiles = (files: string[]) => files.filter((f) => HUB_CODE.test(f));
 
-async function hubCode(gh: GitHub, flow: string | null, target: string | null): Promise<HubCode | null> {
-  const pinned = flow ? PIN.exec(flow) : null;
-  if (!pinned || !target || pinned[1] === target) return null;
+function impact(changed: string[] | null): HubView["files"]["update"] {
+  return changed ? (changed.length ? "needed" : "optional") : null;
+}
+
+async function hubChanges(gh: GitHub, pinned: RegExpExecArray, target: string): Promise<string[] | null> {
   try {
     const cmp = await gh.json<{ status: string; files?: { filename: string }[] }>("GET", `/repos/doguyilmaz/tapster/compare/${pinned[1]}...${target}`);
-    if (cmp.status !== "ahead") return null;
-    const files = (cmp.files ?? []).map((f) => f.filename);
-    return { from: pinned[2]!, to: `v${TAPSTER.version}`, changed: files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files), compare: `https://github.com/doguyilmaz/tapster/compare/${pinned[1]!.slice(0, 12)}...${target.slice(0, 12)}` };
+    if (cmp.status !== "ahead" || !Array.isArray(cmp.files)) return null;
+    const files = cmp.files.map((f) => f.filename);
+    return files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files);
   } catch {
     return null;
   }
+}
+
+async function hubCode(gh: GitHub, flow: string | null, target: string | null): Promise<HubCode | null> {
+  const pinned = flow ? PIN.exec(flow) : null;
+  if (!pinned || !target || pinned[1] === target) return null;
+  const changed = await hubChanges(gh, pinned, target);
+  if (!changed) return null;
+  return { from: pinned[2]!, to: `v${TAPSTER.version}`, changed, compare: `https://github.com/doguyilmaz/tapster/compare/${pinned[1]!.slice(0, 12)}...${target.slice(0, 12)}` };
 }
 
 export async function filePlan(pin: string | null, gh: GitHub, hub: string, every: number | null, remove: string[], readme: boolean, read: (p: string) => Promise<string | null>): Promise<FilesView> {
@@ -481,21 +493,29 @@ export async function filePlan(pin: string | null, gh: GitHub, hub: string, ever
 async function filesPreview(c: Ctx): Promise<FilesView> {
   const q = await readJson(c.req, filesQuery);
   const { gh, hub, login } = await hubFrom(c, q.hub);
-  const view = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, (p) => readHubFile(gh, hub, p, "main"));
+  const head = await mainRef(gh, hub);
+  const view = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, (p) => head ? readHubFile(gh, hub, p, head) : Promise.resolve(null));
   const foreign = await foreignWrites(gh, hub, login).catch(() => []);
-  return { ...view, foreign: foreign.filter((w) => !w.startsWith("GitHub shows no push by")) };
+  return { ...view, approval: digest([q, head, view.files]), foreign: foreign.filter((w) => !w.startsWith("GitHub shows no push by")) };
 }
 
 async function filesCommit(c: Ctx) {
-  const q = await readJson(c.req, filesQuery);
+  const { approval, ...q } = await readJson(c.req, filesQuery.extend({ approval: z.string().length(64) }));
   const { gh, hub, login } = await hubFrom(c, q.hub);
-  if ((await mainRef(gh, hub)) === null) {
+  const changed = () => new TapsterError("The hub changed after your review", "Preview the new diff and approve it again.");
+  const empty = await mainRef(gh, hub) === null;
+  let seed: string | null = null;
+  if (empty) {
+    const first = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, async () => null);
+    if (approval !== digest([q, null, first.files])) throw changed();
     const readme = starterFiles(hub).find((f) => f.path === "README.md")!;
-    await gh.json("PUT", `/repos/${hub}/contents/README.md`, { message: "Start the tap", content: Buffer.from(readme.content).toString("base64"), branch: "main" });
+    const made = await gh.json<{ commit: { sha: string } }>("PUT", `/repos/${hub}/contents/README.md`, { message: "Start the tap", content: Buffer.from(readme.content).toString("base64"), branch: "main" });
+    seed = made.commit.sha;
     if ((await gh.json<{ default_branch: string }>("GET", `/repos/${hub}`)).default_branch !== "main") await gh.json("PATCH", `/repos/${hub}`, { default_branch: "main" });
   }
-  const result = await writeMain(gh, hub, login, async (_, read) => {
+  const result = await writeMain(gh, hub, login, async (head, read) => {
     const plan = await filePlan(c.s.deps.pin, gh, hub, q.every, q.remove, q.readme, read);
+    if (empty ? head !== seed : approval !== digest([q, head, plan.files])) throw changed();
     return { message: "Set up tapster", files: plan.files.filter((f) => f.change !== "same").map((f) => ({ path: f.path, content: f.change === "remove" ? null : f.content })) };
   });
   return { result };
@@ -557,19 +577,22 @@ async function health(c: Ctx): Promise<HealthView> {
 
 export type HubRunState = { id: number; status: string; conclusion: string | null; created_at: string; updated_at?: string; html_url: string; head_sha: string };
 
-export const hubRunList = (gh: GitHub, hub: string) =>
-  gh.json<{ workflow_runs: HubRunState[] }>("GET", `/repos/${hub}/actions/workflows/tapster.yml/runs?per_page=10`).then((r) => r.workflow_runs, () => [] as HubRunState[]);
+export const hubRunList = (gh: GitHub, hub: string, required = false) =>
+  gh.json<{ workflow_runs: HubRunState[] }>("GET", `/repos/${hub}/actions/workflows/tapster.yml/runs?per_page=${required ? 100 : 10}`).then((r) => r.workflow_runs, (e) => {
+    if (required) throw e;
+    return [] as HubRunState[];
+  });
 
 // A dispatched run takes a few seconds to show in the list, so the session waits up to a minute for a run it has not seen yet.
-export async function startHubRun(s: Session, gh: GitHub, hub: string): Promise<{ started: boolean; run: string | null }> {
-  const runs = await hubRunList(gh, hub);
+export async function startHubRun(s: Session, gh: GitHub, hub: string, name?: string): Promise<{ started: boolean; run: string | null }> {
+  const runs = await hubRunList(gh, hub, true);
   const live = runs.find((r) => r.status !== "completed");
   if (live) return { started: false, run: live.html_url };
   const sent = s.dispatched.get(hub);
   if (sent && Date.now() - sent.at < 60_000 && runs.every((r) => sent.known.includes(r.id))) return { started: false, run: null };
   s.dispatched.set(hub, { at: Date.now(), known: runs.map((r) => r.id) });
   try {
-    await gh.json("POST", `/repos/${hub}/actions/workflows/tapster.yml/dispatches`, { ref: "main" });
+    await gh.json("POST", `/repos/${hub}/actions/workflows/tapster.yml/dispatches`, { ref: "main", ...(name ? { inputs: { package: name } } : {}) });
   } catch (e) {
     if (sent) s.dispatched.set(hub, sent);
     else s.dispatched.delete(hub);
@@ -618,6 +641,14 @@ export const hubRoutes: Routes = {
     const early = takeWarm<HubView>(c.s, `hub:${asked}`);
     const { gh, hub } = await hubFrom(c, asked);
     return (await early) ?? hubView(c.s, gh, hub);
+  },
+  // Compare the proposed release, not the version currently serving the page.
+  "GET /api/hub/update-impact": async (c) => {
+    const version = z.string().regex(/^\d+\.\d+\.\d+$/).parse(c.url.searchParams.get("version"));
+    const { gh, hub } = await hubFrom(c, c.url.searchParams.get("hub"));
+    const flow = await readHubFile(gh, hub, FLOW, "main");
+    const pinned = flow ? PIN.exec(flow) : null;
+    return { update: pinned ? impact(await hubChanges(gh, pinned, `v${version}`)) : null };
   },
   "POST /api/hub/protect": protect,
   "POST /api/hub/app": appStart,

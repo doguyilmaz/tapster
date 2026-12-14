@@ -1,6 +1,6 @@
 import { GitHubError, TapsterError } from "../errors";
 
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'";
+export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'";
 
 const BASE: Record<string, string> = {
   "content-security-policy": CSP,
@@ -26,5 +26,5 @@ export function problem(e: unknown): { status: number; body: { error: Problem } 
 }
 
 export function hostAllowed(host: string | null, port: number): boolean {
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+  return host === `tapster.localhost:${port}` || host === `127.0.0.1:${port}` || host === `localhost:${port}`;
 }

@@ -1,12 +1,13 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { FollowView, Problem as ProblemView, ProjectStatus, ReachView } from "../contract";
-import { type ProjectStep, type ProjectStepId, bumps, canRelease, followSteps, projectNext, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
+import { type ProjectStep, type ProjectStepId, bumps, canRelease, followSteps, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
 import { get, post } from "./api";
 import { confirm } from "./confirm";
-import { hub, hubName, problemOf, say, statusOf, tilde } from "./state";
+import { hub, hubName, problemOf, say, statusOf } from "./state";
 import { Badge, Busy, Cmd, Icon, Note, Out, Problem, Spinner, ofProject } from "./ui";
 import { capFirst } from "../steps";
+import { Manage } from "./manage";
 import { Configuration } from "./config";
 
 export const KIND: Record<string, string> = { go: "Go with GoReleaser", bun: "Bun", app: "Mac app with Sparkle" };
@@ -21,12 +22,6 @@ const q = (s: ProjectStatus) => `hub=${encodeURIComponent(hubName.value ?? "")}&
 // A repository that publishes several packages shows each by its package name too.
 export const projectTitle = (s: Pick<ProjectStatus, "repo" | "name" | "shares">) => (s.shares?.length ? `${s.repo} · ${s.name}` : s.repo);
 
-export function StatusBadge({ s }: { s: ProjectStatus }) {
-  const next = projectNext(s);
-  if (!next) return <Badge tone="ok">{s.release.latest ? `Published ${s.release.latest.tag}` : "Ready"}</Badge>;
-  return <Badge tone={next.state === "attention" ? "error" : next.state === "wait" ? undefined : "next"}>{next.label}</Badge>;
-}
-
 export function ReleaseModeBadge({ s }: { s: ProjectStatus }) {
   const mode = releaseMode(s);
   return mode ? <Badge title={mode.detail}>{mode.label}</Badge> : null;
@@ -34,36 +29,6 @@ export function ReleaseModeBadge({ s }: { s: ProjectStatus }) {
 
 function UpdateBadges({ s }: { s: ProjectStatus }) {
   return <>{projectUpdates(s).map((update) => <Badge key={update.id} tone={update.tone} title={update.detail}>{update.label}</Badge>)}</>;
-}
-
-export function StatusRows({ list, paths, onOpen, onSettings }: { list: ProjectStatus[]; paths: Map<string, string>; onOpen: (s: ProjectStatus) => void; onSettings?: (s: ProjectStatus) => void }) {
-  return (
-    <div class="card list">
-      {list.map((s) => {
-        const path = paths.get(s.repo.toLowerCase());
-        const updates = projectUpdates(s);
-        const id = `project-updates-${s.name}`;
-        return (
-          <div class="item project-item" key={`${s.repo} ${s.name}`}>
-            <button type="button" class="link" onClick={() => onOpen(s)} aria-describedby={updates.length ? id : undefined}>
-              <span class="project-name">
-                {updates.length > 0 && <span class="project-change-dot" aria-hidden="true" />}
-                <span class="name">{projectTitle(s)}</span>
-              </span>
-              <span class="path">{path ? tilde(path) : "No clone on this computer"}</span>
-            </button>
-            <span class="row project-meta" id={id}>
-              <Badge>{KIND[s.kind] ?? s.kind}</Badge>
-              <ReleaseModeBadge s={s} />
-              <UpdateBadges s={s} />
-              <StatusBadge s={s} />
-              {onSettings && <button type="button" class="btn secondary small" onClick={() => onSettings(s)} disabled={!path} title={path ? undefined : "Add this project’s clone folder in Projects to edit release settings"} aria-label={`Release settings for ${projectTitle(s)}`}>Release settings</button>}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 const MARK: Record<ProjectStep["state"], { icon: "check" | "alert" | "circle" | "loader"; cls: string; label: string }> = {
@@ -83,9 +48,9 @@ const sentence = (parts: string[]) => {
   return `${capFirst(text)}.`;
 };
 
-function Step({ state, title, children }: { state: ProjectStep["state"]; title: string; children: ComponentChildren }) {
+function Step({ id, state, title, children }: { id: ProjectStepId; state: ProjectStep["state"]; title: string; children: ComponentChildren }) {
   return (
-    <li>
+    <li data-step={id}>
       <Mark state={state} />
       <span class="stack tight" style="gap: 0.3rem; flex: 1; min-width: 0">
         <strong>{title}</strong>
@@ -277,55 +242,69 @@ function EntryStep({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSta
 
 function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus: (s: ProjectStatus) => void }) {
   const [view, setView] = useState<FollowView | null>(null);
-  const [kick, setKick] = useState<{ started: boolean; doorbell: boolean } | null>(null);
+  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const [pending, setPending] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const retried = useRef<{ run?: number; at: number } | null>(null);
+  const [checking, setChecking] = useState(true);
+  const hubAtStart = hubName.value;
+  const draftId = s.release.draft?.tag === tag ? s.release.draft.id : undefined;
   useEffect(() => {
     let timer = 0;
-    let wait = 5000;
-    let kicked = false;
+    const abort = new AbortController();
+    let cancelled = false;
+    let count = 0;
     const tick = async () => {
+      if (cancelled || hubName.value !== hubAtStart) return;
       if (!document.hidden) {
         try {
-          const v = await get<FollowView>(`/api/projects/follow?${q(s)}&tag=${encodeURIComponent(tag)}`);
+          const v = await get<FollowView>(`/api/projects/follow?${q(s)}&tag=${encodeURIComponent(tag)}${draftId ? `&draftId=${draftId}` : ""}`, abort.signal);
+          if (cancelled) return;
           setView(v);
-          wait = 5000;
-          if (v.draft && !v.draft.note && !kicked) {
-            kicked = true;
-            setKick(await post<{ started: boolean; doorbell: boolean }>("/api/projects/publish", { hub: hubName.value, repo: s.repo }));
-          }
-          const failed = v.run?.status === "completed" && v.run.conclusion !== "success" && !v.draft && !v.published;
-          if (v.published || v.draft?.note || failed) {
-            const next = await statusOf(s.repo, s.name).catch(() => null);
-            if (next) onStatus(next);
+          setProblem(null);
+          const failed = v.run?.status === "completed" && v.run.conclusion !== "success" && !v.published;
+          const sent = retried.current;
+          const waiting = sent && (!v.failure || v.failure.run === sent.run) && (v.hubRun || Date.now() - sent.at < 60_000);
+          if (v.published || v.unverified || (!waiting && (v.failure || v.draft?.note || failed)) || ++count >= 60) {
+            retried.current = null;
+            setChecking(false);
+            const next = await statusOf(s.repo, s.name);
+            if (!cancelled && next) onStatus(next);
             return;
           }
-        } catch {
-          wait = Math.min(wait * 2, 30000);
+        } catch (e) {
+          if (!cancelled) { setProblem(problemOf(e)); setChecking(false); }
+          return;
         }
       }
-      timer = window.setTimeout(tick, wait);
+      if (!cancelled) timer = window.setTimeout(tick, 5000);
     };
-    timer = window.setTimeout(tick, 1000);
-    return () => clearTimeout(timer);
-  }, [tag, s.repo]);
+    setChecking(true);
+    void tick();
+    return () => { cancelled = true; abort.abort(); clearTimeout(timer); };
+  }, [tag, draftId, s.repo, s.name, hubAtStart, retry]);
+  const publish = async () => {
+    if (!view?.draftId || !(await confirm(`Recheck ${tag}?`, <p>Run the hub for {s.name} and any packages sharing this draft. No new tag is created.</p>, "Recheck draft"))) return;
+    setPending(true);
+    try {
+      const result = await post<{ started: boolean }>("/api/projects/retry", { hub: hubAtStart, repo: s.repo, name: s.name, tag, draftId: view.draftId });
+      say("info", result.started ? "Requested a hub check." : "A hub check is already pending. Check its result before retrying.");
+      retried.current = { run: view.failure?.run, at: Date.now() };
+      setRetry((n) => n + 1);
+    } catch (e) { setProblem(problemOf(e)); }
+    finally { setPending(false); }
+  };
   const run = view?.run ?? null;
   const ran = run?.status === "completed";
   const runOk = ran && run.conclusion === "success";
   const draftOpen = Boolean(view?.draft || view?.published);
-  const hubRun = kick ? (view?.hubRun ?? null) : null;
-  const seen = useRef(false);
-  if (hubRun && hubRun.status !== "completed") seen.current = true;
-  const hubBusy = (hubRun !== null && hubRun.status !== "completed") || Boolean(kick?.started && !seen.current);
-  const publishing = view?.published
-    ? "Published"
-    : view?.draft?.note
-      ? "The hub will not publish it until the draft is fixed"
-      : hubBusy
-        ? kick?.doorbell
-          ? "The doorbell started the hub; it signs and publishes it now"
-          : "The hub signs and publishes it now"
-        : kick?.doorbell
-          ? "The doorbell starts the hub"
-          : "The hub signs and publishes it on its next run";
+  const hubRun = view?.hubRun;
+  const failure = view ? view.failure : s.release.failure;
+  const hubBusy = !!hubRun;
+  const publishing = view?.published ? "Published" : view?.unverified ? "GitHub could not verify this draft’s result." : retried.current && checking ? "Rechecking this draft…" : failure ? `${failure.step}: ${failure.reason}`
+    : view?.draft?.note ? "Review the draft before retrying"
+    : hubBusy ? "The hub is busy. This package’s result is still unverified."
+    : !checking ? "No confirmed result for this tag" : "Waiting for the hub to publish this tag";
   const states = followSteps({
     run: !run ? "none" : !ran ? "running" : runOk ? "ok" : "failed",
     draft: view?.draft?.note ? "note" : view?.draft ? "open" : "none",
@@ -351,11 +330,16 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
         <strong>Tagged {tag}</strong> <span class="muted">on {s.defaultBranch}.</span>
       </p>
       <ol class="checks" aria-live="polite">
-        {item(states[0]!, !run ? "The release workflow starts" : !ran ? "The release workflow runs" : runOk || draftOpen ? "The release workflow finished" : `The release workflow ended: ${run.conclusion ?? "unknown"}`, run ? { href: run.url, label: "Open the run" } : undefined)}
+        {item(states[0]!, !run ? "The release workflow starts" : !ran ? "The release workflow runs" : runOk ? "The release workflow finished" : `The release workflow ended: ${run.conclusion ?? "unknown"}`, run ? { href: run.url, label: "Open the run" } : undefined)}
         {item(states[1]!, view?.draft?.note ? view.draft.note : draftOpen ? "The workflow opened the draft" : "The workflow opens a draft", view?.draft ? { href: view.draft.url, label: "Open the draft" } : undefined)}
-        {item(states[2]!, publishing, view?.published ? { href: view.published.url, label: "Open the release" } : hubBusy && hubRun ? { href: hubRun.url, label: "Open the hub's run" } : { href: view?.hub ?? "#", label: "Hub runs" })}
+        {item(failure ? "attention" : states[2]!, publishing, failure ? { href: failure.url, label: "Open failed job" } : view?.published ? { href: view.published.url, label: "Open the release" } : hubBusy && hubRun ? { href: hubRun.url, label: "Open the hub's run" } : { href: view?.hub ?? "#", label: "Hub runs" })}
       </ol>
-      {!view?.published && <p class="muted small">Without this page open, the hub publishes it on its next scheduled run. GitHub can start those hours late; the doorbell starts the hub right away.</p>}
+      <Problem problem={problem} />
+      <div class="row">
+        {!checking && !view?.published && <button class="btn secondary small" onClick={() => setRetry((n) => n + 1)}>Check again</button>}
+        {view?.multiple && <Note tone="warn">The hub checks all drafts for this repository. Resolve the other drafts on GitHub before retrying.</Note>}
+        {view?.draft && !view.multiple && !view.unverified && !s.paused && !s.release.draft?.waiting?.length && <Busy class="btn secondary small" busy={pending} disabled={hubBusy || !!retried.current && checking} onClick={publish}>Recheck existing draft</Busy>}
+      </div>
     </div>
   );
 }
@@ -367,8 +351,10 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [started, setStarted] = useState<string | null>(null);
   useEffect(() => setVersion(preferred), [preferred]);
-  const inFlight = started ?? (s.release.atHead && s.release.latest?.tag !== s.release.atHead ? s.release.atHead : null);
-  if (inFlight) return <Follow s={s} tag={inFlight} onStatus={onStatus} />;
+  const inFlight = s.release.draft?.tag ?? started ?? (s.release.atHead && s.release.latest?.tag !== s.release.atHead ? s.release.atHead : null);
+  if (s.release.unavailable) return <Note tone="warn">GitHub did not return a complete release list. Refresh before creating a tag.</Note>;
+  if (s.paused) return <p class="muted">Publishing is paused for this repository.</p>;
+  if (inFlight) return <Follow key={`${inFlight}:${s.release.draft?.id}`} s={s} tag={inFlight} onStatus={onStatus} />;
   const gate = canRelease(s);
   const parent = s.release.head?.skip ? releasableParent(s.release.head) : null;
   const before = parent ? tagCommand(s.repo, s.release.next, { sha: parent.sha }) : null;
@@ -428,7 +414,7 @@ function ReleaseBox({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectSt
         <input id={id} class="input mono" value={version} onInput={(e) => setVersion((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" aria-invalid={bad ? "true" : undefined} aria-describedby={`${id}-hint`} />
         <span class={bad ? "hint bad" : "hint"} id={`${id}-hint`}>
           {bad ? `${bad}.` : !s.release.highest ? "GitHub has no version tag for this project yet." : `${tag === next.major ? "The next major" : tag === next.minor ? "The next minor" : tag === next.patch ? "The next patch" : "A version"} after ${s.release.highest}, the highest tag on GitHub.`}
-          {!bad && s.release.suggest && tag === preferred && ` Suggested because ${s.release.suggest.reason}.`}
+          {!bad && s.release.suggest && tag === preferred && ` ${s.release.estimate ? "Estimated from commit messages because" : "Suggested because"} ${s.release.suggest.reason}.`}
         </span>
       </div>
       {s.entry.state !== "merged" && <Note tone="info">The hub publishes it once you merge the hub entry.</Note>}
@@ -491,13 +477,14 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           {s.release.changes && <span class="muted small">{s.release.changes.commits.toLocaleString()} new {s.release.changes.commits === 1 ? "commit" : "commits"} since {s.release.changes.since}.</span>}
         </div>
       )}
+      {r.failure && <><div data-step="failure"><Note tone="error" title={r.failure.step}>{r.failure.reason} <Out href={r.failure.url}>Failed job</Out></Note></div><Configuration s={s} onStatus={onStatus} /></>}
       {s.unreadable ? (
         <Note tone="error" title={`GitHub did not show ${s.repo}`}>
           <span>{s.unreadable} If the repository was renamed or deleted, change or remove its entry in the hub's tapster.yml.</span>
         </Note>
       ) : (
       <ol class="checks status">
-        <Step state={state("setup")} title="Release workflow">
+        <Step id="setup" state={state("setup")} title="Release workflow">
           {s.setup.ok ? (
             <>
               <span class="muted">On {s.defaultBranch}, the release workflow opens drafts, attests the archives and leaves signing to the hub.</span>
@@ -516,11 +503,11 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("protect")} title="Protection">
+        <Step id="protect" state={state("protect")} title="Protection">
           {s.protection.off ? (
             <span class="muted">The hub entry sets protection: off, so a stolen App key could tag code the hub would sign.</span>
           ) : s.protection.ok ? (
-            <span class="muted">Only you can create, move or delete its branches and tags.</span>
+            <span class="muted">{s.protection.dependabot ? "The hub allows writers on dependabot/** branches." : "Rules cover all branches."} {s.release.autoTag ? "Deploy keys can push tags." : "Tag protection is active."}</span>
           ) : (
             <>
               <span class="muted">Not protected by tapster's rulesets. {sentence(s.protection.problems)}</span>
@@ -528,7 +515,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("entry")} title="Hub entry">
+        <Step id="entry" state={state("entry")} title="Hub entry">
           {s.entry.state === "merged" ? (
             <span class="muted">In {hubName.value}'s tapster.yml.</span>
           ) : s.entry.state === "proposed" ? (
@@ -540,12 +527,12 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
             </>
           )}
         </Step>
-        <Step state={state("app")} title="The hub's App">
+        <Step id="app" state={state("app")} title="The hub's App">
           <AppStep s={s} onStatus={onStatus} />
         </Step>
-        <Step state={state("release")} title="Releases">
-          {r.draft ? (
-            r.draft.note ? (
+        <Step id="release" state={state("release")} title="Releases">
+          {s.paused || r.unavailable ? null : r.draft ? (
+            r.failure ? <Note tone="error" title={`${r.draft.tag} needs attention`}>Review the failed step and Configuration above.</Note> : r.draft.note ? (
               <Note tone="error" title={`The hub will not publish the draft ${r.draft.tag}`}>
                 <span>{r.draft.note}</span>
                 {(s.config?.update || s.config?.pending) && <span>Configuration below has an update for the hub entry.</span>}
@@ -557,7 +544,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
               <span class="muted">
                 {r.draft.waiting?.length
                   ? `${r.draft.tag} waits as a draft for the files of ${r.draft.waiting.join(" and ")}: the packages of ${s.repo} share its releases, so the hub publishes the draft once it carries all of them.`
-                  : `${r.draft.tag} waits as a draft; the hub publishes it on its next run.`}{" "}
+                  : `${r.draft.tag} is still a draft. Check its status below.`}{" "}
                 <a href={r.draft.url} target="_blank" rel="noopener noreferrer">
                   Open the draft
                 </a>
@@ -569,7 +556,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
               <a href={r.latest.url} target="_blank" rel="noopener noreferrer">
                 {r.latest.tag}
               </a>
-              {r.latest.byHub ? ", published by the hub." : ". The hub did not publish it."}
+              {r.latest.byHub ? ", published by the hub." : ". No matching publication was found in the hub."}
             </span>
           ) : (
             <span class="muted">No release yet.</span>
@@ -578,7 +565,7 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
           <ReleaseBox s={s} onStatus={onStatus} />
         </Step>
         {s.secrets.names.length > 0 && s.secrets.published && (
-          <Step state="open" title="Old release secrets">
+          <Step id="secrets" state="open" title="Old release secrets">
             <span class="muted">The hub has published a release of {s.name}, so these secrets are no longer needed. tapster shows their names only.</span>
             {remove.map((c) => (
               <Cmd key={c} text={c} />
@@ -587,7 +574,8 @@ export function StatusCard({ s, onStatus, fix, onSettings }: { s: ProjectStatus;
         )}
       </ol>
       )}
-      {!s.unreadable && <Configuration s={s} onStatus={onStatus} />}
+      {!s.unreadable && !r.failure && <Configuration s={s} onStatus={onStatus} />}
+      {s.entry.state === "merged" && <Manage key={s.name} s={s} />}
       {s.secrets.names.length > 0 && !s.secrets.published && (
         <Note tone="info" title="Old release secrets">
           <span>

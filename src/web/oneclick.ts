@@ -7,10 +7,11 @@ export type Send = <T>(path: string, body: unknown) => Promise<T>;
 
 const LABELS: Record<RunStepId, string> = { add: "Add the project", commit: "Commit tapster's files", push: "Push", merge: "Merge the hub entry" };
 
-export function oneGoProblem(c: { branch: string; defaultBranch: string; dirty: string[]; ahead: number | null }): string | null {
+export function oneGoProblem(c: { branch: string; defaultBranch: string; dirty: string[]; ahead: number | null; behind?: number | null }): string | null {
   if (c.branch !== c.defaultBranch) return `the clone is on ${c.branch}, not ${c.defaultBranch}`;
   if (c.dirty.length) return `the clone has changes of its own in ${c.dirty.join(", ")}`;
-  if (c.ahead === null) return `the clone has no origin/${c.defaultBranch}, so tapster cannot tell which commits are on GitHub yet`;
+  if (c.behind) return "the clone is behind GitHub";
+  if (c.ahead === null) return `tapster cannot compare the clone with GitHub yet`;
   if (c.ahead) return `the clone has ${c.ahead} ${c.ahead === 1 ? "commit" : "commits"} that ${c.ahead === 1 ? "is" : "are"} not on GitHub yet`;
   return null;
 }
@@ -40,19 +41,21 @@ export async function addInOneGo(send: Send, go: { hub: string; info: InspectVie
       return false;
     }
   };
+  let revision = info.revision;
   const ok =
     (await step("add", async () => {
-      const added = await send<AddView>("/api/projects/add", { hub: go.hub, path: info.path, options: go.options, oneGo: true });
+      const added = await send<AddView>("/api/projects/add", { hub: go.hub, path: info.path, revision, options: go.options, oneGo: true });
       run.added = added;
       if (!added.pr || !added.entry || !added.head) throw { problem: { reason: "tapster could not open the hub's pull request", fix: "The notes below say why. Commit and push tapster's files yourself, then fix the hub entry." } };
     })) &&
     (await step("commit", async () => {
       const files = run.added!.files;
       if (!files.length) return "Nothing to commit";
-      const r = await send<{ committed: boolean }>("/api/projects/commit", { path: info.path, files });
+      const r = await send<{ committed: boolean; revision: string }>("/api/projects/commit", { path: info.path, files, revision, snapshot: run.added!.snapshot });
+      revision = r.revision;
       return r.committed ? undefined : "Nothing to commit";
     })) &&
-    (await step("push", async () => void (await send("/api/projects/push", { path: info.path })))) &&
+    (await step("push", async () => void (await send("/api/projects/push", { path: info.path, revision })))) &&
     (await step("merge", async () => void (await send("/api/projects/merge", { hub: go.hub, name: info.name, repo: info.repo, entry: run.added!.entry, sha: run.added!.head }))));
   run.done = ok;
   show({ ...run });

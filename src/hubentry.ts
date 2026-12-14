@@ -9,7 +9,7 @@ type Plain = Record<string, unknown>;
 const isPlain = (v: unknown): v is Plain => typeof v === "object" && v !== null && !Array.isArray(v);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function spot(text: string, name: string): Spot | null {
+export function spot(text: string, name: string): Spot | null {
   const doc = parseDocument(text);
   if (doc.errors.length) return null;
   const packages = doc.get("packages", true);

@@ -1,9 +1,10 @@
+import { useEffect, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import type { FilesView, HubView, Problem as ProblemView, TapsterView } from "../contract";
 import { ApiError, FOREIGN, get, hello, post } from "./api";
 import { confirm } from "./confirm";
-import { hub, loadHub, say, session } from "./state";
-import { Busy, Cmd, Note, Out, Problem, Spinner, useAction } from "./ui";
+import { hub, hubCached, hubError, hubName, loadHub, say, session } from "./state";
+import { Busy, Cmd, DiffBlock, Note, Out, Problem, Spinner, useAction } from "./ui";
 
 const CHECK_EVERY = 60_000;
 const tapster = signal<TapsterView | null>(null);
@@ -40,22 +41,47 @@ async function waitFor(version: string): Promise<void> {
   restarting.value = { version, lost: { reason: `tapster ${version} did not come back`, fix: "Run tapster service status in a terminal. tapster service logs shows why it stopped." } };
 }
 
-function TapsterBanner({ t }: { t: TapsterView & { latest: string } }) {
+const REVIEW = "tapster.reviewHub";
+function reviewAfterRestart(value?: string | null): string | null {
+  try {
+    if (value === null) sessionStorage.removeItem(REVIEW);
+    else if (value) sessionStorage.setItem(REVIEW, value);
+    return sessionStorage.getItem(REVIEW);
+  } catch { return null; }
+}
+
+function TapsterBanner({ t, h }: { t: TapsterView & { latest: string }; h: HubView | null }) {
   const [busy, problem, run] = useAction();
-  const update = async () => {
+  const pinned = h?.files.pinned;
+  const name = pinned && h && hubVersion(h) !== t.latest ? h.name : null;
+  const [impact, setImpact] = useState<HubView["files"]["update"]>();
+  useEffect(() => {
+    if (!name) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ hub: name, version: t.latest });
+    void get<Pick<HubView["files"], "update">>(`/api/hub/update-impact?${query}`, controller.signal)
+      .then(({ update }) => { if (!controller.signal.aborted) setImpact(update); })
+      .catch(() => { if (!controller.signal.aborted) setImpact(null); });
+    return () => controller.abort();
+  }, [name, pinned, t.latest]);
+  const reviewable = name && impact !== "optional" && impact !== undefined;
+  const update = async (review: boolean) => {
     const ok = await confirm(
-      `Update tapster to ${t.latest}?`,
+      `Update the CLI and panel to ${t.latest}?`,
       <>
-        <p>
-          tapster runs <code>{t.command}</code>, checks that the new command reports {t.latest} and carries the same signature, then restarts with it.
-        </p>
-        <p class="muted small">If a check fails, {t.running} keeps running and this page shows what to do.</p>
+        <p>Tapster runs <code>{t.command}</code>, verifies the installed version and restarts this panel on the same page.</p>
+        {review && h
+          ? <p>After restart, review the release workflow in <code>{h.name}</code>. A commit to <code>main</code> needs your separate approval.</p>
+          : <p>Your GitHub workflow stays unchanged.</p>}
+        <p class="muted small">If verification fails, {t.running} keeps running.</p>
       </>,
-      "Update tapster",
+      "Update CLI and panel",
     );
     if (!ok) return;
     void run(async () => {
-      await post("/api/tapster/update", { version: t.latest });
+      reviewAfterRestart(review && h ? `${h.name}@${t.latest}` : null);
+      try { await post("/api/tapster/update", { version: t.latest }); }
+      catch (e) { reviewAfterRestart(null); throw e; }
       restarting.value = { version: t.latest, lost: null };
       void waitFor(t.latest);
     });
@@ -63,12 +89,17 @@ function TapsterBanner({ t }: { t: TapsterView & { latest: string } }) {
   return (
     <div class="banner">
       <Note tone="info" title={`tapster ${t.latest} is available`}>
-        <span>This setup runs {t.running}.</span>
+        <span>CLI and panel {t.running} → {t.latest}
+          {h && pinned && ` · GitHub workflow ${hubVersion(h)}`}
+          {name && (impact === undefined ? " · Checking release code…"
+            : impact === "optional" ? " · Release code unchanged. No workflow update needed."
+            : impact === "needed" ? " · Release code changes. Review separately after restart."
+            : " · Could not compare release code. Check again after restart.")}
+        </span>
         {t.update === "here" ? (
           <div class="row">
-            <Busy busy={busy} class="btn primary small" onClick={update}>
-              Update
-            </Busy>
+            {reviewable && <Busy busy={busy} class="btn primary small" onClick={() => update(true)}>Update and review hub</Busy>}
+            <Busy busy={busy} class={`btn ${reviewable ? "secondary" : "primary"} small`} onClick={() => update(false)}>Update this {session.value?.platform === "darwin" ? "Mac" : "computer"} only</Busy>
             <Out class="btn secondary small" href={`https://github.com/doguyilmaz/tapster/releases/tag/v${t.latest}`}>
               What changed
             </Out>
@@ -92,9 +123,9 @@ function InstalledBanner({ t }: { t: TapsterView & { installed: string } }) {
     restarting.value = { version: t.installed, lost: null };
     void waitFor(t.installed);
   });
-  return <div class="banner"><Note tone="warn" title={`tapster ${t.installed} is installed; setup still runs ${t.running}`}>
-    <span>Restart setup to load the new interface and features. Your pairing is kept and this page reloads automatically.</span>
-    <div class="row"><Busy busy={busy} class="btn primary small" onClick={restart}>Restart with {t.installed}</Busy></div>
+  return <div class="banner"><Note tone="warn" title={`CLI ${t.installed} installed · Panel ${t.running} still running`}>
+    <span>Restart the panel to use the installed version. This keeps your pairing and leaves GitHub unchanged.</span>
+    <div class="row"><Busy busy={busy} class="btn primary small" onClick={restart}>Restart panel with {t.installed}</Busy></div>
     <Problem problem={problem} />
   </Note></div>;
 }
@@ -110,7 +141,7 @@ function Restarting({ r }: { r: { version: string; lost: ProblemView | null } })
     <div class="banner" role="status">
       <Note tone="info" title={`Updating tapster to ${r.version}`}>
         <span class="row">
-          <Spinner label="" /> tapster setup restarts with the new version. This page reloads by itself.
+          <Spinner label="" /> Waiting for the verified panel to restart. GitHub stays unchanged.
         </span>
       </Note>
     </div>
@@ -126,52 +157,61 @@ function HubBanner({ h }: { h: HubView }) {
     run(async () => {
       const body = { hub: h.name, every: h.files.every, remove: [], readme: false };
       const view = await post<FilesView>("/api/hub/files/preview", body);
+      if (hubName.value !== h.name) return;
       if (view.foreign.length) throw new ApiError({ reason: "main changed in ways only you may change it", fix: "Open Hub files in Setup to see the commits. tapster writes nothing to main until you review them." }, 0);
       const changes = view.files.filter((f) => f.change !== "same");
       if (!changes.length) return void (await loadHub());
       const ok = await confirm(
-        `Update ${h.name} to tapster ${running}?`,
+        `Update the GitHub workflow to ${running}?`,
         <>
-          <p>tapster writes {changes.length === 1 ? "this file" : `these ${changes.length} files`} to main in one commit, as the Hub files step does:</p>
+          <p>The CLI and panel already run {running}. This updates the workflow that publishes releases for <code>{h.name}</code>.</p>
+          <p>Commit {changes.length === 1 ? "this file" : `these ${changes.length} files`} to <code>main</code>?</p>
           <ul class="log">
             {changes.map((f) => (
               <li key={f.path}>
                 <code>{f.path}</code>
+                <DiffBlock before={f.before ?? ""} after={f.change === "remove" ? "" : f.content} />
               </li>
             ))}
           </ul>
         </>,
-        "Update the hub",
+        "Commit to main",
       );
-      if (!ok) return;
-      await post("/api/hub/files", body);
+      if (!ok || hubName.value !== h.name) return;
+      await post("/api/hub/files", { ...body, approval: view.approval });
       await loadHub();
       say("ok", `${h.name} now runs tapster ${running}.`);
     });
   const needed = h.files.update === "needed";
+  useEffect(() => {
+    if (reviewAfterRestart() !== `${h.name}@${running}`) return;
+    reviewAfterRestart(null);
+    say("ok", `CLI and panel ${running} verified. GitHub is unchanged.`);
+    if (needed) void update();
+  }, [h.name, running, needed]);
   return (
-    <div class="banner">
-      <Note tone={needed ? "warn" : "info"} title={`The hub runs tapster ${hubVersion(h)}`}>
-        <span>{needed ? `tapster ${running} changes the code that runs in the hub, so update it.` : `tapster ${running} changes only the setup page and the terminal, so updating the hub is optional.`}</span>
-        <div class="row">
-          <Busy busy={busy} holds={(v) => v.files} class={`btn ${needed ? "primary" : "secondary"} small`} onClick={() => void update()}>
-            Update the hub
-          </Busy>
-        </div>
-        <Problem problem={problem} />
-      </Note>
+    <div class="row banner">
+      <span class="muted small">CLI and panel {running} · GitHub workflow {hubVersion(h)} · {needed
+        ? "New release code available" : h.files.update === "optional" ? "Release code unchanged" : "Could not compare release code"}</span>
+      <Busy busy={busy} holds={(v) => v.files} class={`btn ${needed ? "secondary" : "quiet"} small`} onClick={() => void update()}>
+        {h.files.update === "optional" ? "Review optional update" : "Review workflow"}
+      </Busy>
+      <Problem problem={problem} />
     </div>
   );
 }
 
 export function Banners() {
   const t = tapster.value;
-  const h = hub.value;
-  return (
-    <>
-      {restarting.value ? <Restarting r={restarting.value} /> : t?.installed ? <InstalledBanner t={{ ...t, installed: t.installed }} /> : t?.latest ? <TapsterBanner t={{ ...t, latest: t.latest }} /> : null}
-      {h && h.files.workflow === "older" && h.files.update && <HubBanner h={h} />}
-    </>
-  );
+  const h = hubCached.value || hubError.value ? null : hub.value;
+  const running = session.value?.version;
+  useEffect(() => {
+    if (!h || !running || h.files.workflow === "older" || reviewAfterRestart() !== `${h.name}@${running}`) return;
+    reviewAfterRestart(null);
+    say("ok", `CLI and panel ${running} verified. GitHub is unchanged.`);
+  }, [h, running]);
+  if (restarting.value) return <Restarting r={restarting.value} />;
+  if (t?.installed) return <InstalledBanner t={{ ...t, installed: t.installed }} />;
+  if (t?.latest) return <TapsterBanner key={`${h?.name}@${h?.files.pinned}@${t.latest}`} t={{ ...t, latest: t.latest }} h={h} />;
+  return t && h?.files.workflow === "older" ? <HubBanner key={h.name} h={h} /> : null;
 }
-

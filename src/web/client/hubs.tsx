@@ -31,12 +31,12 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
     }
   };
   return (
-    <div class="stack" style="gap: 2rem; max-width: 860px">
+    <div class="stack chooser">
       <div class="hello">
         <div class="stack tight">
           <h1 class="title">Choose your hub</h1>
           <p class="lead">
-            Your hub is your Homebrew tap: a repository whose name starts with <code>homebrew-</code>. tapster turns it into the one place that signs, notarizes and publishes the releases of all your projects.
+            Pick the Homebrew tap that will sign and publish your releases. Setup runs on this computer. Your keys stay in your own accounts.
           </p>
           {onCancel && (
             <p>
@@ -46,7 +46,14 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
             </p>
           )}
         </div>
-        <img src="/courier.webp" alt="The tapster octopus courier with sealed parcels" width="220" height="220" />
+        <div class="postage" aria-hidden="true">
+          <img src="/courier.webp" alt="" width="180" height="180" />
+          <svg viewBox="0 0 140 80" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="98" cy="40" r="37" /><circle cx="98" cy="40" r="32" />
+            <path d="M75 28h46M75 52h46M5 25q14-7 29 0t31 0M5 35q14-7 29 0t31 0M5 45q14-7 29 0t31 0M5 55q14-7 29 0t31 0" />
+            <text x="98" y="44" text-anchor="middle" font-weight="700" font-size="13" fill="currentColor" stroke="none">tapster</text>
+          </svg>
+        </div>
       </div>
       <Problem problem={problem} />
       <section class="stack tight" aria-labelledby="yours">
@@ -65,7 +72,7 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
               <Icon name="package" />
               <span class="grow">
                 <span class="mono">{h.name}</span>
-                <span class="muted small">{h.tapster ? "Already a tapster hub" : "A tap without tapster yet"}</span>
+                <span class="muted small">{h.tapster ? "Open existing hub" : "Set up this tap"}</span>
               </span>
               {h.name === here && <Badge tone="next">This folder</Badge>}
               <Badge tone={h.private ? "warn" : undefined}>{h.private ? "Private" : "Public"}</Badge>
@@ -74,10 +81,8 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
           ))}
         </div>
       </section>
-      <section class="card pad stack" aria-labelledby="new">
-        <h2 id="new" class="section-title">
-          Or create a new tap
-        </h2>
+      <details class="card pad new-hub" open={list?.length === 0}>
+        <summary class="section-title">Create a new tap</summary>
         <form class="stack" onSubmit={create}>
           <div class="field">
             <label for="tap-name">Repository name</label>
@@ -116,7 +121,7 @@ export function HubChooser({ onChosen, onCancel }: { onChosen: (name: string) =>
             {!valid && <span class="muted small">The name must start with homebrew-.</span>}
           </div>
         </form>
-      </section>
+      </details>
     </div>
   );
 }
