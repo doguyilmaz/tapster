@@ -4,6 +4,7 @@ import { manage, manageHelp, managementCommands } from "./manage";
 import { add } from "./add";
 import { doctor } from "./doctor";
 import { init } from "./init";
+import { migrateSparkle } from "./migrate-sparkle";
 import { TAPSTER } from "../version";
 import { PORT, setup } from "../web/start";
 import { mcp } from "../mcp/server";
@@ -18,6 +19,7 @@ const usage = `tapster: publish your projects' releases from one Homebrew tap
   tapster init        set up this hub clone; run it again to finish or repair the setup
   tapster pause, resume, remove, disconnect, policy  review a hub change for a package
   tapster add         prepare this project clone and propose it to the hub
+  tapster migrate-sparkle  move an existing app's signing key from GitHub Actions to the hub
   tapster doctor      check the hub's setup and name the fix for each finding
   tapster mcp         serve tapster's tools to an AI assistant over MCP (stdio)
   tapster upgrade     say how to upgrade this tapster
@@ -32,6 +34,11 @@ Options for tapster (also accepted by tapster setup):
 Run tapster <command> --help for the options: Sparkle and Linux keys, the doorbell, rotations and more.`;
 
 const help: Record<string, string> = {
+  "migrate-sparkle": `tapster migrate-sparkle <owner/homebrew-tap> <package> [--prepare]
+
+  Run in the app clone. Use --prepare to write the owner-only migration workflow.
+  Review and merge the workflow, then repeat without --prepare. The source
+  SPARKLE_PRIVATE_KEY stays in place. Migration stops if it finds an existing hub key.`,
   setup: `tapster setup: set up the hub and add your projects in your browser
 
   tapster [--no-open] [--port <port>] [--tapster <commit>]
@@ -113,6 +120,7 @@ try {
   else if (cmd === "service") await service(args);
   else if (cmd === "mcp") await mcp(args);
   else if (cmd === "init") await init(args);
+  else if (cmd === "migrate-sparkle") await migrateSparkle(args);
   else if (managementCommands.some((key) => key === cmd)) {
     if (args.includes("--help") || args.includes("-h")) console.log(manageHelp);
     else await manage(cmd, args);

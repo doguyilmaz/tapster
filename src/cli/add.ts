@@ -443,7 +443,7 @@ function appNotes(name: string, app: FoundApp): string[] {
     "- set CFBundleShortVersionString to the tag without v and CFBundleVersion to the same version or an increasing positive integer",
   ];
   if (app.keyStored) notes.push(`- the hub holds the Sparkle key ${sparkleLabel(name)}; put its public key in the app as SUPublicEDKey`);
-  else if (app.publicKey) notes.push(`- keep the existing Sparkle signing key so installed copies accept updates. Store it in the hub with tapster init --sparkle ${sparkleLabel(name)}`);
+  else if (app.publicKey) notes.push(`- keep the existing Sparkle signing key so installed copies accept updates. Use tapster init --sparkle ${sparkleLabel(name)} for Keychain or tapster migrate-sparkle --help for an existing GitHub Actions secret`);
   else notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${sparkleLabel(name)} (add --new to create one)`);
   return notes;
 }

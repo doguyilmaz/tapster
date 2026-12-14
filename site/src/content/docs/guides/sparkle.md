@@ -48,6 +48,26 @@ An app may share its repository with other packages in `tapster.yml`, such as a 
 needs the files of all of them; until it has them, it waits and then fails with a note on the draft. No prerelease of
 that repository is published, not even the tool's.
 
+## Migrate a GitHub Actions key
+
+If the project already signs with a repository secret named `SPARKLE_PRIVATE_KEY`, keep the same key.
+The owner must administer both repositories. First merge the app entry with its existing public key and
+give it a dedicated Sparkle label. Run `tapster init --workflow` in the hub and merge the workflow update.
+Keep the hub's `tapster` environment restricted to `main`.
+
+In the app clone, run `tapster migrate-sparkle you/homebrew-tap myapp --prepare`.
+Review the generated workflow and merge it into the default branch. Then run
+`tapster migrate-sparkle you/homebrew-tap myapp`. Only the repository owner can start the migration.
+
+The workflow checks a fingerprint of both the app's signing key and GitHub's environment encryption key.
+It encrypts the signing key on the GitHub runner. Only GitHub's sealed value travels through the temporary
+artifact and the CLI. The CLI checks the destination again before storing the value and requests artifact
+deletion. An interrupted transfer can leave the sealed artifact for up to a day.
+
+Run `tapster doctor` and verify an update from an installed copy. Remove the migration workflow when done.
+Keep the original secret until you have verified the update and have a separate backup. The transfer does
+not create an offline backup.
+
 ## 1. The Sparkle key
 
 Every app signs its updates with a Sparkle key. tapster calls each key by a **label**: the project's name in lowercase
