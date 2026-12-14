@@ -432,6 +432,21 @@ details.more[open] summary { margin-bottom: 0.5rem; }
   border-radius: var(--radius);
   padding: 1.15rem 1.25rem;
 }
+.release-summary > .airmail { display: none; }
+@container (min-width: 54rem) {
+  .release-summary:has(> .airmail) { position: relative; padding-inline-end: 25%; }
+  .release-summary > .airmail {
+    display: block;
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 24%;
+    height: 100%;
+    border-bottom-right-radius: inherit;
+    mask-image: linear-gradient(to right, transparent, black 28%);
+    pointer-events: none;
+  }
+}
 .release-summary.active { --stage: light-dark(#604397, #cdb3ff); --tint: light-dark(#f1edfb, #30284b); }
 .release-summary.current { --stage: var(--green); --tint: var(--green-soft); }
 .release-summary.attention { --stage: var(--amber); --tint: var(--amber-soft); }

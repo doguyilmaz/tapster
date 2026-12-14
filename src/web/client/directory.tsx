@@ -91,6 +91,7 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
         </button>
       </div>
       <section class={`release-summary ${summary.group}`} aria-label="Release status">
+        {milestone > 0 && <Airmail delivered={milestone === 3} />}
         <div class="release-brief">
           <span class="state-icon"><Icon name={published ? "check" : summary.group === "attention" ? "alert" : tracking ? "tag" : "clock"} /></span>
           <div>
