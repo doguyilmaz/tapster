@@ -90,8 +90,8 @@ of the key and stores it in the hub.
 
 :::note[Where your keys go]{icon="padlock"}
 The Sparkle key becomes a secret of the hub's `tapster` environment and goes nowhere else. Only the step that signs the
-feed sees it. A key that tapster makes also stays in your login keychain. If the key is lost, installed copies can never update again,
-so keep an offline copy, for example in your password manager.
+feed sees it. A key that tapster makes also stays in your login keychain. Losing a key can interrupt updates.
+Keep a verified backup separate from the hub.
 :::
 
 Both commands also pass the key to the hub's workflow on `main` for you, before or after the app's entry is merged.
@@ -176,19 +176,51 @@ frameworks that need their own, list them under `code`:
 Files that must stay in every release unchanged, such as a frozen feed for old builds, go under `carry` with their
 digest. See [tapster.yml](/reference/config/) for every key.
 
+## Back up and restore a Sparkle key
+
+Run these commands on the machine with the signing key. Use the keychain account that created it.
+Choose a new file outside any Git repository.
+
+```sh
+tapster sparkle backup myapp /Volumes/Backup/myapp.sparkle-backup
+tapster sparkle verify /Volumes/Backup/myapp.sparkle-backup
+tapster sparkle info /Volumes/Backup/myapp.sparkle-backup
+```
+
+Each backup has a fresh random 256-bit recovery code in your keychain. Use the label from `info` to
+find it in Keychain Access or your Linux keyring. Save the code in a separate password manager.
+A backup on the same Mac as its only recovery code cannot protect you from losing that Mac.
+
+The file uses AES-256-GCM. Verification decrypts it and tests a signature without changing any account.
+To restore, run `tapster sparkle restore myapp-recovered <file>` with an unused account. On another
+machine, pipe the recovery code from your password manager into the same command with
+`--recovery-stdin`. The flag also works with `verify`. Keep the code out of shell arguments and logs.
+
+GitHub cannot return an existing signing secret. If the only working key is in the hub, rotate to a
+new key while the hub can still sign the transition feed.
+
 ## Rotate a Sparkle key
 
-A leaked or retired key is replaced over two releases, so installed copies follow along:
+Check that installed versions allow [key rotation](https://sparkle-project.org/documentation/customization/).
+Keep the same Developer ID certificate. In a hub clone matching main, run the following command.
 
-1. Make a key with a new label: `tapster init --sparkle myapp2 --new`.
-2. In the app's entry, set `next_key: myapp2` and `next_public_key` to its public key. Put that public key into the
-   app's `SUPublicEDKey`.
-3. Release. The hub signs the DMG with the new key and the feed with the old one. Sparkle accepts the change because
-   the DMG carries your Developer ID.
-4. Make the new key the current one: set `key` and `public_key` to the new values and remove `next_key` and
-   `next_public_key`. From the next release on, the hub signs the feed with the new key too.
-5. Run `tapster init --workflow` so the workflow stops passing the old key, then delete its secret:
-   `gh secret delete SPARKLE_KEY_MYAPP --env tapster`.
+```sh
+tapster sparkle rotate myapp myapp2 /Volumes/Backup/myapp2.sparkle-backup
+tapster sparkle verify /Volumes/Backup/myapp2.sparkle-backup
+```
 
-Copies that skip the release in step 3 recover after 20 days, when Sparkle falls back to your Developer ID. Keep the
-old key's offline copy until then.
+This creates a signing account and an encrypted backup, stores the new key in the protected hub
+environment and edits the local hub entry and workflow. Save the recovery code separately.
+Review and merge both files. Ship the app with `next_public_key` as its `SUPublicEDKey`.
+The hub signs the feed with the old key and the DMG with the new one.
+
+After publication, update the hub clone and finish the rotation.
+
+```sh
+tapster sparkle finish myapp /Volumes/Backup/myapp2.sparkle-backup
+```
+
+Tapster checks the backup, downloads the latest published feed and DMG and verifies both signatures.
+Review and merge the changes to use the new key for future feeds. This leaves the old secret in the hub.
+Allow time for users to install the transition release. Copies that skip it can face a delay starting
+with the first failed feed check. Sparkle defaults to 20 days unless the app configures another interval.

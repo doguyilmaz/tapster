@@ -259,9 +259,10 @@ export async function storeSparkleKey(gh: GitHub, hub: string, label: string, ac
   const key = decodeSparkleKey(text);
   const users = keyPins(config, label, key.publicKey);
   console.log(users.length ? `The key ${key.publicKey} signs updates for ${users.join(", ")}.` : `No entry in ${hub}'s tapster.yml uses ${label} yet. Its public key, ${key.publicKey}, goes in the app's entry as sparkle.public_key.`);
-  console.log("If it is lost, installed copies can never update again; if it leaks, anyone can sign updates for them.");
+  console.log("Keep a separate copy. Losing the key can interrupt automatic updates.");
+  console.log(`To make an encrypted backup, run tapster sparkle backup ${account} <file> in another terminal.`);
   const backup = await ask("Do you keep an offline backup of this key? Type yes to store it in the hub: ");
-  if (!confirmed(backup)) throw new TapsterError("no offline backup confirmed", "Back the key up first (generate_keys -x exports it), then run this again.");
+  if (!confirmed(backup)) throw new TapsterError("no offline backup confirmed", "Use tapster sparkle backup to create an encrypted copy and save the recovery code separately.");
   await storeSparkle(gh, hub, label, text);
   return key.publicKey;
 }
@@ -283,8 +284,7 @@ export async function createSparkleKey(gh: GitHub, hub: string, label: string): 
   await store.save({ ...ref, comment: `Public key (SUPublicEDKey value) for this key is: ${key.publicKey}` }, key.seed);
   console.log(`Saved a new Sparkle key in your ${store.kind === "keychain" ? "login keychain" : "keyring"} under the account ${label}. Sparkle's own tools find it there. macOS asks you before any app reads it.`);
   console.log(`Its public key is ${key.publicKey}. Put it in the app as SUPublicEDKey and in tapster.yml as sparkle.public_key.`);
-  console.log("If this key is lost, installed copies can never update again. Keep an offline copy too, for example in your password manager:");
-  console.log(store.kind === "keychain" ? `  security find-generic-password -s https://sparkle-project.org -a ${label} -w   (macOS asks you first)` : `  secret-tool lookup service https://sparkle-project.org account ${label}`);
+  console.log(`In another terminal run tapster sparkle backup ${label} <file>. Save the encrypted file offline and the recovery code separately.`);
   if (!confirmed(await ask("Type yes once you keep an offline copy, to store the key in the hub: "))) {
     console.log(`Not stored in the hub yet. Once you keep a copy, run tapster init --sparkle ${label} --account ${label}.`);
     return { publicKey: key.publicKey, stored: false };
