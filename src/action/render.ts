@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type ChecksumLine, parseChecksums, sha256 } from "../checksums";
 import { dmgName } from "../appcheck";
 import { isMachO, readTarGz } from "../archive";
-import { type AppPackage, type CliPackage, type PackageConfig, type Platform, isApp, parseTag, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type PackageConfig, type Platform, isApp, parseTag, toolImages, versionOf } from "../config";
 import { GitHubError, TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { commitToHub, releaseMessage } from "../hubcommit";
@@ -128,6 +128,17 @@ export async function publishedLinksAvailable(
   return true;
 }
 
+// While a split is pending, keep only an existing cask pinned to the verified universal release.
+export function awaitingSplit(pkg: PackageConfig, tag: string, lines: ChecksumLine[], cask: string | null): boolean {
+  if (isApp(pkg) || !pkg.app?.disk_images || !cask) return false;
+  const version = versionOf(tag);
+  if (toolImages(pkg).some(({ platform }) => lines.some((l) => l.name === pkg.assets[platform]?.replaceAll("{version}", version)))) return false;
+  const old = pkg.assets["darwin-arm64"]!.replace(/_arm64\.tar\.gz$/, "_universal.tar.gz");
+  const line = lines.find((l) => l.name === old.replaceAll("{version}", version));
+  return !!line && cask.includes(`  version "${version}"\n`) && cask.includes(`sha256 "${line.sha256}"`) &&
+    cask.includes(`url "${downloadUrl(pkg.repo, "v#{version}", old.replaceAll("{version}", "#{version}"))}"`);
+}
+
 export async function renderMode(ctx: Context): Promise<void> {
   const gh = new GitHub(readSecret("GITHUB_TOKEN"));
   const ws = ctx.workspace;
@@ -149,6 +160,10 @@ export async function renderMode(ctx: Context): Promise<void> {
       if (sha256(data) !== latest.checksums) throw new TapsterError(`${latest.tag}: checksums.txt changed after tapster published it`, "tapster renders only what it published; check the release.");
       const repo = await gh.getRepo(pkg.repo);
       const lines = parseChecksums(data.toString("utf8"));
+      if (toolImages(pkg).length && awaitingSplit(pkg, latest.tag, lines, await readIfExists(join(ws, caskPath(pkg.name))))) {
+        record({ item: pkg.name, result: "skipped", detail: `Keeping the verified universal cask for ${latest.tag} until both Mac archives ship.` });
+        continue;
+      }
       for (const file of packageFiles(pkg, latest, lines, repo)) {
         const current = await readIfExists(join(ws, file.path));
         if (file.content === current) continue;

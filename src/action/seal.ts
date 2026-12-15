@@ -1,15 +1,16 @@
+import { isApp } from "../config";
 import { sealDmg } from "../dmg";
 import { failure, info } from "../report";
 import { loadManifest, saveManifest } from "../workdir";
 import { type OpenKeychain, withApple } from "./apple";
 import type { Context } from "./context";
-import { appItems } from "./package";
+import { imageItems, imagePaths } from "./package";
 
 export type SealDeps = { open?: OpenKeychain; seal?: typeof sealDmg };
 
 export async function sealMode(ctx: Context, deps: SealDeps = {}): Promise<void> {
   const manifest = await loadManifest();
-  const todo = appItems(ctx, manifest.items, "packaged", "sealed");
+  const todo = imageItems(ctx, manifest.items, "packaged", "sealed");
   const seal = deps.seal ?? sealDmg;
   const failed = ({ item }: (typeof todo)[number], e: unknown) => {
     item.status = "failed";
@@ -20,9 +21,10 @@ export async function sealMode(ctx: Context, deps: SealDeps = {}): Promise<void>
     ({ pkg }) => pkg.certificate ?? null,
     failed,
     async ({ kc, notary }, t) => {
-      await seal(kc, t.item.app!.dmg!, notary);
+      const paths = isApp(t.pkg) ? [t.item.app!.dmg!] : imagePaths(t.pkg, t.item).map((i) => i.path);
+      for (const path of paths) await seal(kc, path, notary);
       t.item.status = "sealed";
-      info(`${t.item.package} ${t.item.tag}: the DMG is signed, notarized and stapled`);
+      info(`${t.item.package} ${t.item.tag}: disk images signed, notarized and stapled`);
     },
     deps.open,
   );

@@ -396,3 +396,41 @@ test("the update's merge waits while main holds someone else's change and stops 
   expect((await merge()).data).toEqual({ merged: true, deleted: true });
   expect(now()).toContain("attestation: auto");
 });
+
+test("a split GoReleaser app proposes both disk images without changing the current cask", async () => {
+  const { deriveUpdate } = await import("../src/entryupdate");
+  const { awaitingSplit } = await import("../src/action/render");
+  const { parseConfig } = await import("../src/config");
+  const entry = `- name: tool
+  repo: octo/tool
+  binaries: [tool]
+  app: { name: Tool.app, bundle_id: com.o.tool, binaries: [Contents/Helpers/tool] }
+  assets:
+    darwin-universal: "tool_{version}_darwin_universal.tar.gz"
+    linux-arm64: "tool_{version}_linux_arm64.tar.gz"`;
+  const go = `builds:
+  - goos: [darwin, linux]
+    goarch: [amd64, arm64]
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [{ src: "out/{{ .Arch }}/Tool.app", dst: Tool.app }]`;
+  const propose = (entry: string, yaml: string) => deriveUpdate(entry, {
+    kind: "go", apple: true, goreleaser: async () => yaml, workflow: null, draft: async () => null,
+    plists: async () => [], app: async () => null, file: async () => null,
+  });
+  const update = await propose(entry, go);
+  expect(update.entry).toContain("disk_images: true");
+  expect(update.entry).toContain("Contents/Helpers/tool");
+  expect(update.entry).toContain("linux-arm64");
+  expect(update.entry).not.toContain("darwin-universal");
+  expect((await propose(update.entry!, go)).entry).toBeNull();
+  expect((await propose(entry, go.replace("amd64, ", ""))).entry).toBeNull();
+  expect((await propose(entry, go + "\nuniversal_binaries: [{replace: true}]")).entry).toBeNull();
+  expect((await propose(entry.replace("name: Tool.app", "name: Tool.app, disk_images: false"), go)).entry).toBeNull();
+  const pkg = parseConfig(`version: 1\ntap: octo/tap\npackages:\n${update.entry}`, "octo").packages[0]!;
+  const sum = { name: "tool_1.2.3_darwin_universal.tar.gz", sha256: "a".repeat(64) };
+  const current = `  version "1.2.3"\n  sha256 "${sum.sha256}"\n  url "https://github.com/octo/tool/releases/download/v#{version}/tool_#{version}_darwin_universal.tar.gz"`;
+  expect(awaitingSplit(pkg, "v1.2.3", [sum], current)).toBe(true);
+  expect(awaitingSplit(pkg, "v1.2.3", [sum], current.replace(sum.sha256, "bad"))).toBe(false);
+  expect(awaitingSplit(pkg, "v1.2.3", [sum, { ...sum, name: "tool_1.2.3_darwin_arm64.tar.gz" }], current)).toBe(false);
+});

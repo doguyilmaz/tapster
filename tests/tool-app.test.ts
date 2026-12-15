@@ -11,6 +11,7 @@ import { parseChecksums, sha256 } from "../src/checksums";
 import { signTool, toolSteps } from "../src/action/sign";
 import { type CliPackage, bundleOwners, parseConfig } from "../src/config";
 import { writeTree } from "../src/extract";
+import { draftStatus } from "../src/plan";
 import { parsePlist } from "../src/plist";
 
 const cfg = parseConfig(
@@ -249,4 +250,43 @@ test("fetch keeps the bundle ids of invalid entries reserved, in apps and in the
   expect((await unpack([], battistics, "Battistics-1.2.0.app.tar.gz", appArchive)).app?.facts.version).toBe("1.2.0");
   await expect(unpack([usage], ebb, ARCHIVE, toolArchive)).rejects.toThrow(/com.o.ebb.Usage of usage/);
   await expect(unpack([usage], battistics, "Battistics-1.2.0.app.tar.gz", appArchive)).rejects.toThrow(/com.o.Battistics.Usage of usage/);
+});
+
+test("disk images reject universal inputs and mismatched nested Mach-O code", async () => {
+  const yaml = `version: 1
+tap: o/tap
+packages:
+  - name: tool
+    repo: o/tool
+    binaries: [ebb]
+    app: { name: ebb.app, bundle_id: com.o.ebb, disk_images: true }
+    assets: { darwin-arm64: "tool_arm.tar.gz", darwin-amd64: "tool_intel.tar.gz" }`;
+  expect(() => parseConfig(yaml.replace("darwin-arm64", "darwin-universal"), "o")).toThrow(/disk_images/);
+  expect(() => parseConfig(yaml.replace("tool_intel", "tool_arm"), "o")).toThrow();
+  const pkg = parseConfig(yaml, "o").packages[0] as CliPackage;
+  const draft = {
+    id: 1, tag_name: "v1.2.3", draft: true, prerelease: false, created_at: "", published_at: null, upload_url: "",
+    assets: ["checksums.txt", "tool-macos-arm64.dmg"].map((name, id) => ({ name, id, size: 10, state: "uploaded", digest: null, browser_download_url: "" })),
+  };
+  expect(draftStatus(draft, pkg, []).kind).toBe("invalid");
+  const arm = Buffer.concat([MACHO, Buffer.alloc(24)]);
+  const intel = Buffer.from(arm);
+  intel.writeUInt32LE(0x01000007, 4);
+  const attempt = (main: Buffer) => unpackTool(pkg, [pkg], "tool_arm.tar.gz", tree({ ebb: arm, "ebb.app/Contents/MacOS/ebb": main }),
+    mkdtempSync(join(tmpdir(), "image-")), agree, [], "darwin-arm64");
+  await expect(attempt(intel)).rejects.toThrow(/thin darwin-arm64/);
+  expect((await attempt(arm)).app).toBe("ebb.app");
+});
+
+test("the signed images are included in the release checksums", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "out-"));
+  const images = ["arm64", "x86_64"].map((arch) => {
+    const name = `tool-macos-${arch}.dmg`;
+    const path = join(dir, name);
+    writeFileSync(path, arch);
+    return { name, path };
+  });
+  const out = await toolOutputs({ archives: [], checksums: [] }, dir, 0, images);
+  expect(out.files.map((f) => f.name)).toEqual(images.map((i) => i.name));
+  expect(parseChecksums(out.sums.toString())).toEqual(out.files.map((f) => ({ name: f.name, sha256: sha256(f.data) })));
 });

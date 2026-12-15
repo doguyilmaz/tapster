@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parse } from "yaml";
 import type { OpenKeychain } from "../src/action/apple";
+import { packageMode } from "../src/action/package";
 import { sealMode } from "../src/action/seal";
 import { signMode, toolSteps } from "../src/action/sign";
 import { parseConfig } from "../src/config";
@@ -403,4 +404,44 @@ packages:
   await signMode({ ...ctx, config: withApp, invalid: [usage] }, { open, tools, apps: { signApp: capture("hubapp"), verifyApp: async () => {} } });
   expect(await statuses()).toEqual([["hubapp", "signed"], ["apptool", "signed"]]);
   expect(owners).toEqual({ hubapp: ["com.o.H", "com.o.T", "com.o.H.Usage"], apptool: ["com.o.H", "com.o.T", "com.o.H.Usage"] });
+});
+
+test("a tool with disk images needs both images sealed, including after a partial failure", async () => {
+  const config = parseConfig(`version: 1
+tap: o/tap
+packages:
+  - name: tool
+    repo: o/tool
+    binaries: [tool]
+    assets: { darwin-arm64: "arm_{version}.tar.gz", darwin-amd64: "intel_{version}.tar.gz" }
+    app: { name: Tool.app, bundle_id: com.o.tool, disk_images: true }
+`, "o");
+  const split = { ...ctx, config };
+  const signed: Fetched = {
+    ...tool("tool"), status: "signed",
+    archives: [
+      { platform: "darwin-amd64", dir: "/intel", asset: "intel_1.0.0.tar.gz", app: "Tool.app", binaries: ["tool"] },
+      { platform: "darwin-arm64", dir: "/arm", asset: "arm_1.0.0.tar.gz", app: "Tool.app", binaries: ["tool"] },
+    ],
+  };
+  const names = ["tool-macos-arm64.dmg", "tool-macos-x86_64.dmg"] as const;
+  for (const fail of [true, false]) {
+    setEnv(HUB);
+    await saveManifest({ items: [signed] });
+    const built: string[][] = [];
+    await packageMode(split, async (path, out) => { built.push([path, basename(out)]); });
+    expect(built).toEqual([["/arm/Tool.app", names[0]], ["/intel/Tool.app", names[1]]]);
+    expect(await statuses()).toEqual([["tool", "packaged"]]);
+    const sealed: string[] = [];
+    await sealMode(split, { open, seal: async (_, path) => {
+      sealed.push(basename(path));
+      if (fail && sealed.length === 2) throw new Error("Intel image failed");
+    } });
+    expect(sealed).toEqual([...names]);
+    expect(await statuses()).toEqual([["tool", fail ? "failed" : "sealed"]]);
+  }
+  await saveManifest({ items: [{ ...signed, resume: true, archives: [] }] });
+  await packageMode(split);
+  await sealMode(split);
+  expect(await statuses()).toEqual([["tool", "sealed"]]);
 });
