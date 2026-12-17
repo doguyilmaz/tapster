@@ -85,7 +85,8 @@ export function remoteSources(gh: GitHub, o: ConfigInput): EntrySources {
   return {
     kind: o.kind,
     apple: o.apple,
-    goreleaser: once("goreleaser", async () => (o.goreleaser !== null && hasHomebrew(o.goreleaser) ? o.goreleaser : homebrewHistory(gh, o.repo, o.ref, o.memo))),
+    currentGoReleaser: o.goreleaser,
+    homebrewSource: once("goreleaser", async () => (o.goreleaser !== null && hasHomebrew(o.goreleaser) ? o.goreleaser : homebrewHistory(gh, o.repo, o.ref, o.memo))),
     plists: once("plists", () => plistsAt(gh, o.repo, o.ref)),
     app: once("app", async () => {
       const yml = await readHubFile(gh, o.repo, "project.yml", encodeURIComponent(o.ref));
