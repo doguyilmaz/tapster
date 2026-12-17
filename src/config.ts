@@ -65,10 +65,18 @@ const app = z.string().regex(APP).max(APP_MAX);
 export const BUNDLE_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 export const integerBuild = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 
+const signing = z.object({
+  key: z.string().regex(/^[a-z0-9]+$/),
+  public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
+  next_key: z.string().regex(/^[a-z0-9]+$/).optional(),
+  next_public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/).optional(),
+}).strict();
+
 const cliPkg = z
   .object({
     ...common,
     kind: z.enum(["go", "bun"]),
+    sparkle: signing.optional(),
     binaries: z.array(relPath).min(1),
     app: z
       .object({ name: app, disk_images: z.boolean().optional(), bundle_id: z.string().regex(BUNDLE_ID), binaries: z.array(relPath).default([]), entitlements: z.array(z.enum(ENTITLEMENTS)).default([]) })
@@ -100,16 +108,7 @@ const appPkg = z
         layout: z.object({ window: z.tuple([coord, coord, coord, coord]), icon_size: coord, app: z.tuple([coord, coord]), applications: z.tuple([coord, coord]) }).strict().optional(),
       })
       .strict(),
-    sparkle: z
-      .object({
-        key: z.string().regex(/^[a-z0-9]+$/),
-        feed: z.string().regex(/^[A-Za-z0-9._-]+\.xml$/).default("appcast.xml"),
-        public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
-        next_key: z.string().regex(/^[a-z0-9]+$/).optional(),
-        next_public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/).optional(),
-      })
-      .strict()
-      .optional(),
+    sparkle: signing.extend({ feed: z.string().regex(/^[A-Za-z0-9._-]+\.xml$/).default("appcast.xml") }).optional(),
     code: z
       .record(relPath, z.object({ identifier: z.string().regex(BUNDLE_ID).optional(), entitlements: z.record(z.string().regex(/^[A-Za-z0-9.-]+$/), entitlementValue).optional() }).strict())
       .default({}),
@@ -154,10 +153,28 @@ export function toolImages(pkg: PackageConfig) {
   ] as const;
 }
 
+export const imageFeedName = (name: string) => name.replace(/\.dmg$/, ".xml");
+
+export function toolOutputsFor(pkg: PackageConfig): string[] {
+  return toolImages(pkg).flatMap(({ name }) => pkg.sparkle ? [name, imageFeedName(name)] : [name]);
+}
+
+// Apply the same bundle, signature and feed checks to each architecture as to a standalone app.
+export function imageApp(pkg: CliPackage, platform: Platform): AppPackage {
+  const image = toolImages(pkg).find(i => i.platform === platform);
+  if (!image || !pkg.app || !pkg.sparkle) throw new TapsterError("missing app update configuration", "Check the platform and signing key.");
+  return {
+    ...pkg, kind: "app", app: pkg.app.name, bundle_id: pkg.app.bundle_id, assets: { [platform]: pkg.assets[platform]! },
+    dmg: { name: image.name, volume: pkg.app.name.slice(0, -4).slice(0, 27) },
+    sparkle: { ...pkg.sparkle, feed: imageFeedName(image.name) },
+    cask: { ...pkg.cask, binaries: pkg.app.binaries }, code: {}, carry: {},
+  };
+}
+
 // Packages of one repository share its releases; on a release each package reads and writes only these files besides checksums.txt.
 export function releaseNames(p: PackageConfig, version: string): string[] {
   const names = Object.values(p.assets).map((n) => n.replaceAll("{version}", version));
-  if (!isApp(p)) return [...names, ...toolImages(p).map((i) => i.name)];
+  if (!isApp(p)) return [...names, ...toolOutputsFor(p)];
   return [...names, p.dmg.name.replaceAll("{version}", version), ...(p.sparkle ? [p.sparkle.feed] : []), ...Object.keys(p.carry)];
 }
 export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
@@ -191,6 +208,12 @@ export const invalidSiblingDetail = (p: PackageConfig, i: InvalidPackage, tag: s
 const issueText = (issues: z.core.$ZodIssue[]) => issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
 
 function checkPackage(p: PackageConfig, top: Omit<HubConfig, "packages">, hubOwner: string): void {
+  if (p.sparkle && (p.sparkle.next_key === undefined) !== (p.sparkle.next_public_key === undefined)) {
+    throw new TapsterError(`${p.name}: a rotation needs both sparkle.next_key and next_public_key`, "Set both or neither.");
+  }
+  if (!isApp(p) && p.sparkle && !p.app?.disk_images) {
+    throw new TapsterError(`${p.name}: sparkle needs app.disk_images`, "Enable separate signed disk images first.");
+  }
   if (isApp(p)) checkApp(p);
   else if (p.app) checkToolApp(p, p.app);
   if (p.certificate !== undefined && !macosCode(p)) {
@@ -375,9 +398,6 @@ function checkApp(p: AppPackage): void {
     throw new TapsterError(`${p.name}: an app needs exactly one darwin asset and nothing else`, "Map one of darwin-arm64, darwin-amd64 or darwin-universal to the app archive.");
   }
   p.dmg.volume ??= p.app.replace(/\.app$/, "").slice(0, 27);
-  if (p.sparkle && (p.sparkle.next_key === undefined) !== (p.sparkle.next_public_key === undefined)) {
-    throw new TapsterError(`${p.name}: a rotation needs both sparkle.next_key and next_public_key`, "Set both or neither.");
-  }
   for (const [path, c] of Object.entries(p.code)) {
     if (c.identifier && !c.identifier.startsWith(`${p.bundle_id}.`)) {
       throw new TapsterError(`${p.name}: the identifier for ${path} is outside ${p.bundle_id}`, `Use an identifier that starts with ${p.bundle_id}.`);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isApp, parseHub } from "../../config";
+import { parseHub } from "../../config";
 import { TapsterError } from "../../errors";
 import { GitHub } from "../../github";
 import { readHubFile } from "../../hubcommit";
@@ -45,7 +45,7 @@ async function sparkleNew(c: Ctx) {
     await lockedEnvironment(gh, hub);
     const text = await readHubFile(gh, hub, "tapster.yml", "main");
     const config = text === null ? null : parseHub(text, hub.split("/")[0]!).config;
-    if (config?.packages.filter(isApp).some((p) => p.sparkle?.key === label || p.sparkle?.next_key === label)) throw new TapsterError(`an app already uses Sparkle key ${label}`, "Use a new label when generating a new key. Existing keys can be read from the keychain.");
+    if (config?.packages.some((p) => p.sparkle?.key === label || p.sparkle?.next_key === label)) throw new TapsterError(`an app already uses Sparkle key ${label}`, "Use a new label when generating a new key. Existing keys can be read from the keychain.");
     if ((await hubEnv(gh, hub, "secrets")).some((s) => s.name === `SPARKLE_KEY_${label.toUpperCase()}`)) throw new TapsterError(`the hub already holds Sparkle key ${label}`, "Choose a new label; generating a key never replaces an existing one.");
     const store = c.s.deps.store();
     if (!store) throw new TapsterError("this computer has no keychain tapster can use", "Use macOS or Linux with secret-tool installed.");

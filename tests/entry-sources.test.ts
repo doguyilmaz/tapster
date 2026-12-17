@@ -228,3 +228,19 @@ test("a hub refresh keeps the old command until the published archive actually h
   expect(await publishedLinksAvailable(gh, pkg, { ...published, tag_name: "v0.2.0" }, [], current)).toBe(true);
   expect(gh.calls).toBe(1);
 });
+
+test("a split app can propose a pinned signing key but cannot overwrite an existing one", async () => {
+  const entry = `- name: tide
+  repo: o/tide
+  kind: go
+  binaries: [tide]
+  assets: { darwin-arm64: arm.tar.gz, darwin-amd64: intel.tar.gz }
+  app: { name: Tide.app, bundle_id: com.o.tide, disk_images: true }`;
+  const pin = Buffer.alloc(32, 1).toString("base64");
+  const sources = stub({ file: async path => path === "packaging/SparklePublicKey" ? Buffer.from(pin) : null });
+  const found = await deriveUpdate(entry, sources);
+  expect(found.entry).toContain(pin);
+  expect(found.manual.join(" ")).toContain("matching Sparkle key");
+  expect((await deriveUpdate(found.entry!, stub({ file: async () => Buffer.from(Buffer.alloc(32, 2).toString("base64")) }))).entry).toBeNull();
+  expect((await deriveUpdate(entry, stub({ file: async () => Buffer.from("invalid") }))).entry).toBeNull();
+});

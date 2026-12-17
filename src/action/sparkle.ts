@@ -2,14 +2,14 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AppFacts, appPlatform, dmgName } from "../appcheck";
 import { renderAppcast, signFeed } from "../appcast";
-import { type AppPackage, versionOf } from "../config";
+import { type AppPackage, imageApp, isApp, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { readSecret } from "../mask";
 import { failure, info } from "../report";
 import { type SparkleKey, decodeSparkleKey } from "../sparkle-key";
 import { loadManifest, saveManifest } from "../workdir";
 import type { Context } from "./context";
-import { appItems } from "./package";
+import { feedItems, feedPaths } from "./package";
 
 const ENV = /^SPARKLE_KEY_([A-Z0-9]+)$/;
 
@@ -66,7 +66,7 @@ export function sparkleFeed({ pkg, tag, facts, dmg, created, keys }: FeedInput):
 
 export async function sparkleMode(ctx: Context): Promise<void> {
   const manifest = await loadManifest();
-  const todo = appItems(ctx, manifest.items, "sealed", "sparkled");
+  const todo = feedItems(ctx, manifest.items, "sealed", "sparkled");
   const unsigned = todo.filter(({ item, pkg }) => {
     if (pkg.sparkle) return true;
     item.status = "sparkled";
@@ -86,6 +86,19 @@ export async function sparkleMode(ctx: Context): Promise<void> {
     }
     for (const { item, pkg } of unsigned) {
       try {
+        if (!isApp(pkg)) {
+          const feeds = feedPaths(pkg, item);
+          if (feeds.length !== 2 || !item.created) throw new TapsterError("missing update feeds", "Check the app archives.");
+          for (const output of feeds) {
+            const facts = item.archives.find(a => a.platform === output.platform)?.facts;
+            if (!facts) throw new TapsterError("missing checked app", "Check the platform mapping.");
+            const feed = sparkleFeed({ pkg: imageApp(pkg, output.platform), tag: item.tag, facts, dmg: await readFile(output.imagePath), created: new Date(item.created), keys });
+            await writeFile(output.path, feed, { mode: 0o600 });
+          }
+          item.status = "sparkled";
+          info(`${item.package} ${item.tag}: signed both disk images and feeds`);
+          continue;
+        }
         const app = item.app!;
         const feed = sparkleFeed({ pkg, tag: item.tag, facts: app.facts, dmg: await readFile(app.dmg!), created: new Date(app.created), keys });
         app.feed = join(app.dmg!, "..", pkg.sparkle!.feed);

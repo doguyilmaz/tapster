@@ -1,19 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { feedWarning } from "../src/action/check";
-import { packageMode } from "../src/action/package";
+import { feedPaths, imagePaths, packageMode } from "../src/action/package";
 import { appOutputs } from "../src/action/publish";
 import { sealMode } from "../src/action/seal";
 import { signMode } from "../src/action/sign";
 import { readSparkleKeys, sparkleFeed, sparkleMode } from "../src/action/sparkle";
 import { carryCheck } from "../src/appcheck";
 import { extractFeed } from "../src/appcast";
-import { fillWorkflow } from "../src/cli/hubfiles";
-import { type AppPackage, parseConfig } from "../src/config";
+import { fillWorkflow, sparkleLabels } from "../src/cli/hubfiles";
+import { type AppPackage, parseConfig, releaseNames } from "../src/config";
 import { resetMaskForTests } from "../src/mask";
 import { findings, resetReportForTests } from "../src/report";
 import { draftStatus } from "../src/plan";
@@ -212,4 +212,56 @@ test("check warns when an app's latest release did not come from the hub", () =>
     reason: "the latest release v1.3.2 did not come from the hub; installed copies read its appcast-2.xml",
     fix: "Check who published v1.3.2 in o/hafifpix.",
   });
+});
+
+test("split tool apps sign only their matching disk image and require both feeds", async () => {
+  fresh();
+  const text = `version: 1
+tap: o/tap
+packages:
+  - name: tide
+    repo: o/tide
+    kind: go
+    binaries: [tide]
+    assets: { darwin-arm64: arm.tar.gz, darwin-amd64: intel.tar.gz }
+    app: { name: Tide.app, bundle_id: com.o.tide, disk_images: true }
+    sparkle: { key: tide, public_key: "${current.pub}" }
+`;
+  expect(() => parseConfig(text.replace("disk_images: true", "disk_images: false"), "o")).toThrow(/disk_images/);
+  const config = parseConfig(text, "o");
+  const pkg = config.packages[0]!;
+  expect(sparkleLabels(config)).toEqual(["tide"]);
+  expect(releaseNames(pkg, "1.3.1")).toContain("tide-macos-x86_64.xml");
+  const work = item({ package: pkg.name, status: "sealed", created: "2026-10-19T10:00:00Z" });
+  const images = imagePaths(pkg, work);
+  const feeds = feedPaths(pkg, work);
+  expect(images).toHaveLength(2);
+  expect(feeds).toHaveLength(2);
+  const pub = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(current.pub, "base64")]), format: "der", type: "spki" });
+  for (const i of images) {
+    mkdirSync(join(i.path, ".."), { recursive: true });
+    writeFileSync(i.path, i.platform);
+    work.archives.push({ platform: i.platform, asset: pkg.assets[i.platform]!, binaries: [], dir: "", app: "Tide.app", facts });
+  }
+  process.env.SPARKLE_KEY_TIDE = current.seed;
+  await saveManifest({ items: [work] });
+  await sparkleMode({ ...ctx, config });
+  expect((await loadManifest()).items[0]!.status).toBe("sparkled");
+  for (const f of feeds) {
+    const { content, signature, length } = extractFeed(readFileSync(f.path, "utf8"));
+    expect(length).toBe(content.length);
+    expect(verify(null, content, pub, Buffer.from(signature, "base64"))).toBe(true);
+    const xml = content.toString();
+    const arch = f.platform === "darwin-arm64" ? "arm64" : "x86_64";
+    expect(f.name).toBe(`tide-macos-${arch}.xml`);
+    expect(xml).toContain(`/v1.3.1/tide-macos-${arch}.dmg`);
+    expect(xml).toContain("<sparkle:bundleIdentifier>com.o.tide</sparkle:bundleIdentifier>");
+    const sig = Buffer.from(xml.match(/sparkle:edSignature="([^"]+)"/)![1]!, "base64");
+    for (const image of images) expect(verify(null, readFileSync(image.path), pub, sig)).toBe(image.platform === f.platform);
+  }
+  work.archives.pop();
+  process.env.SPARKLE_KEY_TIDE = current.seed;
+  await saveManifest({ items: [work] });
+  await sparkleMode({ ...ctx, config });
+  expect((await loadManifest()).items[0]!.status).toBe("failed");
 });

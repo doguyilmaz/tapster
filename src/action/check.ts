@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { missingAttestations } from "../attest";
 import { certificateLabels, certificateNames } from "../certificates";
 import { parseChecksums } from "../checksums";
-import { type AppPackage, type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, invalidSibling, invalidSiblingDetail, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
+import { type HubConfig, type InvalidPackage, type PackageConfig, compareSemver, invalidSibling, invalidSiblingDetail, isApp, macosCode, parseTag, sharedNameError, siblingNames, siblings, versionOf } from "../config";
 import { type Asset, GitHub, type Release } from "../github";
 import { readSecret, requireVar } from "../mask";
 import { type Note, type WorkItem, firstReleases, holdShared, planPackage } from "../plan";
@@ -24,11 +24,11 @@ export function linuxNeeded(config: HubConfig, items: WorkItem[], asked: boolean
   return linux.size > 0 && (asked || items.some((i) => linux.has(i.package)));
 }
 
-export function feedWarning(latest: Release | null, state: State, pkg: AppPackage): { reason: string; fix: string } | null {
+export function feedWarning(latest: Release | null, state: State, pkg: PackageConfig): { reason: string; fix: string } | null {
   if (!latest || !pkg.sparkle) return null;
   if (state.packages[pkg.name]?.some((e) => e.releaseId === latest.id && e.status === "published")) return null;
   return {
-    reason: `the latest release ${latest.tag_name} did not come from the hub; installed copies read its ${pkg.sparkle.feed}`,
+    reason: `the latest release ${latest.tag_name} did not come from the hub; installed copies read its ${isApp(pkg) ? pkg.sparkle.feed : "update feeds"}`,
     fix: `Check who published ${latest.tag_name} in ${pkg.repo}.`,
   };
 }
@@ -296,7 +296,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
         if (release?.draft && out.body !== null) await writeNote(gh, pkg.repo, release, out.body);
         reportNote(pkg.name, n.tag, out);
       }
-      const feed = isApp(pkg) ? feedWarning(await latestRelease(gh, pkg.repo), state, pkg) : null;
+      const feed = pkg.sparkle ? feedWarning(await latestRelease(gh, pkg.repo), state, pkg) : null;
       if (feed) concern(pkg.name, feed.reason, feed.fix);
     } catch (e) {
       if (!tok) reached(pkg.name, false);

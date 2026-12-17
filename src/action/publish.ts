@@ -17,7 +17,7 @@ import { STATE_PATH, type State, type StateEntry, emptyState, latestPublished, p
 import { type InstallationToken, installationToken } from "../token";
 import { type DarwinArchive, type Fetched, loadManifest, workdir } from "../workdir";
 import type { Context } from "./context";
-import { imagePaths } from "./package";
+import { feedPaths, imagePaths } from "./package";
 import { journal } from "./pending";
 import { packageFiles } from "./render";
 
@@ -115,7 +115,7 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
     // A package added to the repository while the release was half-published has no record; the one its siblings recorded holds for all.
     const recorded = new Set(group.flatMap(({ pkg }) => recordedChecksums(state, pkg.name, releaseId) ?? []));
     expected = recorded.size === 1 ? [...recorded][0] : undefined;
-    for (const { pkg } of group) if (isApp(pkg)) apps.set(pkg.name, recordedApp(state, pkg.name, releaseId));
+    for (const { pkg } of group) if (isApp(pkg) || pkg.sparkle) apps.set(pkg.name, recordedApp(state, pkg.name, releaseId));
     if (!release.draft && !expected) throw new TapsterError("missing recorded checksums", "Check the pending release.");
     if (release.draft) await resumeSwap(gh, repo, release, expected, group.flatMap(({ pkg }) => (isApp(pkg) ? [appAsset(pkg, versionOf(tag))] : [])));
   } else {
@@ -136,7 +136,12 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
         apps.set(pkg.name, { macos, identifiers: work.identifiers, ...(build === version ? {} : { build }) });
       } else {
         const mtime = Math.floor(Date.parse(release.created_at) / 1000);
-        const out = await toolOutputs(item, join(workdir(), pkg.name, tag), mtime, imagePaths(pkg, item));
+        if (pkg.sparkle) {
+          const facts = item.archives[0]?.facts;
+          if (!facts || item.status !== "sparkled") throw new TapsterError("missing signed feeds", "Run the Sparkle step before publishing.");
+          apps.set(pkg.name, { macos: facts.macos, identifiers: [], ...(facts.build === facts.version ? {} : { build: facts.build }) });
+        }
+        const out = await toolOutputs(item, join(workdir(), pkg.name, tag), mtime, [...imagePaths(pkg, item), ...feedPaths(pkg, item)]);
         files.push(...out.files);
         sums = out.sums;
       }
@@ -197,7 +202,7 @@ export async function publishMode(ctx: Context, deps: PublishDeps = {}): Promise
   const releases = new Map<string, Work[]>();
   for (const item of (await loadManifest()).items) {
     const pkg = ctx.config.packages.find((p) => p.name === item.package);
-    if (!pkg || item.status !== (isApp(pkg) ? "sparkled" : pkg.app?.disk_images ? "sealed" : "signed")) continue;
+    if (!pkg || item.status !== (isApp(pkg) || pkg.sparkle ? "sparkled" : pkg.app?.disk_images ? "sealed" : "signed")) continue;
     const key = `${pkg.repo.toLowerCase()} ${item.releaseId}`;
     releases.set(key, [...(releases.get(key) ?? []), { item, pkg }]);
   }

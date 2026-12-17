@@ -19,6 +19,16 @@ Use a fresh label and copy the public key into the app and its entry under **Pro
 Read that keychain account in the Sparkle section to make an offline backup and store the key in the hub.
 Existing key labels remain available in **Read or store a key**, including keys already stored in the hub.
 
+## Apps bundled with a command
+
+A Go or Bun package with `app.disk_images: true` can set `sparkle.key` and `sparkle.public_key` at the package level.
+For an existing split package, commit the base64 public key in `packaging/SparklePublicKey` to have setup propose the settings for review.
+Keep the signing key in the hub. Both archives must use the same build, minimum macOS version and public key.
+
+The hub derives a feed name from each DMG. For a package named `tide`, set the last component of `SUFeedURL` to
+`tide-macos-arm64.xml` on Apple silicon and `tide-macos-x86_64.xml` on Intel. Leave `sparkle.feed` unset.
+The hub signs and publishes both feeds with the matching disk images and command archives.
+
 ## What the app needs
 
 In the app's `Info.plist`:

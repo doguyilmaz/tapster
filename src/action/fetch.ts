@@ -1,12 +1,13 @@
 import * as core from "@actions/core";
+import { isDeepStrictEqual } from "node:util";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { type ReadPlist, appFacts, carryCheck, checkArchiveRoot, checkToolApp, systemPlist } from "../appcheck";
+import { type AppFacts, type ReadPlist, appFacts, carryCheck, checkArchiveRoot, checkToolApp, systemPlist } from "../appcheck";
 import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, toolImages, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, imageApp, toolImages, toolOutputsFor, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -27,7 +28,7 @@ async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Bu
   return { dir: appDir, facts, created, identifiers: [], dmg: null, feed: null };
 }
 
-export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = [], platform?: Platform): Promise<{ binaries: string[]; app?: string }> {
+export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = [], platform?: Platform, version?: string): Promise<{ binaries: string[]; app?: string; facts?: AppFacts }> {
   const app = pkg.app;
   const entries = readTarGz(archive);
   const inApp = (n: string) => app !== undefined && n.split("/")[0] === app.name;
@@ -66,6 +67,11 @@ export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: st
   const own = entries.filter((e) => inApp(e.name));
   if (!own.some((e) => e.name.startsWith(`${app.name}/`))) throw new TapsterError(`${name} does not contain ${app.name}`, "Pack the app at the top of the archive or remove app from tapster.yml.");
   await writeTree(own, binDir);
+  if (pkg.sparkle) {
+    if (!platform || !version) throw new TapsterError("missing update target", "Check the release version and platform.");
+    const facts = await appFacts(join(binDir, app.name), imageApp(pkg, platform), all, `v${version}`, readPlist, reserved);
+    return { binaries: found, app: app.name, facts };
+  }
   await checkToolApp(join(binDir, app.name), app, all, readPlist, reserved);
   return { binaries: found, app: app.name };
 }
@@ -85,8 +91,11 @@ export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], vers
     if (platform.startsWith("linux") && pkg.app) checkLinuxArchive(pkg, pkg.app, name, await readFile(join(dir, "assets", name)));
     if (!platform.startsWith("darwin")) continue;
     const binDir = join(dir, "bin", name);
-    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved, platform);
+    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved, platform, version);
     archives.push({ asset: name, platform, dir: binDir, ...unpacked });
+  }
+  if (pkg.sparkle && (archives.length !== 2 || !archives[0]?.facts || !isDeepStrictEqual(archives[0].facts, archives[1]?.facts))) {
+    throw new TapsterError("the two app builds disagree", "Use the same version, build, minimum macOS and update key for both architectures.");
   }
   return archives;
 }
@@ -145,8 +154,8 @@ export async function fetchMode(ctx: Context): Promise<void> {
         fetched.checksums = parseChecksums((await gh.downloadAsset(pkg.repo, sums.id)).toString("utf8"));
         const version = versionOf(item.tag);
         const own = ownAssets(release.assets, pkg, ctx.config.packages, version);
-        const collision = toolImages(pkg).find((i) => own.some((a) => a.name === i.name));
-        if (collision) throw new TapsterError(`${collision.name} is reserved for the signed disk image`, "Upload only the source archives.");
+        const collision = toolOutputsFor(pkg).find((i) => own.some((a) => a.name === i));
+        if (collision) throw new TapsterError(`${collision} is reserved for the signed disk image or feed`, "Upload only the source archives.");
         if (isApp(pkg)) carryCheck(own, fetched.checksums, pkg, version);
         const carried = (name: string) => isApp(pkg) && Object.hasOwn(pkg.carry, name);
         const signedHere = new Set((Object.keys(pkg.assets) as Platform[]).filter((p) => p.startsWith("darwin")).map((p) => assetName(pkg, p, version)!));
@@ -167,17 +176,19 @@ export async function fetchMode(ctx: Context): Promise<void> {
           }
         }
         Object.assign(fetched, await unpackFetched(ctx, pkg, item.tag, dir, release.created_at));
-        if (isApp(pkg) && pkg.sparkle && fetched.app) {
+        const build = fetched.app?.facts.build ?? fetched.archives[0]?.facts?.build;
+        if (pkg.sparkle && build) {
+          fetched.created = release.created_at;
           state ??= parseState(await readFile(join(ctx.workspace, STATE_PATH), "utf8").catch((e) => {
             if (e.code === "ENOENT") return null;
             throw e;
           }));
-          const build = fetched.app.facts.build;
           for (const old of state.packages[pkg.name] ?? []) {
             if (old.app) checkBuildOrder(item.tag, build, old.tag, old.app.build);
           }
           for (const other of manifest.items) {
-            if (other.package === pkg.name && other.app) checkBuildOrder(item.tag, build, other.tag, other.app.facts.build);
+            const previous = other.app?.facts.build ?? other.archives[0]?.facts?.build;
+            if (other.package === pkg.name && previous) checkBuildOrder(item.tag, build, other.tag, previous);
           }
         }
       }

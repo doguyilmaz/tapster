@@ -1,5 +1,5 @@
 import { certificateLabels, certificateNames } from "../certificates";
-import { type HubConfig, compareSemver, isApp, parseHub, parseTag } from "../config";
+import { type HubConfig, compareSemver, parseHub, parseTag } from "../config";
 import { TapsterError } from "../errors";
 import type { GitHub } from "../github";
 import { TAPSTER } from "../version";
@@ -13,7 +13,7 @@ type Pins = typeof pinsJson;
 export const FLOW = ".github/workflows/tapster.yml";
 
 export function sparkleLabels(config: HubConfig): string[] {
-  const labels = config.packages.filter(isApp).flatMap((p) => (p.sparkle ? [p.sparkle.key, ...(p.sparkle.next_key ? [p.sparkle.next_key] : [])] : []));
+  const labels = config.packages.flatMap((p) => (p.sparkle ? [p.sparkle.key, ...(p.sparkle.next_key ? [p.sparkle.next_key] : [])] : []));
   return [...new Set(labels)];
 }
 

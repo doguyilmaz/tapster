@@ -1,5 +1,5 @@
 import type { ChecksumLine } from "./checksums";
-import { type PackageConfig, type Platform, assetName, isApp, parseTag, siblings, toolImages, versionOf } from "./config";
+import { type PackageConfig, type Platform, assetName, isApp, parseTag, siblings, toolOutputsFor, versionOf } from "./config";
 import { waitingSince } from "./draftnote";
 import { TapsterError } from "./errors";
 import type { Account, Release } from "./github";
@@ -12,13 +12,13 @@ export type WorkItem = { package: string; tag: string; releaseId: number; resume
 export function draftStatus(r: Release, pkg: PackageConfig, checksums: ChecksumLine[] | null, recorded?: string): DraftStatus {
   const tag = parseTag(r.tag_name);
   if (!tag) return { kind: "invalid", reason: `tag ${r.tag_name} is not like v1.2.3` };
-  if (isApp(pkg) && tag.pre !== null) return { kind: "invalid", reason: "prereleases of apps are not published, because the feed would never serve them" };
+  if ((isApp(pkg) || pkg.sparkle) && tag.pre !== null) return { kind: "invalid", reason: "prereleases of apps are not published, because the feed would never serve them" };
   if (r.assets.some((a) => a.name.startsWith(STAGING))) return { kind: "resume" };
   if (recorded && r.assets.some((a) => a.name === "checksums.txt" && a.digest === `sha256:${recorded}`)) return { kind: "resume" };
   if (r.assets.some((a) => a.state !== "uploaded")) return { kind: "waiting", reason: "assets are still uploading" };
   if (!r.assets.some((a) => a.name === "checksums.txt")) return { kind: "waiting", reason: "checksums.txt is not attached yet" };
-  const collision = toolImages(pkg).find((i) => r.assets.some((a) => a.name === i.name));
-  if (collision) return { kind: "invalid", reason: `${collision.name} is reserved for the signed disk image` };
+  const collision = toolOutputsFor(pkg).find((i) => r.assets.some((a) => a.name === i));
+  if (collision) return { kind: "invalid", reason: `${collision} is reserved for the signed disk image or feed` };
   const version = versionOf(r.tag_name);
   for (const platform of Object.keys(pkg.assets) as Platform[]) {
     const name = assetName(pkg, platform, version)!;
