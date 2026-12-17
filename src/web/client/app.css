@@ -73,7 +73,9 @@ button, input, select { font: inherit; color: inherit; }
   .bar .end { grid-column: 4; }
 }
 .brand { font-size: 1.3rem; font-weight: 750; letter-spacing: -0.055em; gap: 0.55rem; }
-.brand img { width: 31px; height: 31px; border-radius: 28%; }
+.brand img { width: 34px; height: 34px; border-radius: 28%; }
+.brand span { line-height: 1; }
+.brand small { display: block; margin-top: 2px; font-size: 0.75rem; font-weight: 500; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; color: #c2cee8; }
 .picker { border: 0; background: none; border-left: 1px solid #576480; padding: 0.25rem 0 0.25rem 1.2rem; color: #f2f5ff; font-size: 0.86rem; font-weight: 520; gap: 0.4rem; cursor: pointer; min-width: 0; max-width: min(24vw, 310px); }
 .picker span, .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker small { font-size: inherit; color: #c2cee8; }
@@ -124,7 +126,7 @@ main:has(.project-page) > .banner { margin: 0; padding: 0.5rem 1rem; border-top:
 }
 @media (max-width: 475px) {
   .bar { gap: 0.35rem 0.65rem; }
-  .bar:has(.picker) .brand { font-size: 0; gap: 0; }
+  .brand { gap: 0.4rem; }
   .picker { padding-left: 0; border: 0; }
   .nav a { gap: 0.35rem; }
 }

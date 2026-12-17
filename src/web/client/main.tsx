@@ -102,13 +102,17 @@ function Link({ to, icon, children }: { to: string; icon: "package" | "sliders" 
 function Header() {
   const acc = account.value;
   const name = hubName.value;
+  const version = session.value?.version;
   return (
     <header class="top">
       <a href="#main" class="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <div class="bar">
-        <div class="brand" title={session.value ? `tapster ${session.value.version}` : "tapster"}>
+        <div class="brand">
           <img src="/logo.webp" alt="" width="36" height="36" />
-          tapster
+          <span>
+            tapster
+            {version && <small>v{version}</small>}
+          </span>
         </div>
         {name && <>
           <button type="button" class="picker" onClick={() => (choosing.value = !choosing.value)} aria-label={`Hub: ${name}. Choose another hub`} aria-expanded={choosing.value} title={name}>

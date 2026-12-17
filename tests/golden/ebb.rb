@@ -29,5 +29,8 @@ cask "ebb" do
 
   uninstall launchctl: "com.doguyilmaz.ebb"
 
-  zap trash: ["~/.config/ebb", "~/.local/state/ebb"]
+  zap trash: [
+    "~/.config/ebb",
+    "~/.local/state/ebb",
+  ]
 end

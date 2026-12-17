@@ -36,5 +36,8 @@ cask "ebb-linux" do
         must_succeed: false
   end
 
-  zap trash: ["~/.config/ebb", "~/.local/state/ebb"]
+  zap trash: [
+    "~/.config/ebb",
+    "~/.local/state/ebb",
+  ]
 end

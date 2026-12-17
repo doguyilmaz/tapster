@@ -17,7 +17,15 @@ export function rubyString(s: string): string {
   return `${out}"`;
 }
 
-const list = (items: string[]) => (items.length === 1 ? rubyString(items[0]!) : `[${items.map(rubyString).join(", ")}]`);
+function list(items: readonly string[], indent = "  "): string {
+  if (items.length === 1) return rubyString(items[0]!);
+  const values = items.map(rubyString).sort((a, b) => {
+    const left = a.toLowerCase();
+    const right = b.toLowerCase();
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return ["[", ...values.map((value) => `${indent}  ${value},`), `${indent}]`].join("\n");
+}
 
 export type Download = { platform: Platform; url: string; sha256: string };
 export type RenderInput = { pkg: CliPackage; version: string; downloads: Download[]; description: string; homepage: string; license: string | null };
@@ -111,9 +119,12 @@ export function renderCask(i: RenderInput): string | null {
 const appBinary = (app: string, b: string) => `  binary "#{appdir}/${rubyString(`${app}/${b}`).slice(1)}`;
 
 function uninstallStanza(cask: CliPackage["cask"], quit: string[]): string | null {
-  const parts = ([["launchctl", cask.uninstall?.launchctl ?? []], ["quit", quit]] as const).filter(([, v]) => v.length > 0);
-  const width = Math.max(0, ...parts.map(([k]) => k.length)) + 2;
-  return parts.length ? `  uninstall ${parts.map(([k, v]) => `${`${k}:`.padEnd(width)}${list([...v])}`).join(",\n            ")}` : null;
+  const launch = cask.uninstall?.launchctl ?? [];
+  if (!launch.length) return quit.length ? `  uninstall quit: ${list(quit)}` : null;
+  const start = `  uninstall launchctl: ${list(launch)}`;
+  if (!quit.length) return start;
+  if (launch.length > 1) return `${start}, quit: ${list(quit)}`;
+  return `${start},\n            quit:      ${list(quit, "            ")}`;
 }
 
 function tail(lines: string[], cask: CliPackage["cask"], quit: string[], withUninstall = true): void {
