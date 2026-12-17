@@ -451,7 +451,7 @@ function entryApp(o: Record<string, unknown>): EntryApp | undefined {
   const name = typeof o.app === "string" ? o.app : typeof nested?.name === "string" ? nested.name : null;
   const bundleIds = [o.bundle_id, nested?.bundle_id].filter((id): id is string => typeof id === "string");
   const sparkle = o.sparkle && typeof o.sparkle === "object" ? (o.sparkle as Record<string, unknown>) : null;
-  const feed = sparkle ? (typeof sparkle.feed === "string" ? sparkle.feed : "appcast.xml") : null;
+  const feed = sparkle && !nested ? (typeof sparkle.feed === "string" ? sparkle.feed : "appcast.xml") : null;
   return name === null && bundleIds.length === 0 && feed === null ? undefined : { name, bundleIds, feed };
 }
 

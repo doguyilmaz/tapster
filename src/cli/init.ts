@@ -53,7 +53,7 @@ export function privateHubError<T>(e: T, isPrivate: boolean): T | TapsterError {
 
 export function keyPins(config: HubConfig, label: string, publicKey: string): string[] {
   const users: string[] = [];
-  for (const p of config.packages.filter(isApp)) {
+  for (const p of config.packages) {
     const pinned = p.sparkle?.key === label ? p.sparkle.public_key : p.sparkle?.next_key === label ? p.sparkle.next_public_key : undefined;
     if (pinned === undefined) continue;
     if (pinned !== publicKey) throw new TapsterError(`${p.name} pins ${pinned} for ${label}, but this key's public half is ${publicKey}`, "Pick the keychain account of the key the app ships with or fix tapster.yml.");
@@ -271,7 +271,7 @@ export async function storeSparkleKey(gh: GitHub, hub: string, label: string, ac
 export async function createSparkleKey(gh: GitHub, hub: string, label: string): Promise<SparkleKeyFor> {
   checkLabel(label);
   const config = await mainConfig(gh, hub);
-  const users = config.packages.filter(isApp).filter((p) => p.sparkle?.key === label || p.sparkle?.next_key === label);
+  const users = config.packages.filter((p) => p.sparkle?.key === label || p.sparkle?.next_key === label);
   if (users.length) {
     throw new TapsterError(`${users.map((p) => p.name).join(", ")} already sign with the Sparkle key ${label}`, "A new key needs a new label. To change an app's key, follow Rotate a Sparkle key in the tapster docs (Mac apps with Sparkle).");
   }

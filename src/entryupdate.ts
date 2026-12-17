@@ -174,6 +174,14 @@ export async function deriveUpdate(entry: string, s: EntrySources): Promise<Entr
     }
     if (d) manual.push(...d.manual);
   }
+  if (tool && s.apple && isPlain(current.app) && current.app.disk_images === true && current.sparkle === undefined) {
+    const pin = (await s.file("packaging/SparklePublicKey"))?.toString().trim();
+    const key = String(current.name).replace(/[^a-z0-9]/g, "");
+    if (pin && key && key.length <= 40 && /^[A-Za-z0-9+/]{43}=$/.test(pin) && Buffer.from(pin, "base64").toString("base64") === pin) {
+      take({ sparkle: { key, public_key: pin } }, "packaging/SparklePublicKey (signed updates for both Mac architectures)");
+      manual.push(`Verify the public key and store the matching Sparkle key as ${key} before merging.`);
+    }
+  }
   // Historical Homebrew fields can describe a discontinued archive layout.
   if (s.kind === "go" && s.apple && s.currentGoReleaser && macAssets.length === 1 && macAssets[0] === "darwin-universal") {
     const project = splitProject(s.currentGoReleaser, current);

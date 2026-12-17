@@ -2,7 +2,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { parseDocument } from "yaml";
 import { extractFeed } from "../appcast";
 import { dmgName } from "../appcheck";
-import { type AppPackage, NAME, isApp, parseConfig, parseTag, versionOf } from "../config";
+import { type AppPackage, NAME, imageApp, isApp, toolImages, parseConfig, parseTag, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import type { GitHub, Release } from "../github";
 import { readHubFile } from "../hubcommit";
@@ -31,15 +31,15 @@ const config = "tapster.yml";
 
 function app(text: string, owner: string, name: string) {
   const pkg = parseConfig(text, owner).packages.find(p => p.name === name);
-  if (!pkg || !isApp(pkg) || !pkg.sparkle || pkg.paused) throw fail("choose an active app using Sparkle");
-  return { ...pkg, sparkle: pkg.sparkle };
+  if (!pkg || !pkg.sparkle || pkg.paused) throw fail("choose an active app using Sparkle");
+  return pkg;
 }
 
 type App = AppPackage & { sparkle: NonNullable<AppPackage["sparkle"]> };
 
 export function rotatePlan(text: string, flow: string, owner: string, name: string, next?: { label: string; publicKey: string }) {
   const pkg = app(text, owner, name);
-  const s = pkg.sparkle;
+  const s = pkg.sparkle!;
   const entry = entryText(text, name);
   if (!entry) throw fail("cannot edit this package separately");
   const doc = parseDocument(entry);
@@ -48,7 +48,7 @@ export function rotatePlan(text: string, flow: string, owner: string, name: stri
   const labels = sparkleLabels(before);
   if (next) {
     if (s.next_key || !/^[a-z0-9]+$/.test(next.label) || labels.includes(next.label)) throw fail("choose an unused label for an app without a pending rotation");
-    if (before.packages.filter(isApp).some(p => p.sparkle && [p.sparkle.public_key, p.sparkle.next_public_key].includes(next.publicKey))) throw fail("the new key is already in use");
+    if (before.packages.some(p => p.sparkle && [p.sparkle.public_key, p.sparkle.next_public_key].includes(next.publicKey))) throw fail("the new key is already in use");
     doc.setIn(field("next_key"), next.label);
     doc.setIn(field("next_public_key"), next.publicKey);
   } else {
@@ -108,10 +108,11 @@ async function rotate(store: Store, name: string, file: string, label?: string) 
   const unchanged = () => mustRead(config, config) === text && mustRead(FLOW, FLOW) === flow;
   if (!text || !flow || !unchanged()) throw fail("start with hub files matching main");
   const pkg = app(text, login, name);
+  const signing = pkg.sparkle!;
   const secret = (key: string) => "SPARKLE_KEY_" + key.toUpperCase();
   const exists = (key: string) => or404(gh.json("GET", "/repos/" + hub + "/environments/tapster/secrets/" + secret(key)));
   await lockedEnvironment(gh, hub);
-  if (!await exists(pkg.sparkle.key)) throw fail("missing current signing key");
+  if (!await exists(signing.key)) throw fail("missing current signing key");
   const key = label ? newSparkleKey() : undefined;
   const plan = rotatePlan(text, flow, login, name, label && key ? { label, publicKey: key.publicKey } : undefined);
   if (label && key) {
@@ -125,9 +126,10 @@ async function rotate(store: Store, name: string, file: string, label?: string) 
     if (await checkedMain(gh, hub, login, true) !== head || !unchanged() || await exists(label)) throw fail("the hub changed before upload");
     await setEnvSecret(hub, secret(label), saved.seed);
   } else {
-    if (!pkg.sparkle.next_key || !await exists(pkg.sparkle.next_key)) throw fail("missing next signing key");
-    if ((await recover(store, file)).publicKey !== pkg.sparkle.next_public_key) throw fail("the backup belongs to another key");
-    await verifyTransition(gh, pkg);
+    if (!signing.next_key || !await exists(signing.next_key)) throw fail("missing next signing key");
+    if ((await recover(store, file)).publicKey !== signing.next_public_key) throw fail("the backup belongs to another key");
+    const targets = isApp(pkg) ? [pkg] : toolImages(pkg).map(i => imageApp(pkg, i.platform));
+    for (const target of targets) await verifyTransition(gh, { ...target, sparkle: target.sparkle! });
   }
   if (!unchanged() || await checkedMain(gh, hub, login, true) !== head) throw fail("hub changed during rotation");
   await writeInside(root, config, plan.text);

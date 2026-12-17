@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { dmgName } from "../appcheck";
-import { type PackageConfig, assetName, isApp, toolImages, versionOf } from "../config";
+import { type PackageConfig, assetName, imageFeedName, isApp, toolImages, versionOf } from "../config";
 import { buildDmg } from "../dmg";
 import { failure, info } from "../report";
 import { type Fetched, loadManifest, saveManifest, workdir } from "../workdir";
@@ -22,12 +22,19 @@ function pending<T extends PackageConfig>(
   return todo;
 }
 
-export function appItems(ctx: Context, items: Fetched[], from: Fetched["status"], to: Fetched["status"]) {
-  return pending(ctx, items, from, to, (pkg) => isApp(pkg) ? pkg : null);
+export function feedItems(ctx: Context, items: Fetched[], from: Fetched["status"], to: Fetched["status"]) {
+  return pending(ctx, items, from, to, (pkg) => isApp(pkg) || pkg.sparkle ? pkg : null);
 }
 
 export function imageItems(ctx: Context, items: Fetched[], from: Fetched["status"], to: Fetched["status"]) {
   return pending(ctx, items, from, to, (pkg) => isApp(pkg) || pkg.app?.disk_images ? pkg : null);
+}
+
+export function feedPaths(pkg: PackageConfig, item: Fetched) {
+  if (!pkg.sparkle) return [];
+  return imagePaths(pkg, item).map(({ name, platform, path }) => ({
+    platform, name: imageFeedName(name), path: imageFeedName(path), imagePath: path,
+  }));
 }
 
 export function imagePaths(pkg: PackageConfig, item: Fetched) {
