@@ -6,7 +6,7 @@ import { isMachO, readTarGz, resolveSymlinks } from "../archive";
 import { verifyAttestation } from "../attest";
 import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
-import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, versionOf } from "../config";
+import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, toolImages, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
@@ -27,7 +27,7 @@ async function unpackApp(ctx: Context, pkg: AppPackage, tag: string, archive: Bu
   return { dir: appDir, facts, created, identifiers: [], dmg: null, feed: null };
 }
 
-export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = []): Promise<{ binaries: string[]; app?: string }> {
+export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: string, archive: Buffer, binDir: string, readPlist: ReadPlist = systemPlist, reserved: Owner[] = [], platform?: Platform): Promise<{ binaries: string[]; app?: string }> {
   const app = pkg.app;
   const entries = readTarGz(archive);
   const inApp = (n: string) => app !== undefined && n.split("/")[0] === app.name;
@@ -40,9 +40,16 @@ export async function unpackTool(pkg: CliPackage, all: PackageConfig[], name: st
       }
     }
   }
+  const image = toolImages(pkg).find((i) => i.platform === platform);
+  if (app?.disk_images && !image) throw new TapsterError(`missing architecture for ${name}`, "Check the macOS asset mapping.");
   const found: string[] = [];
   for (const e of entries) {
-    if (e.type !== "file" || inApp(e.name)) continue;
+    if (e.type !== "file") continue;
+    // A thin, little-endian Mach-O 64 header identifies the actual CPU, independent of the filename.
+    if (image && isMachO(e.data) && (e.data.length < 32 || e.data.readUInt32LE(0) !== 0xfeedfacf || e.data.readUInt32LE(4) !== image.cpu)) {
+      throw new TapsterError(`${e.name} in ${name} is not a thin ${image.platform} executable`, "Build every bundled executable for the selected architecture.");
+    }
+    if (inApp(e.name)) continue;
     const listed = pkg.binaries.includes(e.name);
     const macho = isMachO(e.data);
     if (macho && !listed) throw new TapsterError(`${name} holds ${e.name}, a Mach-O file not listed in binaries`, "List every macOS executable in binaries.");
@@ -78,7 +85,7 @@ export async function unpackArchives(pkg: CliPackage, all: PackageConfig[], vers
     if (platform.startsWith("linux") && pkg.app) checkLinuxArchive(pkg, pkg.app, name, await readFile(join(dir, "assets", name)));
     if (!platform.startsWith("darwin")) continue;
     const binDir = join(dir, "bin", name);
-    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved);
+    const unpacked = await unpackTool(pkg, all, name, await readFile(join(dir, "assets", name)), binDir, readPlist, reserved, platform);
     archives.push({ asset: name, platform, dir: binDir, ...unpacked });
   }
   return archives;
@@ -138,6 +145,8 @@ export async function fetchMode(ctx: Context): Promise<void> {
         fetched.checksums = parseChecksums((await gh.downloadAsset(pkg.repo, sums.id)).toString("utf8"));
         const version = versionOf(item.tag);
         const own = ownAssets(release.assets, pkg, ctx.config.packages, version);
+        const collision = toolImages(pkg).find((i) => own.some((a) => a.name === i.name));
+        if (collision) throw new TapsterError(`${collision.name} is reserved for the signed disk image`, "Upload only the source archives.");
         if (isApp(pkg)) carryCheck(own, fetched.checksums, pkg, version);
         const carried = (name: string) => isApp(pkg) && Object.hasOwn(pkg.carry, name);
         const signedHere = new Set((Object.keys(pkg.assets) as Platform[]).filter((p) => p.startsWith("darwin")).map((p) => assetName(pkg, p, version)!));

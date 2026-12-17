@@ -7,7 +7,7 @@ import { APP_MAX, BUNDLE_ID, TAG, appName, compareSemver, parseTag } from "./con
 import { noteIn } from "./draftnote";
 import { GitHubError, TapsterError } from "./errors";
 import type { GitHub, Release } from "./github";
-import { asYaml, merged, missing, withAdditions, withAppMigration } from "./hubentry";
+import { asYaml, merged, missing, withAdditions, withAppMigration, withSplitImages } from "./hubentry";
 import { defaultIdentifier } from "./identity";
 
 type Plain = Record<string, unknown>;
@@ -116,6 +116,23 @@ export async function draftApp(
   return found;
 }
 
+function splitProject(text: string, current: Plain): string | null {
+  if (!isPlain(current.app) || current.app.disk_images !== undefined || typeof current.repo !== "string") return null;
+  const cfg = parse(text);
+  if (!isPlain(cfg) || cfg.universal_binaries !== undefined || !Array.isArray(cfg.builds) || cfg.builds.length !== 1 ||
+      !Array.isArray(cfg.archives) || cfg.archives.length !== 1) return null;
+  const [build] = cfg.builds;
+  const [archive] = cfg.archives;
+  if (!isPlain(build) || build.ignore || !Array.isArray(build.goos) || !build.goos.includes("darwin") ||
+      !Array.isArray(build.goarch) || !build.goarch.includes("arm64") || !build.goarch.includes("amd64")) return null;
+  if (!isPlain(archive) || archive.format_overrides || archive.format || archive.formats ||
+      archive.name_template !== "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}" || !Array.isArray(archive.files)) return null;
+  const app = current.app.name;
+  if (!archive.files.some((f) => isPlain(f) && f.dst === app && typeof f.src === "string" && f.src.endsWith(`/{{ .Arch }}/${app}`))) return null;
+  const project = cfg.project_name ?? current.repo.split("/")[1];
+  return typeof project === "string" && /^[a-z0-9-]+$/.test(project) ? project : null;
+}
+
 export async function deriveUpdate(entry: string, s: EntrySources): Promise<EntryUpdate> {
   const current = ((parse(entry) as unknown[] | null)?.[0] ?? {}) as Plain;
   let proposed: Plain = {};
@@ -157,6 +174,11 @@ export async function deriveUpdate(entry: string, s: EntrySources): Promise<Entr
   }
   const goreleaser = s.kind === "go" ? await s.goreleaser() : null;
   if (goreleaser) {
+    if (s.apple && macAssets.length === 1 && macAssets[0] === "darwin-universal") {
+      const project = splitProject(goreleaser, current);
+      const next = project && withSplitImages(entry, project);
+      if (next) return { entry: next, from: ["GoReleaser packages the app separately for Apple silicon and Intel. Replace the universal archive and build both signed disk images."], manual };
+    }
     const named = new Set<string>();
     goreleaserCask(goreleaser, {
       mac: s.apple,

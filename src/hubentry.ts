@@ -128,6 +128,27 @@ export function changedEntry(before: string, after: string, name: string, owner:
   }
 }
 
+// Replace just the conventional universal archive. The new entry still goes through hub review.
+export function withSplitImages(entry: string, project: string): string | null {
+  const wanted = oneEntry(entry);
+  if (!isPlain(wanted.assets) || !isPlain(wanted.app) || wanted.app.disk_images !== undefined) return null;
+  if (wanted.assets["darwin-universal"] !== `${project}_{version}_darwin_universal.tar.gz`) return null;
+  const doc = parseDocument(entry);
+  if (!isMap(doc.getIn([0, "assets"], true)) || !isMap(doc.getIn([0, "app"], true))) return null;
+  doc.deleteIn([0, "assets", "darwin-universal"]);
+  delete wanted.assets["darwin-universal"];
+  for (const arch of ["arm64", "amd64"]) {
+    const key = `darwin-${arch}`;
+    if (wanted.assets[key] !== undefined) return null;
+    wanted.assets[key] = `${project}_{version}_darwin_${arch}.tar.gz`;
+    doc.setIn([0, "assets", key], wanted.assets[key]);
+  }
+  wanted.app.disk_images = true;
+  doc.setIn([0, "app", "disk_images"], true);
+  const out = doc.toString({ lineWidth: 0 }).trimEnd();
+  return same(oneEntry(out), wanted) ? out : null;
+}
+
 // A reviewed migration changes only the literal bundle id and existing CLI paths.
 // Keep the owner's comments, quoting, list style and custom settings intact.
 export function withAppMigration(entry: string, id: string, paths: string[]): string | null {

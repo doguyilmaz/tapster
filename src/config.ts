@@ -71,7 +71,7 @@ const cliPkg = z
     kind: z.enum(["go", "bun"]),
     binaries: z.array(relPath).min(1),
     app: z
-      .object({ name: app, bundle_id: z.string().regex(BUNDLE_ID), binaries: z.array(relPath).default([]), entitlements: z.array(z.enum(ENTITLEMENTS)).default([]) })
+      .object({ name: app, disk_images: z.boolean().optional(), bundle_id: z.string().regex(BUNDLE_ID), binaries: z.array(relPath).default([]), entitlements: z.array(z.enum(ENTITLEMENTS)).default([]) })
       .strict()
       .optional(),
     completions: z.object({ bash: relPath.optional(), zsh: relPath.optional(), fish: relPath.optional() }).strict().optional(),
@@ -146,10 +146,18 @@ export const linked = (p: PackageConfig) => (isApp(p) ? (p.cask.binaries ?? []) 
 export const macosCode = (p: PackageConfig) => isApp(p) || Object.keys(p.assets).some((k) => k.startsWith("darwin"));
 export type HubConfig = Omit<z.infer<typeof hub>, "packages"> & { packages: PackageConfig[] };
 
+export function toolImages(pkg: PackageConfig) {
+  if (isApp(pkg) || !pkg.app?.disk_images) return [];
+  return [
+    { platform: "darwin-arm64", name: `${pkg.name}-macos-arm64.dmg`, cpu: 0x0100000c },
+    { platform: "darwin-amd64", name: `${pkg.name}-macos-x86_64.dmg`, cpu: 0x01000007 },
+  ] as const;
+}
+
 // Packages of one repository share its releases; on a release each package reads and writes only these files besides checksums.txt.
 export function releaseNames(p: PackageConfig, version: string): string[] {
   const names = Object.values(p.assets).map((n) => n.replaceAll("{version}", version));
-  if (!isApp(p)) return names;
+  if (!isApp(p)) return [...names, ...toolImages(p).map((i) => i.name)];
   return [...names, p.dmg.name.replaceAll("{version}", version), ...(p.sparkle ? [p.sparkle.feed] : []), ...Object.keys(p.carry)];
 }
 export const siblings = (p: PackageConfig, all: PackageConfig[]) => all.filter((q) => q.name !== p.name && q.repo.toLowerCase() === p.repo.toLowerCase());
@@ -345,6 +353,12 @@ export function parseConfig(text: string, hubOwner: string): HubConfig {
 
 function checkToolApp(p: CliPackage, app: ToolApp): void {
   const platforms = Object.keys(p.assets);
+  if (app.disk_images) {
+    const names = releaseNames(p, "1.0.0");
+    if (p.assets["darwin-universal"] || toolImages(p).some((i) => !p.assets[i.platform]?.endsWith(".tar.gz")) || new Set(names).size !== names.length) {
+      throw new TapsterError(`${p.name}: disk_images needs separate darwin-arm64 and darwin-amd64 archives`, "Map two distinct .tar.gz files and remove darwin-universal.");
+    }
+  }
   if (!platforms.some((k) => k.startsWith("darwin"))) throw new TapsterError(`${p.name}: app needs a macOS archive that holds ${app.name}`, "Map a darwin-* asset or remove app.");
   for (const [platform, asset] of Object.entries(p.assets)) {
     if (!platform.startsWith("linux")) continue;

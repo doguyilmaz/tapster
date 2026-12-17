@@ -99,6 +99,7 @@ packages:
 | `app.name` | required | The app's folder at the top of the archive. |
 | `app.bundle_id` | required | Must equal the app's `CFBundleIdentifier`. Nested code is identified below it. |
 | `app.binaries` | none | Paths inside the app that the cask links as commands. A command linked from the app replaces the archive's binary of the same name. |
+| `app.disk_images` | false | With separate `darwin-arm64` and `darwin-amd64` tarballs, also publish signed, notarized `<name>-macos-arm64.dmg` and `<name>-macos-x86_64.dmg`. Each contains just the app and an Applications shortcut. Homebrew uses the matching archive. |
 | `app.entitlements` | none | Entitlements for the app's main executable, from the same list as `entitlements`. The app gets none of the tool's, not even the Bun preset. |
 
 The hub checks the app as it checks a Mac app, signs it inside out with the hardened runtime, notarizes it with the

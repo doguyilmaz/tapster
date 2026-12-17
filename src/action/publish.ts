@@ -17,6 +17,7 @@ import { STATE_PATH, type State, type StateEntry, emptyState, latestPublished, p
 import { type InstallationToken, installationToken } from "../token";
 import { type DarwinArchive, type Fetched, loadManifest, workdir } from "../workdir";
 import type { Context } from "./context";
+import { imagePaths } from "./package";
 import { journal } from "./pending";
 import { packageFiles } from "./render";
 
@@ -41,13 +42,18 @@ export async function repackTool(original: Buffer, a: DarwinArchive, mtime: numb
   return writeTarGz(entries, mtime);
 }
 
-export async function toolOutputs(item: Pick<Fetched, "archives" | "checksums">, dir: string, mtime: number): Promise<{ files: Outgoing[]; sums: Buffer }> {
+export async function toolOutputs(item: Pick<Fetched, "archives" | "checksums">, dir: string, mtime: number, images: { name: string; path: string }[] = []): Promise<{ files: Outgoing[]; sums: Buffer }> {
   const lines = item.checksums.map((l) => ({ ...l }));
   const files: Outgoing[] = [];
   for (const a of item.archives) {
     const data = await repackTool(await readFile(join(dir, "assets", a.asset)), a, mtime);
     files.push({ name: a.asset, data });
     lines.find((l) => l.name === a.asset)!.sha256 = sha256(data);
+  }
+  for (const { name, path } of images) {
+    const data = await readFile(path);
+    files.push({ name, data });
+    lines.push({ name, sha256: sha256(data) });
   }
   return { files, sums: Buffer.from(writeChecksums(lines)) };
 }
@@ -130,7 +136,7 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
         apps.set(pkg.name, { macos, identifiers: work.identifiers, ...(build === version ? {} : { build }) });
       } else {
         const mtime = Math.floor(Date.parse(release.created_at) / 1000);
-        const out = await toolOutputs(item, join(workdir(), pkg.name, tag), mtime);
+        const out = await toolOutputs(item, join(workdir(), pkg.name, tag), mtime, imagePaths(pkg, item));
         files.push(...out.files);
         sums = out.sums;
       }
@@ -191,7 +197,7 @@ export async function publishMode(ctx: Context, deps: PublishDeps = {}): Promise
   const releases = new Map<string, Work[]>();
   for (const item of (await loadManifest()).items) {
     const pkg = ctx.config.packages.find((p) => p.name === item.package);
-    if (!pkg || item.status !== (isApp(pkg) ? "sparkled" : "signed")) continue;
+    if (!pkg || item.status !== (isApp(pkg) ? "sparkled" : pkg.app?.disk_images ? "sealed" : "signed")) continue;
     const key = `${pkg.repo.toLowerCase()} ${item.releaseId}`;
     releases.set(key, [...(releases.get(key) ?? []), { item, pkg }]);
   }
