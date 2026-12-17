@@ -414,11 +414,19 @@ test("a split GoReleaser app proposes both disk images without changing the curr
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files: [{ src: "out/{{ .Arch }}/Tool.app", dst: Tool.app }]`;
-  const propose = (entry: string, yaml: string) => deriveUpdate(entry, {
-    kind: "go", apple: true, goreleaser: async () => yaml, workflow: null, draft: async () => null,
+  const propose = (entry: string, yaml: string, previous: string | null = null) => deriveUpdate(entry, {
+    kind: "go", apple: true, currentGoReleaser: yaml, homebrewSource: async () => previous, workflow: null, draft: async () => null,
     plists: async () => [], app: async () => null, file: async () => null,
   });
   const update = await propose(entry, go);
+  const { configOf } = await import("../src/web/api/config");
+  const view = await configOf({} as GitHub, {
+    hub: HUB, apple: true, hubText: "version: 1\ntap: octo/tap\npackages:\n" + entry.replace(/^/gm, "  ") + "\n",
+    name: "tool", repo: "octo/tool", kind: "go", ref: "main", goreleaser: go, workflow: null, releases: [], pulls: Promise.resolve([]),
+  });
+  expect(view?.update).toBe(update.entry);
+  expect((await propose(entry, go.replace("amd64, ", ""), go)).entry).toBeNull();
+  expect((await propose(entry, "broken: [", go)).entry).toBeNull();
   expect(update.entry).toContain("disk_images: true");
   expect(update.entry).toContain("Contents/Helpers/tool");
   expect(update.entry).toContain("linux-arm64");

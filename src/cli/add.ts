@@ -621,7 +621,8 @@ function localSources(gh: GitHub, dir: string, repo: string, prepared: Prepared,
   return {
     kind: prepared.kind,
     apple,
-    goreleaser: async () => prepared.original ?? null,
+    currentGoReleaser: prepared.goreleaser,
+    homebrewSource: async () => prepared.original ?? null,
     plists: async () => localPlists(dir),
     app: async () => {
       const found = findApp(appDir);

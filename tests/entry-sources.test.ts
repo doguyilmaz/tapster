@@ -94,7 +94,8 @@ test("an archive that differs from its digest or does not unpack is read once pe
 const stub = (o: Partial<EntrySources>): EntrySources => ({
   kind: "go",
   apple: true,
-  goreleaser: async () => null,
+  currentGoReleaser: null,
+  homebrewSource: async () => null,
   plists: async () => [],
   app: async () => null,
   workflow: null,
@@ -105,7 +106,7 @@ const stub = (o: Partial<EntrySources>): EntrySources => ({
 
 test("when tapster cannot write the lines into the entry's text, it lists them for the owner instead", async () => {
   const entry = '- name: t\n  repo: o/t\n  binaries: [t]\n  assets: { linux-amd64: "t.tar.gz" }\n  caveats: |+\n    keep\n\n';
-  const found = await deriveUpdate(entry, stub({ goreleaser: async () => 'homebrew_casks:\n  - name: t\n    homepage: "https://t.example.com"\n' }));
+  const found = await deriveUpdate(entry, stub({ homebrewSource: async () => 'homebrew_casks:\n  - name: t\n    homepage: "https://t.example.com"\n' }));
   expect(found).toEqual({ entry: null, from: [], manual: ['tapster cannot add these lines to the entry\'s text, so add them by hand:\nhomepage: "https://t.example.com"'] });
 });
 
@@ -113,8 +114,8 @@ test("a command GoReleaser links from the app is carried only when it is named l
   const cask = (bin: string) => `homebrew_casks:\n  - name: aims\n    custom_block: |\n      app "aims.app"\n    binaries: ["#{appdir}/aims.app/Contents/MacOS/${bin}"]\n`;
   const entry = '- name: aims\n  repo: o/aims\n  binaries: [aims]\n  assets: { darwin-arm64: "aims_{version}_darwin_arm64.tar.gz" }';
   const plists = async () => [plist({ CFBundleIdentifier: "com.o.aims", CFBundleExecutable: "aims" })];
-  expect((await deriveUpdate(entry, stub({ goreleaser: async () => cask("aims"), plists }))).entry).toContain('binaries: ["Contents/MacOS/aims"]');
-  const sudo = await deriveUpdate(entry, stub({ goreleaser: async () => cask("sudo"), plists }));
+  expect((await deriveUpdate(entry, stub({ homebrewSource: async () => cask("aims"), plists }))).entry).toContain('binaries: ["Contents/MacOS/aims"]');
+  const sudo = await deriveUpdate(entry, stub({ homebrewSource: async () => cask("sudo"), plists }));
   expect(sudo.entry).not.toContain("sudo");
   expect(sudo.entry).toContain("bundle_id: com.o.aims");
   expect(sudo.manual).toEqual([

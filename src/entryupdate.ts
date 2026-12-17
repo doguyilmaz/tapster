@@ -20,7 +20,8 @@ type DraftPurpose = "discover" | "migrate";
 export type EntrySources = {
   kind: "go" | "bun" | "app";
   apple: boolean;
-  goreleaser(): Promise<string | null>;
+  currentGoReleaser: string | null;
+  homebrewSource(): Promise<string | null>;
   plists(): Promise<Buffer[]>;
   app(): Promise<{ feed: string | null; helpers: Helper[] } | null>;
   workflow: { name: string; text: string } | null;
@@ -118,7 +119,8 @@ export async function draftApp(
 
 function splitProject(text: string, current: Plain): string | null {
   if (!isPlain(current.app) || current.app.disk_images !== undefined || typeof current.repo !== "string") return null;
-  const cfg = parse(text);
+  let cfg: unknown;
+  try { cfg = parse(text); } catch { return null; }
   if (!isPlain(cfg) || cfg.universal_binaries !== undefined || !Array.isArray(cfg.builds) || cfg.builds.length !== 1 ||
       !Array.isArray(cfg.archives) || cfg.archives.length !== 1) return null;
   const [build] = cfg.builds;
@@ -172,13 +174,14 @@ export async function deriveUpdate(entry: string, s: EntrySources): Promise<Entr
     }
     if (d) manual.push(...d.manual);
   }
-  const goreleaser = s.kind === "go" ? await s.goreleaser() : null;
+  // Historical Homebrew fields can describe a discontinued archive layout.
+  if (s.kind === "go" && s.apple && s.currentGoReleaser && macAssets.length === 1 && macAssets[0] === "darwin-universal") {
+    const project = splitProject(s.currentGoReleaser, current);
+    const next = project && withSplitImages(entry, project);
+    if (next) return { entry: next, from: ["GoReleaser packages the app separately for Apple silicon and Intel. Replace the universal archive and build both signed disk images."], manual };
+  }
+  const goreleaser = s.kind === "go" ? await s.homebrewSource() : null;
   if (goreleaser) {
-    if (s.apple && macAssets.length === 1 && macAssets[0] === "darwin-universal") {
-      const project = splitProject(goreleaser, current);
-      const next = project && withSplitImages(entry, project);
-      if (next) return { entry: next, from: ["GoReleaser packages the app separately for Apple silicon and Intel. Replace the universal archive and build both signed disk images."], manual };
-    }
     const named = new Set<string>();
     goreleaserCask(goreleaser, {
       mac: s.apple,
