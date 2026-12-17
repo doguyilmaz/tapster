@@ -109,6 +109,44 @@ test("a tool with an app and Linux builds keeps the app and its uninstall on mac
   expect(renderCask(appInput)).toBe(golden("aims-app.rb"));
 });
 
+test("cleanup lists sort case-insensitively without reordering the input", () => {
+  const labels = ["com.o.Zulu", "com.o.alpha"];
+  const cask = {
+    uninstall: { launchctl: labels, quit: labels },
+    zap: { trash: ["~/.local/state/tool", "~/.config/tool"] },
+  };
+  const out = renderCask({ ...appInput, pkg: { ...aimsApp, cask } });
+  expect(out).toContain(`    uninstall launchctl: [
+      "com.o.alpha",
+      "com.o.Zulu",
+    ], quit: [
+      "com.o.alpha",
+      "com.o.Zulu",
+    ]
+  end`);
+  expect(out).toContain(`  zap trash: [
+    "~/.config/tool",
+    "~/.local/state/tool",
+  ]`);
+  expect(labels).toEqual(["com.o.Zulu", "com.o.alpha"]);
+});
+
+test("a single uninstall label stays scalar beside a multiline list", () => {
+  const render = (launchctl: string[], quit: string[]) =>
+    renderCask({ ...aimsInput, pkg: { ...aims, cask: { uninstall: { launchctl, quit } } } });
+  const one = ["com.o.agent"];
+  const many = ["com.o.a", "com.o.b"];
+  expect(render(one, many)).toContain(`  uninstall launchctl: "com.o.agent",
+            quit:      [
+              "com.o.a",
+              "com.o.b",
+            ]`);
+  expect(render(many, one)).toContain(`  uninstall launchctl: [
+    "com.o.a",
+    "com.o.b",
+  ], quit: "com.o.agent"`);
+});
+
 test("on macOS the app's commands replace the bare ones, which Linux links; other commands stay for both", () => {
   const assets = { "darwin-universal": "aims_{version}_darwin_universal.tar.gz", "linux-amd64": "aims_{version}_linux_amd64.tar.gz" };
   const out = renderCask({
