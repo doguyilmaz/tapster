@@ -199,6 +199,21 @@ test("only an explicit dispatch at the requested SHA can approve a major without
   expect(f.run("plan", { extra }).stderr).toContain("Choose auto");
 });
 
+test("an embedded workflow skips ignored commits and still finds pending code", () => {
+  const f = fixture();
+  f.version();
+  const path = ".github/tapster-release.json";
+  f.commit("feat: new page", { "site/index.html": "page" });
+  f.commit("Configure", { [path]: JSON.stringify({ ignorePaths: ["site/"] }) });
+  writeFileSync(join(f.repo, path), "{}");
+  expect(f.run("plan").output.tag).toBe("");
+  f.commit("fix: command", { [path]: JSON.stringify({ ignorePaths: ["site/"], minorPaths: ["api/"] }), "src/main.ts": "fixed" });
+  f.commit("feat!: redesign", { "site/index.html": "updated" });
+  expect(f.run("plan").output.tag).toBe("v1.2.4");
+  f.commit("Update", { "api/schema": "updated" });
+  expect(f.run("plan").output.tag).toBe("v1.3.0");
+});
+
 test("project rules read only committed literal paths and reject malformed settings", () => {
   const f = fixture();
   f.version();
@@ -211,7 +226,11 @@ test("project rules read only committed literal paths and reject malformed setti
   f.commit("Update", { "api/hello\nworld": "test" });
   writeFileSync(join(f.repo, path), "{}");
   expect(f.run("plan").output.tag).toBe("v1.3.0");
-  for (const text of ["{", '{"minorPaths":["../bad"]}', '{"major":["api/"]}']) {
+  for (const text of [
+    "{", '{"minorPaths":["../bad"]}', '{"major":["api/"]}', '{"ignorePaths":"site/"}',
+    '{"ignorePaths":["/"]}', '{"ignorePaths":["site/**"]}', '{"ignorePaths":["../src"]}',
+    '{"ignorePaths":[],"bump":"major"}', JSON.stringify({ ignorePaths: Array(101).fill("file") }),
+  ]) {
     f.commit("Configure", { [path]: text });
     const run = f.run("plan");
     expect(run.status).toBe(1);

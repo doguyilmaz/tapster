@@ -4,7 +4,8 @@ export type BumpKind = "patch" | "minor" | "major";
 export type Bump = { kind: BumpKind; reason: string };
 export type CommitChange = { message: string; files: string[] };
 export const MAX_RELEASE_COMMITS = 5000;
-export type AutoOptions = { bump?: BumpKind | "auto"; minorPaths?: string[] };
+export type PathRules = { minorPaths?: string[]; ignorePaths?: string[] };
+export type AutoOptions = PathRules & { bump?: BumpKind | "auto" };
 
 const rank = { patch: 0, minor: 1, major: 2 };
 const count = (n: number) => `${n} ${n === 1 ? "commit" : "commits"}`;
@@ -48,6 +49,10 @@ export function suggestBump(messages: string[], highest: string | null): Bump {
 // Ignore only known documentation and automation paths. Unknown files, build files and dependencies count as code.
 export const releaseFile = (file: string) => !/^(?:docs?\/|\.github\/|\.agents\/|\.claude\/|(?:README|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|LICEN[CS]E)(?:\.(?:[a-z-]+\.)?(?:md|mdx|rst|txt|adoc))?$)/i.test(file);
 
+function matchesPath(file: string, paths?: string[]): boolean {
+  return paths?.some((path) => path.endsWith("/") ? file.startsWith(path) : file === path) ?? false;
+}
+
 export type AutoDecision = { tag: string | null; kind: BumpKind | null; reason: string; blocked: boolean };
 
 export function autoDecision(changes: CommitChange[], highest: string | null, netFiles: string[], options: AutoOptions = {}): AutoDecision {
@@ -57,18 +62,18 @@ export function autoDecision(changes: CommitChange[], highest: string | null, ne
   if (highest && (!version || version.pre !== null || ![version.major, version.minor, version.patch].every(Number.isSafeInteger))) {
     return stop("The highest tag is a prerelease or an unsupported version. Make a stable release manually first.", true);
   }
-  const remaining = new Set(netFiles.filter(releaseFile));
+  const included = (file: string) => releaseFile(file) && !matchesPath(file, options.ignorePaths);
+  const remaining = new Set(netFiles.filter(included));
   const relevant = changes.filter((c) => {
     if (c.files.some((file) => remaining.has(file))) return true;
     const signal = releaseSignal(c.message);
-    return signal.explicit || signal.invalid || (signal.breaking && c.files.some(releaseFile));
+    return signal.explicit || signal.invalid || (signal.breaking && c.files.some(included));
   });
   const signals = relevant.map((c) => releaseSignal(c.message));
   if (signals.some((s) => s.invalid)) return stop("Invalid Release trailer. Use Release: patch, Release: minor or Release: major.", true);
-  if (!remaining.size && !signals.some((s) => s.explicit)) return stop("Only documentation or automation changed, or the changes were fully reverted.");
+  if (!remaining.size && !signals.some((s) => s.explicit)) return stop("No changes remain outside documentation, automation and ignored paths.");
   let bump = suggestBump(relevant.map((c) => c.message), highest);
-  if (bump.kind === "patch" && options.minorPaths?.some((path) => path.endsWith("/")
-    ? [...remaining].some((file) => file.startsWith(path)) : remaining.has(path))) {
+  if (bump.kind === "patch" && options.minorPaths?.length && [...remaining].some((file) => matchesPath(file, options.minorPaths))) {
     bump = { kind: "minor", reason: "A changed file matches the project's minorPaths rule." };
   }
   const requested = options.bump;

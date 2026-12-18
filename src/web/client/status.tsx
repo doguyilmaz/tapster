@@ -345,7 +345,8 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
 }
 
 function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectStatus; onStatus: (s: ProjectStatus) => void }) {
-  const preferred = s.release.suggest ? bumps(s.release.highest)[s.release.suggest.kind] : s.release.next;
+  const decision = s.release.suggest ? null : s.release.decision;
+  const preferred = s.release.suggest ? bumps(s.release.highest)[s.release.suggest.kind] : decision ? "" : s.release.next;
   const [version, setVersion] = useState(preferred);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemView | null>(null);
@@ -370,7 +371,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
   const head = s.release.head!;
   const tag = version.trim();
   const next = bumps(s.release.highest);
-  const bad = tagProblem(tag, s.release.highest);
+  const bad = !tag && decision ? null : tagProblem(tag, s.release.highest);
   const id = `version-${s.name}`;
   const release = async () => {
     if (!(await confirm(`Tag ${tag} on ${s.repo}?`, <p>tapster creates the tag {tag} at {head.sha.slice(0, 7)}. The project's release workflow builds it, then the hub signs and publishes it.</p>, `Tag ${tag}`))) return;
@@ -414,7 +415,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
         </div>
         <input id={id} class="input mono" value={version} onInput={(e) => setVersion((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" aria-invalid={bad ? "true" : undefined} aria-describedby={`${id}-hint`} />
         <span class={bad ? "hint bad" : "hint"} id={`${id}-hint`}>
-          {bad ? `${bad}.` : !s.release.highest ? "GitHub has no version tag for this project yet." : `${tag === next.major ? "The next major" : tag === next.minor ? "The next minor" : tag === next.patch ? "The next patch" : "A version"} after ${s.release.highest}, the highest tag on GitHub.`}
+          {!tag && decision ? decision : bad ? `${bad}.` : !s.release.highest ? "GitHub has no version tag for this project yet." : `${tag === next.major ? "The next major" : tag === next.minor ? "The next minor" : tag === next.patch ? "The next patch" : "A version"} after ${s.release.highest}, the highest tag on GitHub.`}
           {!bad && s.release.suggest && tag === preferred && ` ${s.release.estimate ? "Estimated from commit messages because" : "Suggested because"} ${s.release.suggest.reason}.`}
         </span>
       </div>
@@ -425,7 +426,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
       </p>
       <Problem problem={problem} />
       <div class="row">
-        <Busy busy={busy} holds={ofProject(s, (p) => p.release)} class="btn primary" onClick={release} disabled={Boolean(bad)}>
+        <Busy busy={busy} holds={ofProject(s, (p) => p.release)} class="btn primary" onClick={release} disabled={!tag || Boolean(bad)}>
           <Icon name="play" />
           Release {tag || "a version"}
         </Busy>

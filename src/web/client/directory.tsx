@@ -128,6 +128,7 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
               </Entry>
               {r.changes && <Entry icon="branch" label="New commits">
                 <span class="project-change-dot" />{r.changes.commits.toLocaleString()} since {r.changes.since}
+                {!estimate && r.decision && <span class="muted">{r.decision}</span>}
                 {estimate && <span title={r.suggest!.reason}>{r.estimate ? "Estimated" : "Suggested"} {estimate}</span>}
               </Entry>}
               {mode && <Entry icon="clock" label="Tagging"><span title={mode.detail}>{mode.label}</span>

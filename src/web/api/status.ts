@@ -1,3 +1,4 @@
+import { RELEASE_CONFIG } from "../../auto/analysis";
 import { analyzeClones } from "../../auto/local";
 import { releaseFailure } from "./failure";
 import { parse } from "yaml";
@@ -238,6 +239,9 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       }
     }
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
+    if (messages?.length && (await read(RELEASE_CONFIG).catch(() => undefined)) !== null) {
+      return { changes, suggest: null, decision: "Check the release path rules and sync a full clone to get a version suggestion." };
+    }
     return { changes, estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
   }));
   const drafts = releases.filter((r) => r.draft && TAG.test(r.tag_name));

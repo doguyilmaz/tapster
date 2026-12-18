@@ -70,13 +70,19 @@ override an invalid trailer, bypass a pending draft or force a release with no c
 For a recurring rule, commit an optional `.github/tapster-release.json` in the project:
 
 ```json
-{ "minorPaths": ["public-api/", "schema.json"] }
+{ "ignorePaths": ["site/", "screenshots.json"], "minorPaths": ["public-api/", "schema.json"] }
 ```
 
-An otherwise ordinary fix that changes `schema.json` or a file under `public-api/` now gets a minor bump.
-Use up to 100 literal repository paths, with a trailing slash for a directory. Globs and parent paths
-are rejected. The file must be a regular file up to 16 KiB. Editing only this file skips the release.
-The rule applies to automatic tagging. The manual Release button bases its suggestion on commit messages.
+With these rules, changing only `site/` or `screenshots.json` produces no version. A site feature followed
+by a command fix gets a patch. An ordinary fix under `public-api/` or in `schema.json` gets a minor bump.
+A single commit touching both the site and the command still counts. An explicit `Release:` trailer still applies.
+
+Both lists are optional. Each accepts up to 100 literal paths relative to the repository root. End a directory
+with a slash. Globs and parent paths are rejected. `ignorePaths` takes priority over `minorPaths`.
+Use a regular file up to 16 KiB. Changing the rules alone can affect changes waiting since the last tag.
+
+When upgrading, regenerate the workflow with `tapster add --auto push` (or `tapster add --auto` for daily checks)
+and commit it with the rules. The setup page and MCP need a full clone with the latest commit to apply them.
 
 The skipped paths are `docs/`, `doc/`, `.github/`, `.agents/` and `.claude/`, plus root README, CHANGELOG,
 CONTRIBUTING, CODE_OF_CONDUCT and LICENSE files. Unknown paths, dependencies, build files and assets count as code.

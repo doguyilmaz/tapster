@@ -1,26 +1,32 @@
-import { type BumpKind, type CommitChange, MAX_RELEASE_COMMITS, autoDecision } from "../release";
+import { type BumpKind, type CommitChange, type PathRules, MAX_RELEASE_COMMITS, autoDecision } from "../release";
 
 export class AutoReleaseError extends Error {}
 
 type Git = (...args: string[]) => string | Promise<string>;
 const shaPattern = /^[0-9a-f]{40,64}$/;
 
+export const RELEASE_CONFIG = ".github/tapster-release.json";
+
+function validPaths(paths: unknown): paths is string[] {
+  return Array.isArray(paths) && paths.length <= 100 &&
+    paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) &&
+      p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== ".."));
+}
+
 // Only literal repository paths are accepted. Read the committed blob, never a
 // checked-out symlink, and never interpolate repository text into the run log.
-async function minorPaths(git: Git, sha: string): Promise<string[]> {
-  const path = ".github/tapster-release.json";
-  const entry = await git("ls-tree", "-l", sha, "--", path);
-  if (!entry) return [];
+async function pathRules(git: Git, sha: string): Promise<PathRules> {
+  const entry = await git("ls-tree", "-l", sha, "--", RELEASE_CONFIG);
+  if (!entry) return {};
   const blob = /^100(?:644|755) blob ([a-f0-9]{40,64})\s+(\d+)\t/.exec(entry);
   if (!blob || Number(blob[2]) > 16_384) throw new AutoReleaseError("Use a regular .github/tapster-release.json file up to 16 KiB.");
   try {
     const config = JSON.parse(await git("cat-file", "blob", blob[1]!));
-    const paths = config.minorPaths;
-    if (Object.keys(config).length === 1 && Array.isArray(paths) && paths.length <= 100 &&
-      paths.every((p) => typeof p === "string" && !/[\x00-\x1f*?\\]/.test(p) &&
-        p.replace(/\/$/, "").split("/").every((part) => part && part !== "." && part !== ".."))) return paths;
+    const keys = Object.keys(config);
+    if (keys.length && keys.every((key) =>
+      (key === "minorPaths" || key === "ignorePaths") && validPaths(config[key]))) return config;
   } catch { /* Do not print JSON or repository content. */ }
-  throw new AutoReleaseError("Expected .github/tapster-release.json with only minorPaths, an array of up to 100 literal paths.");
+  throw new AutoReleaseError("Expected .github/tapster-release.json with minorPaths or ignorePaths. Each list accepts up to 100 literal paths.");
 }
 
 // One Git walk. A NUL before each hash separates commits even when a commit
@@ -52,6 +58,7 @@ export async function analyzeRelease(git: Git, sha: string, highest: string | nu
   const paths = base ? await git("diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", base, sha)
     : await git("ls-tree", "-r", "--name-only", "-z", sha);
   const netFiles = paths.split("\0").filter(Boolean);
-  const decision = autoDecision(changes, highest, netFiles, { bump, minorPaths: await minorPaths(git, sha) });
+  const rules = await pathRules(git, sha);
+  const decision = autoDecision(changes, highest, netFiles, { ...rules, bump });
   return { decision, commits: changes.length, paths: netFiles.length };
 }
