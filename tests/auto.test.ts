@@ -28,6 +28,21 @@ test("before 1.0 breaking changes bump minor and explicit major starts 1.0.0", (
   expect(autoDecision([change("Ready\n\nRelease: major")], null, ["src/main.ts"]).tag).toBe("v1.0.0");
 });
 
+test("ignored paths match literal files and directory boundaries before choosing a bump", () => {
+  const options = { ignorePaths: ["site/", "notes.txt"], minorPaths: ["site/", "api/"] };
+  const site = change("feat!: redesign", ["site/index.html", "notes.txt"]);
+  const pick = (changes: typeof site[]) => autoDecision(changes, "v1.0.0", changes.flatMap(c => c.files), options);
+  expect(pick([site])).toMatchObject({ tag: null, blocked: false });
+  expect(pick([site, change("fix: command")]).tag).toBe("v1.0.1");
+  expect(pick([site, change("fix: schema", ["api/schema"])]).tag).toBe("v1.1.0");
+  expect(pick([change("feat: tools", ["site/index.html", "site-tools/main"])]).tag).toBe("v1.1.0");
+  expect(pick([change("fix: notes", ["notes.txt.bak"])]).tag).toBe("v1.0.1");
+  expect(pick([change("feat!: remove command", ["site/index.html", "src/main.ts"])]).blocked).toBe(true);
+  expect(pick([change("Publish\n\nRelease: patch", site.files)]).tag).toBe("v1.0.1");
+  expect(pick([change("Publish\n\nRelease: invalid", site.files)]).blocked).toBe(true);
+  expect(autoDecision([change("feat: redesign", site.files)], "v1.0.0", site.files).tag).toBe("v1.1.0");
+});
+
 test("all accumulated commits contribute and a smaller trailer cannot hide a breaking change", () => {
   const changes = [change("feat: add export"), change("fix: crash")];
   expect(autoDecision(changes, "v2.3.4", ["src/main.ts"]).tag).toBe("v2.4.0");

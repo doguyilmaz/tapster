@@ -36,7 +36,9 @@ and apt and dnf repositories. When the hub refuses a draft it writes the reason 
   commit may never start the release workflow. Never tag a commit whose message carries one of these markers.
 - Automatic releases skip documentation-only changes unless a commit explicitly requests a bump with a Release
   trailer. Unclassified code uses patch, feat uses minor and a breaking change at 1.0.0 or later needs a Release: major trailer or an explicit major workflow dispatch.
-  New workflows accept a minimum bump input. A project can set minorPaths in .github/tapster-release.json.
+  New workflows accept a minimum bump input. In `.github/tapster-release.json`, `ignorePaths` excludes files before
+  `minorPaths` raises a bump. Use literal files or folders ending in a slash. A Release trailer still takes priority.
+  Older embedded workflows need a refresh in the same commit as the configuration.
   Before 1.0.0 breaking changes bump minor. Prereleases, divergent version tags and pending drafts stop new tags.
   Use tapster add --auto off and commit the change to return to manual releases.
 - Keep push or paths triggers on `main` out of the build/release workflow; automatic tagging has its own workflow. To keep docs-only

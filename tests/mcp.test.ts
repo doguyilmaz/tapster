@@ -194,6 +194,10 @@ test("MCP plans with remote objects and committed path rules, never tagging or r
     const args = { repo: "octo/ebb", hub: "octo/homebrew-tap" };
     expect((await call("plan_release", args)).result.structuredContent).toMatchObject({ highest: "v1.0.0", tag: "v1.1.0", commits: 1 });
     expect((await call("plan_release", { ...args, bump: "major" })).result.structuredContent?.tag).toBe("v2.0.0");
+    await Bun.write(join(cwd, ".github/tapster-release.json"), '{"ignorePaths":["bin.ts"]}');
+    await git("commit", "-am", "Configure path rules");
+    ebb.head = await git("rev-parse", "HEAD");
+    expect((await call("plan_release", args)).result.structuredContent).toMatchObject({ tag: null, blocked: false, commits: 2 });
     ebb.head = "e".repeat(40);
     expect((await call("plan_release", args)).result.structuredContent?.tag).toBeNull();
     expect(await git("tag")).toBe("");

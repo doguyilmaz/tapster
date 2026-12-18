@@ -64,6 +64,25 @@ test("status counts commits once, keeps the count for large ranges and never mar
   } finally { fake.fetch = fetch; }
 });
 
+test("status avoids a message-only suggestion when project rules need a full clone", async () => {
+  const repo = fake.get("octo/aims")!;
+  const path = ".github/tapster-release.json";
+  const before = repo.head;
+  const fetch = fake.fetch;
+  try {
+    repo.head = "6".repeat(40);
+    repo.files!.set(path, '{"ignorePaths":["site/"]}');
+    fake.fetch = async (input, init) => String(input).includes("/repos/octo/aims/compare/")
+      ? Response.json({ status: "ahead", ahead_by: 1, total_commits: 1, commits: [{ commit: { message: "feat: new page" } }] })
+      : fetch(input, init);
+    expect((await aims()).release).toMatchObject({ changes: { commits: 1 }, suggest: null, decision: expect.stringContaining("full clone") });
+  } finally {
+    repo.head = before;
+    repo.files!.delete(path);
+    fake.fetch = fetch;
+  }
+});
+
 test("release comparison starts while the pinned workflow is still loading", async () => {
   const fetch = fake.fetch;
   app.s.memo.clear();

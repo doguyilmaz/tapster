@@ -18,7 +18,7 @@ export function autoMode(text: string | null): AutoMode | null {
 export function autoWorkflow(mode: AutoMode, branch: string): string {
   if (!branch || /[\r\n\0]/.test(branch) || branch.includes("${{")) throw new TapsterError("the default branch is missing or invalid", "Check the repository's default branch on GitHub.");
   if (mode === "off") return `${MARKER}\nname: tapster auto\non:\n  workflow_dispatch:\npermissions: {}\njobs:\n  disabled:\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo "Automatic releases are disabled."\n`;
-  const run = (mode: "plan" | "tag") => `          node --input-type=module - ${mode} <<'TAPSTER_AUTO'\n${script.trimEnd().split("\n").map((line) => `          ${line}`).join("\n")}\n          TAPSTER_AUTO`;
+  const run = (mode: "plan" | "tag") => `          node --input-type=module - ${mode} <<'TAPSTER_AUTO'\n${script.trimEnd().split("\n").map((line) => line ? `          ${line}` : "").join("\n")}\n          TAPSTER_AUTO`;
   return `${MARKER}
 name: tapster auto
 on:
