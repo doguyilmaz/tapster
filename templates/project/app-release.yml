@@ -16,6 +16,7 @@ jobs:
           exit 1
       - uses: actions/checkout@__CHECKOUT_SHA__ # __CHECKOUT_TAG__
         with: { persist-credentials: false }
+__BUN_SETUP__
       - name: Build the app, signed ad hoc
         env: { TAG: "${{ github.ref_name }}" }
         run: |

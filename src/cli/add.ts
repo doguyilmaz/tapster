@@ -17,6 +17,7 @@ import { readGit } from "../clone";
 import { run, runPath } from "../run";
 import type { GitHub } from "../github";
 import { parsePlist } from "../plist";
+import { PROJECT_FILE, readProjectApp } from "../project-app";
 import { descProblems } from "../render";
 import { createProtection } from "../rulesets";
 import { ringStep } from "./doorbell";
@@ -162,7 +163,7 @@ export function bunWorkflow(name: string, entry: string, pins: Pins, mac = true)
 }
 
 // guessed: read from a build manifest that names neither the bundle id nor the feed. keyStored: its Sparkle key is in the hub.
-export type FoundApp = { name: string; bundleId: string | null; feed: string; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null; guessed?: boolean; keyStored?: boolean };
+export type FoundApp = { name: string; bundleId: string | null; feed: string | null; publicKey: string | null; universal: boolean; build: string | null; appPath: string | null; bun?: string; guessed?: boolean; keyStored?: boolean };
 
 // Completes what the clone does not say about an app, such as by asking the user.
 export type Fill = (app: FoundApp, name: string) => Promise<FoundApp>;
@@ -190,6 +191,13 @@ function makeTarget(dir: string): { build: string | null; appPath: string | null
 
 export function findApp(dir: string): FoundApp | null {
   const top = readdirSync(dir);
+  if (top.includes(PROJECT_FILE)) {
+    const custom = readProjectApp(dir);
+    return {
+      name: basename(custom.path, ".app"), bundleId: custom.bundle_id, feed: null, publicKey: null,
+      universal: custom.architecture === "universal", build: custom.build, appPath: custom.path, bun: custom.bun,
+    };
+  }
   if (!top.some((f) => f === "project.yml" || f === "Package.swift" || f.endsWith(".xcodeproj"))) return null;
   const make = makeTarget(dir);
   const yml = readSmall(join(dir, "project.yml"));
@@ -312,21 +320,28 @@ export function appEntry(name: string, repo: string, found: FoundApp): string {
     `      ${app.universal ? "darwin-universal" : "darwin-arm64"}: "${files}-{version}.app.tar.gz"`,
     "    dmg:",
     `      name: "${files}-{version}.dmg"`,
+  ];
+  if (app.feed) lines.push(
     "    sparkle:",
     `      key: ${sparkleLabel(name)}`,
     ...(app.feed === "appcast.xml" ? [] : [`      feed: ${app.feed}`]),
     `      public_key: "${app.publicKey ?? "<SUPublicEDKey>"}"`,
-  ];
+  );
   return lines.join("\n");
 }
 
 const APP_RUNNER = "macos-26";
-export type AppBuild = { build: string; appPath: string; runner: string; carry: string[] };
+export type AppBuild = { build: string; appPath: string; runner: string; carry: string[]; bun?: string };
 
 export function appWorkflow(b: AppBuild, pins: Pins): string {
   if (/[\r\n]/.test(b.build)) throw new TapsterError("the build command must be one line", "Wrap several steps in a make target or a script.");
   if (!/^[A-Za-z0-9 ._\/-]+\.app$/.test(b.appPath)) throw new TapsterError(`${b.appPath} is not a path to an .app`, "Pass the path the build writes the app to.");
   if (!/^macos-[0-9a-z.-]+$/.test(b.runner)) throw new TapsterError(`${b.runner} is not a macOS runner`, `Use a runner like ${APP_RUNNER}.`);
+  if (b.bun !== undefined && !/^\d+\.\d+\.\d+$/.test(b.bun)) throw new TapsterError("the Bun version must be pinned", "Use a MAJOR.MINOR.PATCH version.");
+  const bun = b.bun ? [
+    `      - uses: oven-sh/setup-bun@${pins["oven-sh/setup-bun"].sha} # ${pins["oven-sh/setup-bun"].tag}`,
+    `        with: { bun-version: "${b.bun}" }`,
+  ] : [];
   const carry = b.carry.map((c) => {
     const [from, to] = c.split(":");
     if (!from || !to || !/^[A-Za-z0-9._\/-]+$/.test(from) || !/^[A-Za-z0-9._-]+$/.test(to)) throw new TapsterError(`${c} is not <path>:<asset name>`, "Name each carried file as path:name.");
@@ -342,11 +357,12 @@ export function appWorkflow(b: AppBuild, pins: Pins): string {
     .replaceAll("__ATTEST_SHA__", pins["actions/attest-build-provenance"].sha)
     .replaceAll("__ATTEST_TAG__", pins["actions/attest-build-provenance"].tag)
     .replaceAll("__RUNNER__", b.runner)
-    .replaceAll("__BUILD__", b.build)
     .replaceAll("__APP_PATH__", b.appPath)
     .replaceAll("__APP_NAME__", fileStem(basename(b.appPath, ".app")))
     .replace("__CARRY__\n", carry.map((l) => `${l}\n`).join(""))
-    .replace("__RING__\n", `${ringStep(6)}\n`);
+    .replace("__RING__\n", `${ringStep(6)}\n`)
+    .replace("__BUN_SETUP__\n", bun.map((l) => `${l}\n`).join(""))
+    .replace("__BUILD__", () => b.build);
 }
 
 export async function protectProject(gh: GitHub, repo: string, deployKeys = false, dependabot?: boolean): Promise<string> {
@@ -439,9 +455,10 @@ export function shareSteps(flow: string, app: string, stem: string): string {
 
 function appNotes(name: string, app: FoundApp): string[] {
   const notes = [
-    "- set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true",
     "- set CFBundleShortVersionString to the tag without v and CFBundleVersion to the same version or an increasing positive integer",
   ];
+  if (!app.feed) return notes;
+  notes.unshift("- set SURequireSignedFeed and SUVerifyUpdateBeforeExtraction to true");
   if (app.keyStored) notes.push(`- the hub holds the Sparkle key ${sparkleLabel(name)}; put its public key in the app as SUPublicEDKey`);
   else if (app.publicKey) notes.push(`- keep the existing Sparkle signing key so installed copies accept updates. Use tapster init --sparkle ${sparkleLabel(name)} for Keychain or tapster migrate-sparkle --help for an existing GitHub Actions secret`);
   else notes.push(`- store the Sparkle key in the hub with tapster init --sparkle ${sparkleLabel(name)} (add --new to create one)`);
@@ -465,7 +482,7 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   else {
     const build = app.build ? (app.at ? `cd "${app.at}" && ${app.build}` : app.build) : `echo "Set the build command in ${flow}" && exit 1`;
     const appPath = `${app.at ? `${app.at}/` : ""}${app.appPath ?? `build/${file}.app`}`;
-    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [] }, pinsJson), opts.force, write));
+    notes.push(await writeTemplate(dir, s.workflow, appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [], bun: app.bun }, pinsJson), opts.force, write));
     notes.push(`  It builds only ${file}.app; add the files of ${others} to it, since every release carries them too`);
     if (!app.build) notes.push("- set the build command in that file; the build must sign the app ad hoc");
     files.push(flow);
@@ -502,7 +519,7 @@ async function prepareRelease(dir: string, repo: string, name: string, opts: Add
     const app = await fill(found, name);
     const build = app.build ?? `echo "Set the build command in .github/workflows/release.yml" && exit 1`;
     const appPath = app.appPath ?? `build/${app.name}.app`;
-    const notes = [await writeTemplate(dir, "release.yml", appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [] }, pinsJson), opts.force, write)];
+    const notes = [await writeTemplate(dir, "release.yml", appWorkflow({ build, appPath, runner: APP_RUNNER, carry: [], bun: app.bun }, pinsJson), opts.force, write)];
     if (!app.build || !app.appPath) notes.push("- set the build command and the app path in that file; the build must sign the app ad hoc");
     notes.push(...appNotes(name, app));
     return { kind: "app", entry: appEntry(name, repo, app), reason: null, notes, goreleaser: null, files: [".github/workflows/release.yml"] };
@@ -767,7 +784,7 @@ export async function add(args: string[]): Promise<void> {
   const { hub, remember } = await resolveHub(dir, opts.hub);
   const facts = await hubFacts(gh, hub);
   const live = await checkRevision(gh, dir, repo);
-  const dirty = await changedPaths(dir, [`.github/workflows/${opts.workflow}`, AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml"]);
+  const dirty = await changedPaths(dir, [`.github/workflows/${opts.workflow}`, AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml", PROJECT_FILE]);
   if (dirty.length) throw new TapsterError(`Local changes in ${dirty.join(", ")}`, "Commit or stash them before running tapster add.");
   await remember();
   await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, live.revision);
@@ -799,7 +816,7 @@ function askApp(gh: GitHub, hub: string): Fill {
       }
       app = { ...app, universal: await askYes("Does it build for both Apple silicon and Intel? [y/N] ", false) };
     }
-    if (!app.publicKey && (await askYes(`${name} has no Sparkle key yet. Make one now? [Y/n] `))) {
+    if (app.feed && !app.publicKey && (await askYes(`${name} has no Sparkle key yet. Make one now? [Y/n] `))) {
       const key = await sparkleKeyFor(gh, hub, sparkleLabel(name));
       app = { ...app, publicKey: key.publicKey, keyStored: key.stored };
     }

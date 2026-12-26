@@ -10,7 +10,7 @@ import { capFirst } from "../steps";
 import { Manage } from "./manage";
 import { Configuration } from "./config";
 
-export const KIND: Record<string, string> = { go: "Go with GoReleaser", bun: "Bun", app: "Mac app with Sparkle" };
+export const KIND: Record<string, string> = { go: "Go with GoReleaser", bun: "Bun", app: "Mac app" };
 
 const when = (iso: string) => {
   const d = new Date(iso);

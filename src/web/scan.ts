@@ -4,6 +4,8 @@ import { readSmall } from "../cli/paths";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { LocalProject, ProjectKind } from "./contract";
 import { parse } from "yaml";
+import { PROJECT_FILE } from "../project-app";
+import { TapsterError } from "../errors";
 
 const SKIP = new Set(["node_modules", "Library", "Applications", "Pictures", "Music", "Movies", "Documents", "Desktop", "Downloads", "Public", "vendor", "Pods", "DerivedData", "build", "dist", "target", "out"]);
 const HOME_ROOTS = ["Developer", "Projects", "projects", "code", "Code", "src", "dev", "git", "GitHub", "repos", "workspace", "work"];
@@ -55,6 +57,14 @@ export function originRepo(config: string): string | null {
 
 export function projectKind(dir: string, entries: string[]): { kind: ProjectKind | null; why: string | null } {
   const has = (f: string) => entries.includes(f) && isFile(join(dir, f));
+  if (entries.includes(PROJECT_FILE)) {
+    try {
+      if (findApp(dir)) return { kind: "app", why: null };
+    } catch (e) {
+      if (!(e instanceof TapsterError)) throw e;
+      return { kind: null, why: e.reason };
+    }
+  }
   if (entries.some((f) => f === "project.yml" || f === "Package.swift" || f.endsWith(".xcodeproj"))) {
     return findApp(dir) ? { kind: "app", why: null } : { kind: null, why: "an Xcode project without a Sparkle feed" };
   }

@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TapsterError } from "../src/errors";
+import { parseHub } from "../src/config";
+import { PROJECT_FILE } from "../src/project-app";
 import pins from "../templates/pins.json";
 
 test("goreleaser config hands signing and casks to the hub", () => {
@@ -178,6 +180,43 @@ targets:
   expect(renamed).toContain('"Battistics-Pro-{version}.app.tar.gz"');
   expect(renamed).toContain('name: "Battistics-Pro-{version}.dmg"');
   expect(appWorkflow({ build: "make app", appPath: "dist/Battistics Pro.app", runner: "macos-15", carry: [] }, pins)).toContain('-czf "$RUNNER_TEMP/out/Battistics-Pro-${TAG#v}.app.tar.gz"');
+});
+
+test("a custom Mac app makes a valid hub entry and draft workflow without Sparkle", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "app-"));
+  const manifest = `version: 1
+app:
+  path: dist/Example App.app
+  bundle_id: com.example.app
+  build: bun install --frozen-lockfile && bun run mac
+  architecture: universal
+  bun: "1.5.0"
+`;
+  writeFileSync(join(dir, PROJECT_FILE), manifest);
+  const outputs = new Map<string, string>();
+  const write = async (file: string, text: string) => { outputs.set(file, text); };
+  const plan = await prepare(dir, "o/example", "example", addOptions([]), true, write);
+  const parsed = parseHub(`version: 1\ntap: o/tap\npackages:\n${plan.entry}\n`, "o");
+  expect(parsed.invalid).toEqual([]);
+  expect(parsed.config.packages[0]).toMatchObject({
+    kind: "app", app: "Example App.app", bundle_id: "com.example.app",
+    assets: { "darwin-universal": "Example-App-{version}.app.tar.gz" },
+  });
+  expect(plan.entry).not.toContain("sparkle:");
+  expect(plan.notes.join("\n")).not.toContain("Sparkle");
+  const workflow = parse(outputs.get(".github/workflows/release.yml")!);
+  const { build, release } = workflow.jobs;
+  const bun = build.steps.find((s: { uses?: string }) => s.uses?.startsWith("oven-sh/setup-bun@"));
+  expect(bun).toMatchObject({ uses: `oven-sh/setup-bun@${pins["oven-sh/setup-bun"].sha}`, with: { "bun-version": "1.5.0" } });
+  const compile = build.steps.find((s: { name?: string }) => s.name?.startsWith("Build the app"));
+  expect(compile.run).toContain("bun install --frozen-lockfile && bun run mac");
+  expect(JSON.stringify(release)).not.toContain("bun run mac");
+  expect(JSON.stringify(release)).toContain("--draft");
+
+  writeFileSync(join(dir, PROJECT_FILE), manifest.replace("bun run mac", "echo ${{ secrets.KEY }}"));
+  outputs.clear();
+  await expect(prepare(dir, "o/example", "example", addOptions([]), true, write)).rejects.toThrow("invalid app.build");
+  expect(outputs.size).toBe(0);
 });
 
 test("an Info.plist with a feed is not an app project without a project file", () => {

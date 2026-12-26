@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROJECT_FILE } from "../src/project-app";
 import { type CloneFacts, cloneFacts, defaultRoots, insideHome, oneClonePerRepo, originRepo, projectKind, readSmall, scanClones, scanFolders } from "../src/web/scan";
 
 const base = mkdtempSync(join(tmpdir(), "scan-"));
@@ -45,6 +46,31 @@ test("the kind comes from which build files exist", () => {
   expect(projectKind(js, ["package.json", "bun.lock"]).why).toBe("a Bun project without a command (no bin in package.json)");
   writeFileSync(join(js, "package.json"), '{"name":"tool","bin":{"tool":"cli.ts"}}');
   expect(projectKind(js, ["package.json", "bun.lock"]).kind).toBe("bun");
+});
+
+test("a declared Mac app takes precedence over a Bun CLI and invalid declarations stay visible", () => {
+  const dir = join(base, "custom-mac");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "package.json"), '{"name":"tool","bin":{"tool":"cli.ts"}}');
+  writeFileSync(join(dir, "bun.lock"), "{}");
+  const project = `version: 1
+app:
+  path: dist/Example.app
+  bundle_id: com.example.app
+  build: make app
+`;
+  const manifest = join(dir, PROJECT_FILE);
+  writeFileSync(manifest, project);
+  expect(projectKind(dir, readdirSync(dir))).toEqual({ kind: "app", why: null });
+  for (const path of ["/tmp/Example.app", "dist/../Example.app", "dist/not-an-app.zip"]) {
+    writeFileSync(manifest, project.replace("dist/Example.app", path));
+    expect(projectKind(dir, readdirSync(dir))).toEqual({ kind: null, why: `${PROJECT_FILE} has invalid app.path` });
+  }
+  rmSync(manifest);
+  symlinkSync(join(dir, "package.json"), manifest);
+  expect(projectKind(dir, readdirSync(dir)).why).toContain("not a regular file");
+  rmSync(manifest);
+  expect(projectKind(dir, readdirSync(dir))).toEqual({ kind: "bun", why: null });
 });
 
 test("the scan finds clones three levels down, skips noise and follows a symlinked root once", () => {

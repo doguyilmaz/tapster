@@ -5,7 +5,8 @@ import { TapsterError } from "../../errors";
 import { protectionProblems } from "../../rulesets";
 import { readGit } from "../../clone";
 import { TOOLS, runPath } from "../../run";
-import { addOptions, addProject, addTarget, appStem, findApp, prepare, projectName } from "../../cli/add";
+import { addOptions, addProject, addTarget, appStem, prepare, projectName } from "../../cli/add";
+import { PROJECT_FILE } from "../../project-app";
 import { type HubEntry, binName, hubEntries, hubFacts } from "../../cli/hubpr";
 import type { AddView, CommitResult, DiffView, InspectView, ScanView, SyncView, Unpushed } from "../contract";
 import { changedPaths, checkRevision, digest, pushProblem, reviewClone, revisionOf } from "../git";
@@ -18,7 +19,7 @@ import { setupProblems } from "./status";
 import { AUTO_FILE, autoMode } from "../../cli/auto";
 
 const COMMIT_MESSAGE = "Release through the tapster hub";
-const TAPSTER_FILES = [".github/workflows/release.yml", AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml"];
+const TAPSTER_FILES = [".github/workflows/release.yml", AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml", PROJECT_FILE];
 
 export function clonePath(path: unknown, home: string): string {
   if (typeof path !== "string" || !isAbsolute(path)) throw new TapsterError("that is not a full folder path", "Give the folder's full path, such as /Users/you/Developer/my-tool.");
@@ -128,10 +129,6 @@ async function inspect(c: Ctx): Promise<InspectView> {
   let name = projectName(repo);
   const entries = readdirSync(dir);
   let { kind, why } = projectKind(dir, entries);
-  if (kind === "app" && !findApp(dir)) {
-    kind = null;
-    why = "an Xcode project without a Sparkle feed (SUFeedURL ending in /releases/latest/download/<name>.xml)";
-  }
   if (kind === "bun") {
     const pkg = readSmall(join(dir, "package.json"));
     let parsed: unknown = null;
@@ -145,7 +142,7 @@ async function inspect(c: Ctx): Promise<InspectView> {
       why = "package.json has no bin entry, so there is no command to publish";
     }
   }
-  if (kind === null) throw new TapsterError(`tapster cannot publish ${repo} yet: it is ${why}`, "tapster publishes GoReleaser Go tools, Bun command line tools and Mac apps that update with Sparkle.");
+  if (kind === null) throw new TapsterError(`tapster cannot publish ${repo} yet: ${why}`, "Check the GoReleaser, Bun or Mac app build files.");
   const branch = branchOf(dir);
   const [project, facts, listed] = await Promise.all([gh.getRepo(repo), hubFacts(gh, hub).catch(() => null), hubEntries(gh, hub).catch(() => [])]);
   // An app the hub does not list beside the repository's packages is added as a package of its own.

@@ -37,3 +37,28 @@ To reconnect, use **Add project** or run `tapster add --hub octo/homebrew-tap` f
 ## Recover a draft
 
 Opening a project only checks release status. For a failed job, open its link and compare the bundle ID and helper paths under **Configuration**. Confirm the app’s identity before merging any correction. Use **Recheck existing draft** to ask the hub to check that draft again. Packages sharing a release are checked together. If the result is unknown, inspect the hub runs before retrying.
+
+## Custom Mac builds
+
+Add `tapster.project.yml` at the root of a project with its own macOS build. The setup page reads the file when it scans your clone.
+
+```yaml title="tapster.project.yml"
+version: 1
+app:
+  path: dist/Example.app
+  bundle_id: com.example.app
+  build: bun install --frozen-lockfile && bun run mac
+  architecture: arm64
+  bun: "1.5.0"
+```
+
+`path` is the repository-relative output of the build. Use the bundle identifier from the app's Info.plist.
+`build` runs from the repository root in a macOS Actions job with read-only repository access. It receives
+`VERSION` from the tag without its `v` prefix and must write an ad hoc signed app with that version. Use
+`GITHUB_RUN_NUMBER` if the app needs an increasing integer build number.
+
+`architecture` defaults to `arm64`. Set it to `universal` when the build includes both Apple Silicon and Intel.
+Set `bun` to a full version to have the workflow install Bun before the build.
+
+The hub signs and notarizes the release DMG. Private projects keep the DMG in their GitHub release, where repository
+access is required to download it. This build setup does not use Sparkle.
