@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parseHub } from "../src/config";
 import { run } from "../src/run";
@@ -141,7 +141,7 @@ test("hub files are previewed, then written in one commit that removes the old w
 test("the scan lists the user's clones with their kind and leaves other owners out", async () => {
   const scan = (await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] })).data as unknown as ScanView;
   const byRepo = Object.fromEntries(scan.projects.map((p) => [p.repo, p.kind ?? p.why]));
-  expect(scan.projects.filter((p) => p.repo === "octo/ebb").map((p) => [p.path, p.others])).toEqual([[join(home, "Developer", "ebb"), [join(home, "Developer", "FORK", "discain")]]]);
+  expect(scan.projects.filter((p) => p.repo === "octo/ebb").map((p) => [p.path, p.others])).toEqual([[realpathSync(join(home, "Developer", "ebb")), [realpathSync(join(home, "Developer", "FORK", "discain"))]]]);
   expect(byRepo).toEqual({
     "octo/aims": "go",
     "octo/ebb": "go",

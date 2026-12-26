@@ -142,7 +142,7 @@ function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult
       }
       const config = git?.isDirectory() ? readSmall(join(canonical, ".git", "config"), 64 * 1024) : null;
       const repo = config ? originRepo(config) : null;
-      if (repo) found.push({ path: dir, repo, owner: repo.split("/")[0]!, inHub: false, proposed: null, others: [], ...projectKind(canonical, entries.map((e) => e.name)) });
+      if (repo) found.push({ path: canonical, repo, owner: repo.split("/")[0]!, inHub: false, proposed: null, others: [], ...projectKind(canonical, entries.map((e) => e.name)) });
       return;
     }
     if (level >= depth) return;

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROJECT_FILE } from "../src/project-app";
@@ -86,8 +86,17 @@ test("the scan finds clones three levels down, skips noise and follows a symlink
   const repos = found.map((f) => f.repo).sort();
   expect(repos).toEqual(["me/a", "me/b", "me/d", "them/theirs"]);
   expect(found.find((f) => f.repo === "me/a")!.kind).toBe("go");
-  expect(found.find((f) => f.repo === "me/d")!.path).toBe(join(home, "code", "d"));
+  expect(found.find((f) => f.repo === "me/d")!.path).toBe(realpathSync(join(base, "external", "d")));
   expect(insideHome(join(home, "code", "d"), home)).toBe(true);
+});
+
+test("an alias scanned before its clone still returns the real folder to setup", async () => {
+  const dir = join(base, "work", "example");
+  const alias = join(base, "example");
+  clone(dir, "https://github.com/me/example");
+  symlinkSync(dir, alias);
+  const { found } = await scanFolders([alias, dir]);
+  expect(found.map((f) => [f.repo, f.path])).toEqual([["me/example", realpathSync(dir)]]);
 });
 
 test("several clones of one repository make one row: the one on the default branch, then the one changed last", () => {
