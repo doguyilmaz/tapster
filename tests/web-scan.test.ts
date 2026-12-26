@@ -61,7 +61,9 @@ app:
 `;
   const manifest = join(dir, PROJECT_FILE);
   writeFileSync(manifest, project);
-  expect(projectKind(dir, readdirSync(dir))).toEqual({ kind: "app", why: null });
+  expect(projectKind(dir, readdirSync(dir))).toEqual({
+    kind: "app", why: null, declaredApp: { path: "dist/Example.app", bundleId: "com.example.app", architecture: "arm64" },
+  });
   for (const path of ["/tmp/Example.app", "dist/../Example.app", "dist/not-an-app.zip"]) {
     writeFileSync(manifest, project.replace("dist/Example.app", path));
     expect(projectKind(dir, readdirSync(dir))).toEqual({ kind: null, why: `${PROJECT_FILE} has invalid app.path` });

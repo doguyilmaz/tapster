@@ -106,6 +106,8 @@ const mcp = async (name: string, args: Record<string, unknown>) => {
 test("release_status reports both packages of a shared repository and the draft that waits for one", async () => {
   const s = await mcp("release_status", { hub: HUB, repo: "octo/aims" });
   expect(s.inHub).toBe("aims");
+  expect(s.appSigning).toBeUndefined();
+  expect(s.packages).toMatchObject([{ name: "aims" }, { appSigning: { bundleId: "com.octo.aims.usage" } }]);
   expect((s.packages as { name: string; kind: string }[]).map((p) => [p.name, p.kind])).toEqual([["aims", "go"], ["aims-usage", "app"]]);
   expect(String(s.sharedReleases)).toContain("octo/aims publishes aims and aims-usage");
   expect((s.releases as { tag: string; waitingFor?: string[] }[])[0]).toMatchObject({ tag: "v0.2.2", waitingFor: ["aims-usage"] });

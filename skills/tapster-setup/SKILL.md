@@ -1,6 +1,6 @@
 ---
 name: tapster-setup
-description: Set up a tapster release hub or add a project to one. Use when the user wants to sign, notarize and publish the releases of their Go (GoReleaser), Bun or Sparkle Mac app projects through their Homebrew tap, mentions tapster or asks to publish to Homebrew, Scoop, apt or dnf from one tap.
+description: Set up a tapster release hub or add a project to one. Use for GoReleaser, Bun or Mac apps with Sparkle or a custom tapster.project.yml build. Covers signing, notarization and publishing through Homebrew, Scoop, apt or dnf.
 ---
 
 # Set up tapster
@@ -31,6 +31,22 @@ https://tapster.doguyilmaz.com/
    Never hand-edit the tap to bypass setup. Confirm the project builds the expected release assets first.
 6. Use `plan_release` to simulate the next bump and `explain_blocker` to investigate a wait. A preview authorizes
    no writes. Confirm the user's intended automation mode before enabling it, as the next run can publish immediately.
+
+## Custom Mac apps
+
+Check the clone root for `tapster.project.yml` before treating a Bun project as a CLI. A custom Mac build can
+produce a DMG without Sparkle. Check `local_projects` for `declaredApp` or `notSupported`. If the installed
+Tapster predates custom builds, use a build that supports them before running setup or add.
+
+- Use schema version 1. Under `app`, set `path` to the relative .app output, `bundle_id` to the production
+  Info.plist identifier and `build` to a single command run from the root. Inspect the command without running
+  it during discovery. The workflow supplies `VERSION` without the tag prefix and `GITHUB_RUN_NUMBER` for builds.
+- `architecture` defaults to `arm64`. Use `universal` for both architectures. Pin `bun` to a full version if needed.
+- Check the ad hoc signed app and each bundled helper against the intended IDs before the first tag.
+  Compare `declaredApp.bundleId` with `release_status` → `appSigning.bundleId`. Review helper paths and identifiers
+  under Configuration. Changing a shipped ID can affect updates and preferences.
+- Review the generated workflow and manifest together before committing. A private project's DMG is available
+  to users with repository access through its GitHub release.
 
 ## The easy way: the setup page
 

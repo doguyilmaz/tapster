@@ -4,7 +4,7 @@ import { readSmall } from "../cli/paths";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { LocalProject, ProjectKind } from "./contract";
 import { parse } from "yaml";
-import { PROJECT_FILE } from "../project-app";
+import { PROJECT_FILE, readProjectApp } from "../project-app";
 import { TapsterError } from "../errors";
 
 const SKIP = new Set(["node_modules", "Library", "Applications", "Pictures", "Music", "Movies", "Documents", "Desktop", "Downloads", "Public", "vendor", "Pods", "DerivedData", "build", "dist", "target", "out"]);
@@ -55,11 +55,18 @@ export function originRepo(config: string): string | null {
   return /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(url)?.[1] ?? null;
 }
 
-export function projectKind(dir: string, entries: string[]): { kind: ProjectKind | null; why: string | null } {
+type Detection = {
+  kind: ProjectKind | null;
+  why: string | null;
+  declaredApp?: { path: string; bundleId: string; architecture: "arm64" | "universal"; bun?: string };
+};
+
+export function projectKind(dir: string, entries: string[]): Detection {
   const has = (f: string) => entries.includes(f) && isFile(join(dir, f));
   if (entries.includes(PROJECT_FILE)) {
     try {
-      if (findApp(dir)) return { kind: "app", why: null };
+      const { path, bundle_id, architecture, bun } = readProjectApp(dir);
+      return { kind: "app", why: null, declaredApp: { path, bundleId: bundle_id, architecture, bun } };
     } catch (e) {
       if (!(e instanceof TapsterError)) throw e;
       return { kind: null, why: e.reason };
@@ -100,7 +107,7 @@ export function insideHome(path: string, home: string): boolean {
   return within(resolve(path), resolve(home)) || within(real(path), real(home));
 }
 
-export type ScanResult = { found: (LocalProject & { owner: string })[]; truncated: boolean };
+export type ScanResult = { found: (LocalProject & Detection & { owner: string })[]; truncated: boolean };
 
 type ScanOptions = { depth?: number; maxDirs?: number; deadline?: number };
 

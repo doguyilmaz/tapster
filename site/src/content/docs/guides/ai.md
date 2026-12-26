@@ -28,8 +28,8 @@ Other assistants take the same command in their MCP settings: the command is `bu
 | `hub_status` | Where the hub's setup stands, the projects it publishes and the open health issue. |
 | `doctor` | The checks of `tapster doctor`, each with its fix. |
 | `hub_runs` | The hub's latest runs with their result and log link. |
-| `release_status` | A project's latest releases and drafts and what the hub wrote on a draft it will not publish. |
-| `local_projects` | The clones of your repositories on this computer and whether the hub publishes them. |
+| `release_status` | Releases, drafts, hub notes and Mac signing settings. Flags private repositories and reused tags with a different release ID. |
+| `local_projects` | Local clones, hub membership and Mac build settings declared in `tapster.project.yml`. |
 | `run_hub` | Starts a hub run now. The only tool that changes anything. |
 
 The tools use your GitHub CLI sign-in, like every tapster command. They find your hub from the folder the assistant runs
@@ -39,6 +39,12 @@ For a release preview, pass `repo` as `owner/project`. Optionally pass `bump` as
 simulate a manual run. Tapster reads the GitHub tip and tags and needs their history in a full local clone.
 It leaves your checkout and tags untouched. A project with an older automatic workflow may choose a different bump.
 Check the reported mode before expecting an automatic release.
+
+For a custom Mac app, compare `declaredApp.bundleId` in the local project with `appSigning.bundleId` in
+`release_status`. The scan omits the build command and never runs it. The hub lists explicit helper identifiers
+under `appSigning.helpers`. For shared releases, check the matching entry in `packages`. Compare these settings
+with the recorded `publishedByHub[].app.identifiers` and the signed DMG. If `releaseIdMismatch` is true, the
+hub record belongs to a different release with the same tag.
 
 ## Skills
 

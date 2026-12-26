@@ -60,6 +60,21 @@ With the tapster MCP server connected, use its tools; otherwise use `gh`.
 3. **The hub's health.** MCP `hub_status` shows the open health issue; `doctor` lists every failing setting with its
    fix.
 
+## Check a Mac release
+
+- Compare the local `tapster.project.yml` (`local_projects` → `declaredApp`) with the hub's `appSigning` in
+  `release_status`. For shared releases use the matching package. The hub lists explicit helper overrides.
+  `publishedByHub[].app.identifiers` records the identifiers used for that release when available.
+- If `releaseIdMismatch` is true, the tag now points to a different GitHub release. Check the run, release ID
+  and checksums before reporting success. Never delete or recreate a release to clear the warning.
+- The project uploads an ad hoc signed app archive. Check the final DMG after the hub publishes. For
+  `privateRepo`, use authenticated GitHub downloads. A private release has no public cask.
+- Verify the DMG against `checksums.txt` and validate its ticket with `xcrun stapler validate`. Mount it
+  read-only. Compare Info.plist version, build and bundle ID with the tag and expected build. Verify the app
+  with `codesign --verify --deep --strict` and `spctl -a -t exec`. Inspect the app and each helper with
+  `codesign -dv --verbose=4` for the expected identifiers and team. The ticket can be on the DMG alone.
+  Detach the image and remove only temporary verification files.
+
 ## Common reasons
 
 - "is not protected against a stolen App key": the project lost its rulesets; run `bunx @doguyilmaz/tapster add` in

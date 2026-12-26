@@ -123,6 +123,69 @@ test("release_status offers no commit to tag when the tags cannot be read, and r
   hub.env!.vars.delete("TAPSTER_APP_SLUG");
 });
 
+test("local_projects exposes declared Mac settings without the build command", async () => {
+  const file = join(home, "Developer", "ebb", "tapster.project.yml");
+  await Bun.write(file, `version: 1
+app:
+  path: dist/Example.app
+  bundle_id: com.example.app
+  architecture: universal
+  bun: "1.5.0"
+  build: echo build-command
+`);
+  try {
+    const local = (await call("local_projects")).result;
+    const projects = local.structuredContent!.projects as { repo: string; declaredApp?: unknown }[];
+    expect(projects.find((p) => p.repo === "octo/ebb")?.declaredApp).toEqual({
+      path: "dist/Example.app", bundleId: "com.example.app", architecture: "universal", bun: "1.5.0",
+    });
+    expect(JSON.stringify(local)).not.toContain("build-command");
+    await Bun.write(file, "version: 1\napp: {}");
+    const invalid = (await call("local_projects")).result.structuredContent!.projects as { repo: string }[];
+    expect(invalid.find((p) => p.repo === "octo/ebb")).toMatchObject({ kind: null, notSupported: "tapster.project.yml has invalid app.path" });
+  } finally {
+    rmSync(file, { force: true });
+  }
+});
+
+test("release_status distinguishes current signing settings from an older release with the same tag", async () => {
+  const files = fake.get("octo/homebrew-tap")!.files!;
+  const config = files.get("tapster.yml")!;
+  const state = files.get(".tapster/state.json")!;
+  const project = fake.get("octo/ebb")!;
+  const privacy = project.private;
+  const app = { identifiers: ["com.example.old"], build: "7", macos: "sequoia" };
+  try {
+    project.private = true;
+    files.set("tapster.yml", `version: 1
+tap: octo/tap
+packages:
+  - name: ebb
+    repo: octo/ebb
+    kind: app
+    app: Example.app
+    bundle_id: com.example.app
+    assets: { darwin-arm64: "Example-{version}.app.tar.gz" }
+    dmg: { name: "Example-{version}.dmg" }
+    code:
+      Contents/MacOS/helper: { identifier: com.example.app.helper }
+`);
+    const history = JSON.parse(state);
+    Object.assign(history.packages.ebb[0], { app, releaseId: 1 });
+    files.set(".tapster/state.json", JSON.stringify(history));
+    const status = (await call("release_status", { repo: "octo/ebb" })).result.structuredContent!;
+    expect(status.privateRepo).toBe(true);
+    expect(status.appSigning).toEqual({
+      app: "Example.app", bundleId: "com.example.app", helpers: [{ path: "Contents/MacOS/helper", identifier: "com.example.app.helper" }],
+    });
+    expect(status.publishedByHub).toEqual([{ tag: "v1.0.0", status: "published", app, releaseIdMismatch: true }]);
+  } finally {
+    project.private = privacy;
+    files.set("tapster.yml", config);
+    files.set(".tapster/state.json", state);
+  }
+});
+
 test("local_projects, doctor and run_hub work; bad input is an error result, not a crash", async () => {
   const local = (await call("local_projects")).result.structuredContent as { projects: { repo: string; inHub: boolean }[] };
   expect(local.projects.find((p) => p.repo === "octo/ebb")?.inHub).toBe(true);
