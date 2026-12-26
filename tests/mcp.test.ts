@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { GitHub } from "../src/github";
@@ -124,7 +124,8 @@ test("release_status offers no commit to tag when the tags cannot be read, and r
 });
 
 test("local_projects exposes declared Mac settings without the build command", async () => {
-  const file = join(home, "Developer", "ebb", "tapster.project.yml");
+  const dir = realpathSync(join(home, "Developer", "ebb"));
+  const file = join(dir, "tapster.project.yml");
   await Bun.write(file, `version: 1
 app:
   path: dist/Example.app
@@ -135,14 +136,14 @@ app:
 `);
   try {
     const local = (await call("local_projects")).result;
-    const projects = local.structuredContent!.projects as { repo: string; declaredApp?: unknown }[];
-    expect(projects.find((p) => p.repo === "octo/ebb")?.declaredApp).toEqual({
+    const projects = local.structuredContent!.projects as { path: string; declaredApp?: unknown }[];
+    expect(projects.find((p) => p.path === dir)?.declaredApp).toEqual({
       path: "dist/Example.app", bundleId: "com.example.app", architecture: "universal", bun: "1.5.0",
     });
     expect(JSON.stringify(local)).not.toContain("build-command");
     await Bun.write(file, "version: 1\napp: {}");
-    const invalid = (await call("local_projects")).result.structuredContent!.projects as { repo: string }[];
-    expect(invalid.find((p) => p.repo === "octo/ebb")).toMatchObject({ kind: null, notSupported: "tapster.project.yml has invalid app.path" });
+    const invalid = (await call("local_projects")).result.structuredContent!.projects as { path: string }[];
+    expect(invalid.find((p) => p.path === dir)).toMatchObject({ kind: null, notSupported: "tapster.project.yml has invalid app.path" });
   } finally {
     rmSync(file, { force: true });
   }
