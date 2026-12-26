@@ -40,7 +40,7 @@ export async function checkRevision(gh: GitHub, dir: string, repo: string, expec
 }
 
 // Inspect blobs and the index directly. Status and a working-tree diff can run clone-specific filters.
-export async function changedPaths(dir: string, files: string[], mode: "add" | "commit" = "add") {
+export async function changedPaths(dir: string, files: string[], mode: "add" | "commit" | "commit-local" = "add") {
   const unique = [...new Set(files)];
   if (!unique.length) return [];
   const [index, tree] = await Promise.all([
@@ -54,17 +54,24 @@ export async function changedPaths(dir: string, files: string[], mode: "add" | "
     const staged = entries(index.stdout);
     const before = entries(tree.stdout)[0]?.split("\t")[0]?.replace(" blob ", " ");
     const now = staged[0]?.split("\t")[0]?.replace(/ 0$/, "");
-    if (staged.length > 1 || now !== before) { dirty.push(path); continue; }
+    if (staged.length > 1 || (mode !== "commit-local" && now !== before)) { dirty.push(path); continue; }
     const file = join(dir, path);
     const disk = readRegular(file);
     if (disk === null) {
-      if (before || existsSync(file) || mode === "commit") dirty.push(path);
+      const conflict = mode === "commit-local" ? Boolean(now && now !== before) : Boolean(before) || mode === "commit";
+      if (existsSync(file) || conflict) dirty.push(path);
       continue;
     }
     const executable = (lstatSync(file).mode & 0o100) !== 0;
     if (mode === "commit") continue;
-    if (!before || executable !== before.startsWith("100755")) { dirty.push(path); continue; }
-    const oid = before.split(" ")[1]!;
+    if (mode === "commit-local") {
+      if (now === before) continue;
+      // An earlier attempt may have marked a new file intent-to-add without staging its content.
+      if (!before && (await readGit(dir, ["diff-index", "--cached", "--quiet", "--ita-invisible-in-index", "HEAD", "--", path])).code === 0) continue;
+    }
+    const expected = mode === "commit-local" ? now : before;
+    if (!expected || executable !== expected.startsWith("100755")) { dirty.push(path); continue; }
+    const oid = expected.split(" ")[1]!;
     const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
     if (hash.update(`blob ${disk.length}\0`).update(disk).digest("hex") !== oid) dirty.push(path);
   }

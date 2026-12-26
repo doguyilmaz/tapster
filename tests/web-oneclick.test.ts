@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../src/run";
 import { useGhWrite } from "../src/cli/gh";
@@ -53,6 +53,50 @@ const send = async <T>(path: string, body: unknown): Promise<T> => {
 const inspect = async (path: string) => (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
 const steps = (r: OneGo) => r.steps.map((s) => `${s.id}:${s.state}`);
 const head = async (dir: string) => (await run("git", ["-C", dir, "rev-parse", "HEAD"])).stdout.trim();
+
+test("setup can review and commit existing release workflows without pushing or taking other staged files", async () => {
+  const dir = join(home, "Developer", "custom-app");
+  const git = (...args: string[]) => run("git", ["-C", dir, ...args]);
+  mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+  await git("init", "-q", "-b", "main");
+  await git("remote", "add", "origin", "git@github.com:octo/custom-app.git");
+  for (const [key, value] of [["user.name", "Test"], ["user.email", "test@example.com"], ["commit.gpgsign", "false"]]) await git("config", key!, value!);
+  await Bun.write(join(dir, "tapster.project.yml"), "version: 1\napp: { path: dist/Example.app, bundle_id: com.example.app, build: make app }\n");
+  await git("add", "--", "tapster.project.yml");
+  await git("commit", "-qm", "start");
+  const initial = await head(dir);
+  const repo = fake.repo("custom-app", { private: true, head: initial });
+  const release = ".github/workflows/release.yml";
+  const auto = ".github/workflows/tapster-auto.yml";
+  const files = [release, auto];
+  const flow = "name: release\n";
+  await Bun.write(join(dir, release), flow);
+  await Bun.write(join(dir, auto), "name: auto\n");
+  await Bun.write(join(dir, "unrelated.txt"), "other change\n");
+  await git("add", "--", release, "unrelated.txt");
+  const info = await inspect(dir);
+  expect(info.kind).toBe("app");
+  expect(info.dirty).toEqual(files);
+  const body = { path: dir, files, existing: true };
+  const review = async () => (await call("POST", "/api/projects/diff", body)).data.snapshot;
+  const commit = (snapshot: unknown) => call("POST", "/api/projects/commit", { ...body, revision: info.revision, snapshot });
+  expect((await call("POST", "/api/projects/diff", { ...body, files: ["unrelated.txt"] })).status).toBe(400);
+  const first = await review();
+  await Bun.write(join(dir, release), flow + "# changed after review\n");
+  expect((await commit(first)).status).toBe(400);
+  expect((await commit(await review())).data.error).toMatchObject({ reason: expect.stringContaining("different staged changes") });
+  expect(await head(dir)).toBe(initial);
+  expect((await git("show", ":" + release)).stdout).toBe(flow);
+  await Bun.write(join(dir, release), flow);
+  const result = await commit(await review());
+  expect(result.status).toBe(200);
+  expect(result.data).toMatchObject({ committed: true, ahead: 1 });
+  expect((await git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")).stdout.trim().split("\n").sort()).toEqual([...files].sort());
+  expect((await git("diff", "--cached", "--name-only")).stdout.trim()).toBe("unrelated.txt");
+  expect((await inspect(dir)).dirty).toEqual([]);
+  expect(repo.head).toBe(initial);
+  expect(fake.get(HUB)!.pulls).toEqual([]);
+});
 
 test("checking the changes first shows the diff the manual way shows and writes nothing", async () => {
   const path = join(home, "Developer", "ebb");

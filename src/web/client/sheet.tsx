@@ -117,19 +117,30 @@ function Sends({ ahead, unpushed }: Pick<CommitResult, "ahead" | "unpushed">) {
   );
 }
 
-function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: string; path: string; files: string[] } & Pick<CommitResult, "ahead" | "unpushed" | "revision">) {
+function Changes({ repo, path, files, ahead, unpushed, revision, onLocalCommit, onBusy }: {
+  repo: string; path: string; files: string[]; onLocalCommit?: () => Promise<void>; onBusy?: (busy: boolean) => void;
+} & Pick<CommitResult, "ahead" | "unpushed" | "revision">) {
   const [diff, setDiff] = useState<DiffView | null>(null);
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [committed, setCommitted] = useState<CommitResult | null>(null);
   const [pushed, setPushed] = useState(false);
+  const [review, setReview] = useState(0);
   const sends = committed ?? { ahead, unpushed };
+  const existing = Boolean(onLocalCommit);
   useEffect(() => {
     setDiff(null);
-    if (files.length) post<DiffView>("/api/projects/diff", { path, files }).then(setDiff, (e) => setProblem(problemOf(e)));
-  }, [path, files.join("\n")]);
+    setProblem(null);
+    let active = true;
+    if (files.length) post<DiffView>("/api/projects/diff", { path, files, existing }).then(
+      (view) => { if (active) setDiff(view); },
+      (e) => { if (active) setProblem(problemOf(e)); },
+    );
+    return () => { active = false; };
+  }, [path, files.join("\n"), existing, review]);
   const act = async (name: string, f: () => Promise<void>) => {
     setBusy(name);
+    onBusy?.(true);
     setProblem(null);
     try {
       await f();
@@ -137,10 +148,23 @@ function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: strin
       setProblem(problemOf(e));
     } finally {
       setBusy(null);
+      onBusy?.(false);
     }
   };
   const real = diff?.files.filter((f) => f.change !== "same") ?? [];
   const nothing = files.length === 0 || (diff !== null && real.length === 0);
+  const commit = async () => {
+    if (!diff?.snapshot) return;
+    if (existing && !await confirm("Commit the reviewed release files?", <p>Tapster will create a separate local commit with the files shown here. You can review it again before pushing.</p>, "Commit locally")) return;
+    await act("commit", async () => {
+      const result = await post<CommitResult>("/api/projects/commit", { path, revision, snapshot: diff.snapshot, files: real.map((f) => f.path), existing });
+      setCommitted(result);
+      if (onLocalCommit) {
+        say("ok", "Reviewed release files committed locally.");
+        await onLocalCommit();
+      }
+    });
+  };
   const push = (
     <Busy
       busy={busy === "push"}
@@ -161,13 +185,14 @@ function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: strin
       {files.length > 0 && !diff && !problem && <Spinner label="Reading the changes" />}
       {diff && <Diff view={diff} />}
       <Problem problem={problem} />
+      {existing && problem && <button type="button" class="btn secondary" onClick={() => setReview((n) => n + 1)}>Review again</button>}
       {nothing ? (
         <>
           <div class="row">
             <span class="row muted">
-              <Icon name="check" /> No changes: the clone's files match its last commit.
+              <Icon name="check" /> {existing ? "No working file changes to commit. Review the Git index if the files are still listed above." : "No changes: the clone's files match its last commit."}
             </span>
-            {ahead !== null && ahead > 0 && (pushed ? <Badge tone="ok">Pushed</Badge> : push)}
+            {!existing && ahead !== null && ahead > 0 && (pushed ? <Badge tone="ok">Pushed</Badge> : push)}
           </div>
           {ahead !== null && ahead > 0 && !pushed && <Sends {...sends} />}
         </>
@@ -181,14 +206,12 @@ function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: strin
                 <Busy
                   busy={busy === "commit"}
                   class="btn primary"
-                  onClick={() =>
-                    act("commit", async () => setCommitted(await post<CommitResult>("/api/projects/commit", { path, revision, snapshot: diff.snapshot, files: real.map((f) => f.path) })))
-                  }
+                  onClick={commit}
                 >
                   Commit {real.length === 1 ? "this file" : "these files"}
                 </Busy>
               )}
-              {committed && (pushed ? <Badge tone="ok">Pushed</Badge> : push)}
+              {!existing && committed && (pushed ? <Badge tone="ok">Pushed</Badge> : push)}
             </div>
             {committed && !pushed && <Sends {...sends} />}
             <p class="muted small">tapster commits only these files, in your own git setup: your hooks and commit signing apply.</p>
@@ -201,7 +224,10 @@ function Changes({ repo, path, files, ahead, unpushed, revision }: { repo: strin
 
 const ONE_GO = "tapster.oneGo";
 
-function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onCancel }: { info: InspectView; hubName: string; status: ProjectStatus | null; onBusy: (busy: boolean) => void; onAdded: (a: AddView) => void; onOneGo: (o: AddOptionsView) => void; onCancel: (() => void) | null }) {
+function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onLocalCommit, onCancel }: {
+  info: InspectView; hubName: string; status: ProjectStatus | null; onBusy: (busy: boolean) => void;
+  onAdded: (a: AddView) => void; onOneGo: (o: AddOptionsView) => void; onLocalCommit: () => Promise<void>; onCancel: (() => void) | null;
+}) {
   const [workflow, setWorkflow] = useState(info.workflow ?? "release.yml");
   const [autoTag, setAutoTag] = useState(status?.release.autoTag ?? false);
   const [auto, setAuto] = useState<AddOptionsView["auto"]>(info.auto ?? null);
@@ -278,7 +304,8 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onCancel }: 
       )}
       {info.dirty.length > 0 && (
         <Note tone="warn" title="Uncommitted changes in files tapster edits">
-          <span>{info.dirty.join(", ")}. Commit or stash them first, so tapster's changes stay apart from yours.</span>
+          <span>Review these files and commit them locally to continue setup.</span>
+          <Changes repo={info.repo} path={info.path} revision={info.revision} files={info.dirty} ahead={info.ahead} unpushed={info.unpushed} onLocalCommit={onLocalCommit} onBusy={onBusy} />
         </Note>
       )}
       {info.private && (
@@ -381,13 +408,13 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onCancel }: 
       )}
       {refusal && (
         <Note tone="warn" title="Not in one go for this clone">
-          <span>{refusal} Turn off one go to continue manually.</span>
+          <span>{refusal} Use the separate setup steps below.</span>
         </Note>
       )}
       {preview && <Diff view={preview} />}
       <Problem problem={problem} />
       <div class="row">
-        <Busy busy={busy === "add"} class="btn primary" onClick={add} disabled={!!refusal || info.branch !== info.defaultBranch || info.behind !== 0 || info.dirty.length > 0 || noWorkflow || badCertificate || busy !== null}>
+        <Busy busy={busy === "add"} class="btn primary" onClick={add} disabled={info.branch !== info.defaultBranch || info.behind !== 0 || info.dirty.length > 0 || noWorkflow || badCertificate || busy !== null}>
           {inOneGo ? "Add, commit, push and merge" : status ? "Update the project" : `Add to ${hubName}`}
         </Busy>
         {!preview && (
@@ -542,8 +569,8 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     if (info.dirty.length) {
       return (
         <>
-          <span class="muted small">The clone has tapster's files. Commit and push them, then merge them into {info.defaultBranch} if you work on another branch.</span>
-          <Changes repo={target.repo} path={info.path} revision={info.revision} files={info.dirty} ahead={info.ahead} unpushed={info.unpushed} />
+          <span class="muted small">Review and commit the release files before pushing.</span>
+          <Changes repo={target.repo} path={info.path} revision={info.revision} files={info.dirty} ahead={info.ahead} unpushed={info.unpushed} onLocalCommit={() => inspect(info.path)} onBusy={setApplying} />
         </>
       );
     }
@@ -635,6 +662,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
               onAdded(a);
             }}
             onOneGo={(o) => void oneGo(o)}
+            onLocalCommit={() => inspect(info.path)}
             onCancel={status && !applying ? () => setEditing(false) : null}
           />
           </>
