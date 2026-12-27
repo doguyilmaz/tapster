@@ -214,7 +214,7 @@ test("an embedded workflow skips ignored commits and still finds pending code", 
   expect(f.run("plan").output.tag).toBe("v1.3.0");
 });
 
-test("project rules read only committed literal paths and reject malformed settings", () => {
+test("project rules read only committed literal paths", () => {
   const f = fixture();
   f.version();
   const path = ".github/tapster-release.json";
@@ -226,16 +226,26 @@ test("project rules read only committed literal paths and reject malformed setti
   f.commit("Update", { "api/hello\nworld": "test" });
   writeFileSync(join(f.repo, path), "{}");
   expect(f.run("plan").output.tag).toBe("v1.3.0");
-  for (const text of [
-    "{", '{"minorPaths":["../bad"]}', '{"major":["api/"]}', '{"ignorePaths":"site/"}',
-    '{"ignorePaths":["/"]}', '{"ignorePaths":["site/**"]}', '{"ignorePaths":["../src"]}',
-    '{"ignorePaths":[],"bump":"major"}', JSON.stringify({ ignorePaths: Array(101).fill("file") }),
-  ]) {
-    f.commit("Configure", { [path]: text });
-    const run = f.run("plan");
-    expect(run.status).toBe(1);
-    expect(run.output.tag).toBe("");
-  }
+});
+
+test.each([
+  ["invalid JSON", "{"],
+  ["parent directory in minorPaths", '{"minorPaths":["../bad"]}'],
+  ["unknown rule", '{"major":["api/"]}'],
+  ["scalar ignorePaths", '{"ignorePaths":"site/"}'],
+  ["absolute path", '{"ignorePaths":["/"]}'],
+  ["glob", '{"ignorePaths":["site/**"]}'],
+  ["parent directory in ignorePaths", '{"ignorePaths":["../src"]}'],
+  ["unsupported bump", '{"ignorePaths":[],"bump":"major"}'],
+  ["too many paths", JSON.stringify({ ignorePaths: Array(101).fill("file") })],
+] as const)("malformed project rules block a pending release (%s)", (_, text) => {
+  const f = fixture();
+  f.version();
+  f.commit("Update", { "src/main.ts": "changed", ".github/tapster-release.json": text }, false);
+  const run = f.run("plan");
+  expect(run.status).toBe(1);
+  expect(run.stderr).toContain("Expected .github/tapster-release.json");
+  expect(run.output.tag).toBe("");
 });
 
 test("a real Git revert leaves no release and a stable breaking change waits for explicit major authorization", () => {
