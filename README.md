@@ -68,6 +68,8 @@ The page runs on your own computer. It walks you through setup and shows what ea
 
 The [tutorial](https://tapster.doguyilmaz.com/tutorial/before/) covers every step. To keep the page available at login,
 run `tapster service install`; see [Keep setup running](https://tapster.doguyilmaz.com/guides/service/).
+After switching installations, check `tapster service status`. If it reports a different copy, run
+`tapster service install` from the installation you want to keep.
 
 Prefer a terminal? Run `tapster init` in a clone of your tap and `tapster add` in each project.
 Use `tapster --help` for commands and options. `tapster setup` is also available as an alias for `tapster`.

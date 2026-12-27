@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { TapsterError } from "../errors";
+import { parsePlist } from "../plist";
+import { readRegular, readSmall } from "./paths";
 import { TAPSTER } from "../version";
 import { excerpt } from "../run";
 import { type Ask, LABEL, LAST_PORT, PORT, askService, privateDir, serviceFiles, refreshService, writePrivate } from "../web/service";
@@ -28,6 +30,36 @@ const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const logFile = (home: string) => join(home, "Library", "Logs", "tapster", "service.log");
 const agentFile = (home: string) => join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
 const unitFile = (home: string) => join(home, ".config", "systemd", "user", UNIT);
+
+type Installation = Pick<ServiceIo, "home" | "platform" | "where">;
+
+// Inspect only the service definitions Tapster writes. Never run the configured command to probe it.
+function configuredCommand({ home, platform }: Installation): string | null {
+  if (platform === "linux") {
+    const unit = readSmall(unitFile(home));
+    return unit?.match(/^ExecStart="([^"\n]+)" setup --service$/m)?.[1]?.replaceAll("%%", "%") ?? null;
+  }
+  if (platform !== "darwin") return null;
+  const data = readRegular(agentFile(home));
+  if (!data) return null;
+  try {
+    const plist = parsePlist(data);
+    if (typeof plist !== "object" || !("ProgramArguments" in plist)) return null;
+    const args = plist.ProgramArguments;
+    return Array.isArray(args) && typeof args[0] === "string" && args[1] === "setup" && args[2] === "--service" ? args[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function serviceMismatch(io: Installation): TapsterError | null {
+  const expected = stableCommand(io.where);
+  if (!expected) return null;
+  const command = configuredCommand(io);
+  if (!command || command === expected) return null;
+  const manager = io.platform === "darwin" ? "LaunchAgent" : "systemd unit";
+  return new TapsterError(`the ${manager} starts a different copy of tapster`, "Run tapster service install to use this installation at login, then run tapster again.");
+}
 
 export function launchAgent(o: { home: string; command: string; path: string }): string {
   const s = (v: string) => `<string>${xml(v)}</string>`;
@@ -164,10 +196,24 @@ async function status(io: ServiceIo): Promise<void> {
   if (answer) io.say(`tapster ${answer.version} runs at http://127.0.0.1:${answer.port} (process ${answer.pid}).`);
   if (!installed) io.say("The tapster service is not installed. Install it with tapster service install.");
   else if (!answer) io.say("The tapster service is installed but does not answer. See tapster service logs.");
+  const mismatch = serviceMismatch(io);
+  if (mismatch) io.say(`Warning: ${mismatch.reason}. ${mismatch.fix}`);
+}
+
+export function refreshInstalledService(io: Pick<ServiceIo, "home" | "platform" | "where" | "ask" | "say">, force = false) {
+  return refreshService(serviceFiles(io.home).sock, TAPSTER.version, {
+    ask: io.ask,
+    pause: () => Bun.sleep(500),
+    beforeRestart(running) {
+      const mismatch = serviceMismatch(io);
+      if (mismatch) throw mismatch;
+      io.say(`Restarting the tapster service (running ${running.version}, CLI ${TAPSTER.version})…`);
+    },
+  }, force);
 }
 
 async function restart(io: ServiceIo): Promise<void> {
-  const next = await refreshService(serviceFiles(io.home).sock, TAPSTER.version, { ask: io.ask, pause: () => Bun.sleep(500) }, true);
+  const next = await refreshInstalledService(io, true);
   io.say(next ? `tapster ${next.version} now runs at http://127.0.0.1:${next.port}. Open it with tapster.` : "No running tapster service to restart. Install it with tapster service install.");
 }
 

@@ -72,9 +72,15 @@ export type Ask = "pair" | "status" | "stop" | "restart";
 const statusSchema = z.object({ version: z.string(), port: z.number().int().min(1024).max(65535), pid: z.number().int().positive() });
 export type ServiceStatus = z.infer<typeof statusSchema>;
 
+type RefreshIo = {
+  ask: typeof askService;
+  pause(): Promise<void>;
+  beforeRestart?(running: ServiceStatus): void;
+};
+
 // Only the owner can reach this socket. Ask the supervised process to leave before pairing with the installed version.
 // Older services know stop but not restart; they require a fresh pairing, which setup obtains after the restart.
-export async function refreshService(sock: string, version: string, io: { ask: typeof askService; pause(): Promise<void> } = { ask: askService, pause: () => Bun.sleep(500) }, force = false): Promise<ServiceStatus | null> {
+export async function refreshService(sock: string, version: string, io: RefreshIo, force = false): Promise<ServiceStatus | null> {
   const read = async () => {
     const answer = statusSchema.safeParse(await io.ask(sock, "status"));
     return answer.success ? answer.data : null;
@@ -84,13 +90,16 @@ export async function refreshService(sock: string, version: string, io: { ask: t
   const wanted = parseTag(`v${version}`);
   const current = parseTag(`v${first.version}`);
   if (!wanted || !current || (!force && compareSemver(current, wanted) >= 0)) return first;
+  io.beforeRestart?.(first);
   if (!(await io.ask(sock, "restart")) && !(await io.ask(sock, "stop"))) throw new TapsterError("the running tapster service could not restart", "Run tapster service restart, then open tapster setup again.");
   const until = Date.now() + 30_000;
   for (let i = 0; i < 60 && Date.now() < until; i++) {
     await io.pause();
     const next = await read();
     const actual = next && parseTag(`v${next.version}`);
-    if (next && actual && compareSemver(actual, wanted) >= 0 && next.pid !== first.pid) return next;
+    if (!next || !actual || next.pid === first.pid) continue;
+    if (compareSemver(actual, wanted) >= 0) return next;
+    throw new TapsterError(`the service restarted with tapster ${next.version} but the CLI needs ${version} or later`, "Run tapster service install from the installation you want to use, then run tapster again.");
   }
   throw new TapsterError(`tapster ${version}'s service did not come back`, "Run tapster service status. If it is stopped, run tapster service install, then open tapster setup again.");
 }

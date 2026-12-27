@@ -57,6 +57,15 @@ test("a service that never comes back yields an actionable error and never pairs
   expect(mock.calls).not.toContain("pair");
 });
 
+test("a replacement process running the old version ends the wait immediately", async () => {
+  const mock = io([old, old, null, { ...old, pid: 11 }]);
+  await expect(refreshService("sock", "2.1.0", mock)).rejects.toMatchObject({
+    reason: expect.stringMatching(/2\.0\.2.*2\.1\.0/),
+    fix: expect.stringContaining("tapster service install"),
+  });
+  expect(mock.calls).toEqual(["status", "restart", "status", "status", "status"]);
+});
+
 test("explicit restart waits for a different process even at the same version", async () => {
   const mock = io([fresh, fresh, { ...fresh, pid: 12 }]);
   expect((await refreshService("sock", "2.1.0", mock, true))?.pid).toBe(12);

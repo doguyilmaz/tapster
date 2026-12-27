@@ -174,3 +174,32 @@ test("restart with no running service gives an install instruction without insta
   expect(f.ran).toEqual([]);
   expect(existsSync(PLIST(f.home))).toBe(false);
 });
+
+test.each(["darwin", "linux"] as const)("a service pinned to a different installation on %s stays running", async (platform) => {
+  const calls: string[] = [];
+  const t = io({
+    platform,
+    ask: async (_, what) => {
+      calls.push(what);
+      return what === "status" ? { version: "1.5.0", port: 8277, pid: 42 } : null;
+    },
+  });
+  await service(["install"], t.value);
+  await service(["status"], t.value);
+  expect(t.said.join("\n")).not.toContain("Warning:");
+  calls.length = 0;
+  const file = platform === "darwin" ? PLIST(t.home) : UNIT(t.home);
+  const pinned = readFileSync(file, "utf8").replace("/opt/homebrew/bin/tapster", "/builds/old/tapster");
+  writeFileSync(file, pinned);
+  t.ran.length = 0;
+  t.said.length = 0;
+  await service(["status"], t.value);
+  expect(t.said.join("\n")).toContain("tapster service install");
+  await expect(service(["restart"], t.value)).rejects.toMatchObject({
+    reason: expect.stringContaining("different"),
+    fix: expect.stringContaining("tapster service install"),
+  });
+  expect(calls).toEqual(["status", "status"]);
+  expect(t.ran).toEqual([]);
+  expect(readFileSync(file, "utf8")).toBe(pinned);
+});

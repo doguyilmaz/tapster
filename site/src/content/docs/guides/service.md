@@ -88,6 +88,11 @@ You can also restart it yourself without reinstalling the service or changing it
 tapster service restart
 ```
 
+If `tapster service status` warns that the LaunchAgent or systemd unit starts a different copy, check
+`tapster --version` in the terminal. Run `tapster service install` with the copy you want to keep.
+This replaces the login command and may select a different port. Run `tapster` for a fresh link.
+Restarting alone reuses the existing command.
+
 ## Update the hub
 
 The hub publishes releases on GitHub using the version pinned in its workflow. Before the local update, the panel
