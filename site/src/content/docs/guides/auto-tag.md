@@ -24,12 +24,25 @@ Review, commit and push the generated files. Merge the project's hub entry and i
 The new `.github/workflows/tapster-auto.yml` checks the default branch daily at **03:23 UTC**, even when tapster is
 closed. GitHub may delay scheduled runs. You can also run **tapster auto** from GitHub Actions to check sooner.
 
-For a release after each push instead, use `tapster add --auto push`. The setup page offers the same choices under
+For a check on pushes to the default branch, use `tapster add --auto push`. The setup page offers the same choices under
 Projects → **Release settings** beside the project’s badges → **Release mode**. A local clone is required; add its folder in Projects if the button is disabled. Choosing automatic mode authorizes releases from the default branch
 without a separate approval for each version. Existing environment approval requirements are kept and still apply.
 
 The build workflow stays separate and starts from a version tag. Auto mode requires it to explicitly accept `v*`
 or `v[0-9]+.[0-9]+.[0-9]+` tags and refuses additional branch or path filters on that push trigger.
+
+### Skip documentation pushes
+
+In push mode, a new `tapster-auto.yml` uses `paths-ignore` for `docs/`, `doc/`, common files such as
+`README.md` and selected workflow files. A push that also changes code still runs. Refreshing push mode
+keeps the project's existing `paths` or `paths-ignore` list, including its order. Use only one of the two.
+
+If `site/` contains documentation, add `site/**` to `paths-ignore` and `site/` to `ignorePaths` in
+`.github/tapster-release.json`. The first skips the GitHub run. The second keeps site changes out of the
+version calculation on later pushes, daily checks and manual runs.
+
+GitHub applies the filter before tapster can read a `Release:` trailer. For a filtered push with a deliberate
+release request, run **tapster auto** manually or wait for the next matching push.
 
 ### How the version is chosen
 

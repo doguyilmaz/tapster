@@ -114,8 +114,9 @@ Review the generated changes and merge the hub entry before activation.
   a single tag producer. Keep the build workflow tag-triggered.
 - For manual releases only, review the GitHub tip and version in setup under Projects → Release before dispatch.
   Skip markers such as `[skip ci]` or `skip-checks: true` can prevent a tag from starting the build.
-- Documentation-only changes normally produce no automatic release. An explicit Release trailer can request one.
-  Use the project's CI path filters to control documentation builds.
+- Preserve existing `paths` or `paths-ignore` when refreshing push mode. Check the preview before applying it.
+  For a documentation site use `site/**` in the automatic workflow's `paths-ignore` and `site/` in the project's
+  `ignorePaths`. A filtered push needs a manual run to process a Release trailer immediately. Keep CI filters separate.
 - The hub picks up drafts on its schedule. The optional doorbell starts it right away.
 - A project's settings in the hub (its entry in `tapster.yml`) change from tapster setup: open the project under
   Projects and use Configuration. tapster proposes what the entry lacks and merges an edit only when it changes that

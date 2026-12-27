@@ -30,7 +30,10 @@ and apt and dnf repositories. When the hub refuses a draft it writes the reason 
 
 - A release starts only from a version tag such as `v1.2.3` (or from the project's own tagging workflow when it was
   added with `--auto-tag`). With `--auto`, a separate tapster-auto workflow chooses versions daily; `--auto push`
-  checks each push to the default branch. Without automatic tagging, merging or pushing alone publishes nothing.
+  checks matching pushes to the default branch. Without automatic tagging, merging or pushing alone publishes nothing.
+- Check `on.push.paths` or `paths-ignore` in `tapster-auto.yml` first when a push has no run. GitHub filters pushes
+  before Tapster reads trailers. A filtered `Release:` request waits for a matching push or manual run. Check
+  `ignorePaths` separately for version decisions on accumulated changes.
 - GitHub runs no push workflow for a commit whose message holds `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]`
   or `[actions skip]`. The same goes for a message that ends with the trailer `skip-checks: true`. A tag on such a
   commit may never start the release workflow. Never tag a commit whose message carries one of these markers.

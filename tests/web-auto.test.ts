@@ -27,12 +27,26 @@ beforeAll(async () => {
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 const options = { workflow: "release.yml", autoTag: false, dependabot: false, force: false };
 
+async function commitWorkflow() {
+  await run("git", ["-C", path, "add", AUTO_FILE]);
+  await run("git", ["-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "apply mode"]);
+  fake.get("octo/aims")!.head = (await run("git", ["-C", path, "rev-parse", "HEAD"])).stdout.trim();
+}
+
 test("automatic mode can be previewed in the browser without writing a workflow or changing keys", async () => {
   const res = await call("POST", "/api/projects/preview", { hub: HUB, path, options: { ...options, auto: "push" } });
   expect(res.status).toBe(200);
   const file = (res.data as unknown as DiffView).files.find((f) => f.path === AUTO_FILE)!;
   expect(autoMode(file.after)).toBe("push");
   expect(existsSync(join(path, AUTO_FILE))).toBe(false);
+  const custom = file.after!.replace(/^    paths-ignore:.*$/m, '    paths-ignore: ["site/**", "README.md", "docs/**"]');
+  await Bun.write(join(path, AUTO_FILE), custom);
+  await commitWorkflow();
+  const again = await call("POST", "/api/projects/preview", { hub: HUB, path, options: { ...options, auto: "push" } });
+  expect(again.status).toBe(200);
+  const preview = (again.data as unknown as DiffView).files.find((f) => f.path === AUTO_FILE);
+  expect(preview?.change).toBe("same");
+  expect(preview?.after).toBe(custom);
   expect(fake.get("octo/aims")!.keys).toHaveLength(1);
 });
 
@@ -44,9 +58,7 @@ test("the browser enables and disables automatic releases and detects the change
     const info = (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
     expect(info.auto).toBe(auto);
     expect(info.dirty).toContain(AUTO_FILE);
-    await run("git", ["-C", path, "add", AUTO_FILE]);
-    await run("git", ["-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "apply mode"]);
-    fake.get("octo/aims")!.head = (await run("git", ["-C", path, "rev-parse", "HEAD"])).stdout.trim();
+    await commitWorkflow();
   }
   expect(fake.get("octo/aims")!.keys).toHaveLength(1);
 });

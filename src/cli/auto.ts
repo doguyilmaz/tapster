@@ -1,4 +1,4 @@
-import { isMap, parseDocument } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import script from "../../dist/auto-release.js" with { type: "text" };
 import pins from "../../templates/pins.json";
 import { TapsterError } from "../errors";
@@ -15,14 +15,40 @@ export function autoMode(text: string | null): AutoMode | null {
   } catch { return null; }
 }
 
-export function autoWorkflow(mode: AutoMode, branch: string): string {
+// Skip common documentation pushes before GitHub allocates a runner. The planner
+// still checks the entire range since the last tag, including on manual runs.
+const DEFAULT_IGNORES = [
+  "docs/**", "doc/**", "README.md", "README.*.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md",
+  "LICENSE", "LICENSE.md", AUTO_FILE, ".github/workflows/ci.yml", ".github/workflows/docs.yml", ".github/workflows/site.yml",
+];
+
+function pushFilter(existing: string | null): string {
+  const doc = existing ? parseDocument(existing) : null;
+  const push = doc?.getIn(["on", "push"]);
+  const keys = ["paths", "paths-ignore"].filter((key) => isMap(push) && push.has(key));
+  const invalid = () => new TapsterError(`invalid push path filter in ${AUTO_FILE}`, "Use either paths or paths-ignore with a nonempty list of strings.");
+  if (doc?.errors.length || keys.length > 1) throw invalid();
+  const key = keys[0] ?? "paths-ignore";
+  let patterns = DEFAULT_IGNORES;
+  if (keys.length) {
+    const list = doc?.getIn(["on", "push", key]);
+    if (!isSeq(list) || !list.items.length) throw invalid();
+    patterns = list.items.map((item) => {
+      if (!isScalar(item) || typeof item.value !== "string" || !item.value.trim() || /[\r\n\0]/.test(item.value)) throw invalid();
+      return item.value;
+    });
+  }
+  return `    ${key}: [${patterns.map((p) => JSON.stringify(p)).join(", ")}]\n`;
+}
+
+export function autoWorkflow(mode: AutoMode, branch: string, existing: string | null = null): string {
   if (!branch || /[\r\n\0]/.test(branch) || branch.includes("${{")) throw new TapsterError("the default branch is missing or invalid", "Check the repository's default branch on GitHub.");
   if (mode === "off") return `${MARKER}\nname: tapster auto\non:\n  workflow_dispatch:\npermissions: {}\njobs:\n  disabled:\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo "Automatic releases are disabled."\n`;
   const run = (mode: "plan" | "tag") => `          node --input-type=module - ${mode} <<'TAPSTER_AUTO'\n${script.trimEnd().split("\n").map((line) => line ? `          ${line}` : "").join("\n")}\n          TAPSTER_AUTO`;
   return `${MARKER}
 name: tapster auto
 on:
-${mode === "daily" ? '  schedule:\n    - cron: "23 3 * * *"\n' : mode === "push" ? `  push:\n    branches: [${JSON.stringify(branch)}]\n` : ""}  workflow_dispatch:
+${mode === "daily" ? '  schedule:\n    - cron: "23 3 * * *"\n' : `  push:\n    branches: [${JSON.stringify(branch)}]\n${pushFilter(existing)}`}  workflow_dispatch:
     inputs:
       bump:
         description: Minimum version bump for this run

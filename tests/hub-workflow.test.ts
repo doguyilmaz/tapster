@@ -88,7 +88,21 @@ test("rendering runs tapster's code only, on ubuntu", () => {
   expect(readFileSync("src/action/render.ts", "utf8")).not.toMatch(/"brew"|runPath|\/bin\/brew/);
 });
 
-test("tapster's CI audits the casks the renderers produce, on every change and weekly", () => {
+test("documentation pushes skip the main builds and pull requests can only check the site", () => {
+  const workflow = (name: string) => parse(readFileSync(`.github/workflows/${name}.yml`, "utf8"));
+  const ci = workflow("ci");
+  const docs = workflow("docs");
+  const auto = workflow("tapster-auto");
+  for (const event of ["push", "pull_request"]) {
+    expect(ci.on[event]["paths-ignore"]).toEqual(expect.arrayContaining(["README.md", "docs/**", "site/src/**"]));
+    expect(docs.on[event].paths).toContain("site/**");
+  }
+  expect(auto.on.push["paths-ignore"]).toEqual(expect.arrayContaining(["site/**", "README.md", "docs/**"]));
+  expect(docs.jobs.deploy.if).toContain("github.event_name != 'pull_request'");
+  expect(docs.jobs.build.steps.find((s: Step) => s.uses?.startsWith("actions/upload-pages-artifact@")).if).toContain("github.event_name != 'pull_request'");
+});
+
+test("tapster's CI audits the casks the renderers produce on code changes and weekly", () => {
   const ci = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as { on: { schedule?: { cron: string }[] }; jobs: Record<string, { steps: { run?: string }[] }> };
   expect(ci.on.schedule?.length).toBe(1);
   expect(ci.jobs.macos!.steps.some((s) => s.run === "bun tests/brew/audit.ts")).toBe(true);

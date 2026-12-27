@@ -100,7 +100,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export function releaseMode(s: ProjectStatus): { label: string; detail: string } | null {
   if (s.unreadable) return null;
   if (s.release.auto === "daily") return { label: "Auto · daily", detail: "Checks the default branch daily at 03:23 UTC; no per-release approval unless the environment requires one." };
-  if (s.release.auto === "push") return { label: "Auto · push", detail: "Checks each push to the default branch and picks the next version." };
+  if (s.release.auto === "push") return { label: "Auto · push", detail: "Checks pushes to the default branch that match the workflow's path filters." };
   if (s.release.auto !== "off" && s.release.autoTag) return { label: "Tag key", detail: "A deploy key is configured. Tapster could not confirm who creates version tags." };
   return { label: "Manual", detail: "You choose when to create the next release tag." };
 }
@@ -170,7 +170,7 @@ export function canRelease(s: ProjectStatus): { ok: boolean; why: string | null 
   if (s.release.unavailable) return { ok: false, why: "Refresh to verify releases first." };
   if (s.paused) return { ok: false, why: "Publishing is paused." };
   if (s.release.draft) return { ok: false, why: `Finish draft ${s.release.draft.tag} first.` };
-  if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases check each push to the default branch. Run tapster auto on GitHub to check again." : "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." };
+  if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases follow the default branch's push filters. Run tapster auto on GitHub to check again." : "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." };
   if (!s.setup.ok) return { ok: false, why: `First the release workflow on ${s.defaultBranch} must be tapster's.` };
   if (!s.release.head) return { ok: false, why: `GitHub did not show the latest commit on ${s.defaultBranch}. Check again in a moment.` };
   if (s.release.atHead) return { ok: false, why: `Nothing new on ${s.defaultBranch} since ${s.release.atHead}.` };

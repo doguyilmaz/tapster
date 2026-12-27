@@ -3,6 +3,7 @@ name: tapster auto
 on:
   push:
     branches: ["main"]
+    paths-ignore: ["site/**", "docs/**", "doc/**", "README.md", "README.*.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "LICENSE", "LICENSE.md", ".github/workflows/tapster-auto.yml", ".github/workflows/ci.yml", ".github/workflows/docs.yml"]
   workflow_dispatch:
     inputs:
       bump:

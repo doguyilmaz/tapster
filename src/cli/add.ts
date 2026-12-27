@@ -504,9 +504,9 @@ export async function prepare(dir: string, repo: string, name: string, opts: Add
     if (opts.auto !== "off") checkAutoReleaseWorkflow(release);
     const existing = readSmall(join(dir, AUTO_FILE));
     if (existsSync(join(dir, AUTO_FILE)) && !autoMode(existing)) throw new TapsterError(`${AUTO_FILE} already exists and is not tapster's`, "Move it aside before enabling automatic releases.");
-    writes.set(AUTO_FILE, autoWorkflow(opts.auto, branch));
+    writes.set(AUTO_FILE, autoWorkflow(opts.auto, branch, existing));
     prepared.files.push(AUTO_FILE);
-    prepared.notes.push(opts.auto === "off" ? `- disabled automatic releases in ${AUTO_FILE}; commit and push this file to apply it. The existing tag key and rulesets are kept.` : `- wrote ${AUTO_FILE}; ${opts.auto === "daily" ? "checks daily at 03:23 UTC" : `checks every push to ${branch}`} and can also be run manually. Only code changes or explicit Release trailers produce a version.`);
+    prepared.notes.push(opts.auto === "off" ? `- disabled automatic releases in ${AUTO_FILE}; commit and push this file to apply it. The existing tag key and rulesets are kept.` : `- wrote ${AUTO_FILE}; ${opts.auto === "daily" ? "checks daily at 03:23 UTC" : `checks pushes to ${branch} that match the workflow's path filters`} and can also be run manually. Only code changes or explicit Release trailers produce a version.`);
   }
   for (const [rel, content] of writes) await write(rel, content);
   return prepared;
@@ -827,7 +827,7 @@ function askApp(gh: GitHub, hub: string): Fill {
 export async function releaseHint(gh: GitHub, repo: string): Promise<string> {
   const keys = await gh.json<{ title: string }[]>("GET", `/repos/${repo}/keys`).catch(() => []);
   const auto = autoMode(await readHubFile(gh, repo, AUTO_FILE, "HEAD").catch(() => null));
-  if (auto === "daily" || auto === "push") return `Automatic releases ${auto === "daily" ? "check daily at 03:23 UTC" : "check each push to the default branch"}. Run tapster auto on GitHub to check sooner.`;
+  if (auto === "daily" || auto === "push") return `Automatic releases ${auto === "daily" ? "check daily at 03:23 UTC" : "check pushes to the default branch subject to path filters"}. Run tapster auto on GitHub to check sooner.`;
   if (auto !== "off" && keys.some((k) => k.title === "tapster tags")) return "A tag key is configured. Check for a custom tagging workflow before enabling tapster auto.";
   const branch = (await gh.getRepo(repo)).default_branch;
   const tag = nextTag(highestTag(await repoTags(gh, repo)));

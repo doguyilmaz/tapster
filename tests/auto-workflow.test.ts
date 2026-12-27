@@ -36,7 +36,11 @@ test("generated workflows isolate the key, run on the default branch and pin eve
     expect(flow.jobs.plan.if).toContain("github.event.repository.default_branch");
     expect(flow.jobs.tag.if).toContain("github.event.repository.default_branch");
     expect(Object.keys(flow.on).sort()).toEqual([mode === "daily" ? "schedule" : "push", "workflow_dispatch"].sort());
-    if (mode === "push") expect(flow.on.push.branches).toEqual(["trunk"]);
+    if (mode === "push") {
+      expect(flow.on.push.branches).toEqual(["trunk"]);
+      expect(flow.on.push["paths-ignore"]).toEqual(expect.arrayContaining(["README.md", "docs/**", "doc/**", AUTO_FILE]));
+      expect(flow.on.push["paths-ignore"]).not.toContain("site/**");
+    }
     for (const job of Object.values(flow.jobs) as { steps: { uses?: string; run?: string }[] }[]) {
       for (const step of job.steps) if (step.uses) expect(step.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
       const code = job.steps.find((s) => s.run)!.run!;
@@ -72,6 +76,42 @@ async function project(name: string) {
   writeFileSync(join(dir, "bun.lock"), "{}");
   return dir;
 }
+
+test("refreshing push mode keeps project filters and still updates the branch and jobs", async () => {
+  const dir = await project("filters");
+  const opts = addOptions(["--auto", "push"]);
+  await prepare(dir, "o/tool", "tool", opts, true, undefined, "main");
+  const file = join(dir, AUTO_FILE);
+  const base = readFileSync(file, "utf8").replace(/^    paths-ignore:.*\n/m, "");
+  for (const filter of [
+    'paths-ignore: ["site/**", "README.md", "docs/**", ".github/workflows/tapster-auto.yml", ".github/workflows/ci.yml", ".github/workflows/site.yml"]',
+    'paths:\n      - "src/**"\n      - "!src/docs/**"',
+  ]) {
+    const custom = base.replace("  workflow_dispatch:", `    ${filter}\n  workflow_dispatch:`);
+    writeFileSync(file, custom.replace("name: tapster auto", "name: old"));
+    await prepare(dir, "o/tool", "tool", opts, true, undefined, "trunk");
+    const refreshed = readFileSync(file, "utf8");
+    expect(parse(refreshed).on.push).toEqual({ ...parse(custom).on.push, branches: ["trunk"] });
+    expect(parse(refreshed).name).toBe("tapster auto");
+    await prepare(dir, "o/tool", "tool", opts, true, undefined, "trunk");
+    expect(readFileSync(file, "utf8")).toBe(refreshed);
+  }
+  writeFileSync(file, base);
+  await prepare(dir, "o/tool", "tool", opts, true, undefined, "main");
+  expect(parse(readFileSync(file, "utf8")).on.push["paths-ignore"]).toContain("docs/**");
+});
+
+test("invalid push filters stop setup before it overwrites the workflow", async () => {
+  const dir = await project("bad-filters");
+  mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+  for (const filter of ["paths: [src/**]\n    paths-ignore: [docs/**]", "paths-ignore: [42]", "paths: []"]) {
+    const text = autoWorkflow("push", "main").replace(/^    paths-ignore:.*\n/m, "").replace("  workflow_dispatch:", `    ${filter}\n  workflow_dispatch:`);
+    writeFileSync(join(dir, AUTO_FILE), text);
+    await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto", "push"]), true, undefined, "main")).rejects.toThrow("filter");
+    expect(readFileSync(join(dir, AUTO_FILE), "utf8")).toBe(text);
+    expect(existsSync(join(dir, ".github/workflows/release.yml"))).toBe(false);
+  }
+});
 
 test("auto setup writes both workflows, a rerun preserves it and off disables it", async () => {
   const dir = await project("rerun");

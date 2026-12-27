@@ -1,7 +1,10 @@
 name: ci
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
+    paths-ignore: ["site/src/**", "docs/**", "doc/**", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md"]
   pull_request:
+    paths-ignore: ["site/src/**", "docs/**", "doc/**", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md"]
   schedule:
     - cron: "17 5 * * 1"
 permissions: {}
@@ -22,6 +25,7 @@ jobs:
       - name: dist/ matches the source
         run: bun run build:action && bun run build:auto && git diff --exit-code dist/
   site:
+    if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-24.04
     permissions: { contents: read }
     steps:

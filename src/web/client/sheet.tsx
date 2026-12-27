@@ -350,10 +350,10 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onOneGo, onLocalCommi
           }}>
             {!info.auto && <option value="keep">Keep the current release process</option>}
             <option value="daily">Automatic, once a day</option>
-            <option value="push">Automatic, after each push</option>
+            <option value="push">Automatic, on push</option>
             <option value="off">Manual</option>
           </select>
-          <p class="muted small">Daily checks at 03:23 UTC. Push checks each change on the default branch. Tapster picks the version from commits and project rules. GitHub environment approvals still apply. For a major release, choose major in Run workflow or add a Release: major trailer.</p>
+          <p class="muted small">Daily checks at 03:23 UTC. Push checks follow the path filters in tapster-auto.yml on the default branch. If GitHub skips a push, use Run workflow to check it now. Tapster picks the version from commits and project rules. GitHub environment approvals still apply. For a major release, choose major in Run workflow or add a Release: major trailer.</p>
         </div>
         {!automatic && auto !== "off" && (
           <Switch checked={autoTag} onChange={setAutoTag} title="Let the release workflow push tags">
