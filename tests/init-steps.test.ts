@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appleGate } from "../src/action/check";
+import { appleGate, sparkleGate } from "../src/action/check";
 import { macosCode } from "../src/config";
 import { cleanPath } from "../src/cli/paths";
 import { checkCertificate, checkP12, notaryArgs, notaryCheckError } from "../src/cli/apple";
@@ -194,4 +194,22 @@ test("a backup is confirmed by yes in any case", async () => {
   expect(confirmed("YES")).toBe(true);
   expect(confirmed("y")).toBe(false);
   expect(confirmed("")).toBe(false);
+});
+
+test("a draft stops before macOS work while the hub lacks its Sparkle key", () => {
+  const app = (name: string, key: string) => `  - { name: ${name}, repo: o/${name}, kind: app, app: A.app, bundle_id: com.o.${name}, assets: { darwin-arm64: "A-{version}.app.tar.gz" }, dmg: { name: "A-{version}.dmg" }, sparkle: { key: ${key}, public_key: "${"A".repeat(43)}=" } }\n`;
+  const { packages } = parseConfig(`version: 1\ntap: o/tap\npackages:\n${app("one", "one")}${app("two", "two")}${app("three", "on")}`, "o");
+  const flow = 'with: { mode: sparkle, template: 2 }\nenv: { SPARKLE_KEY_ONE: "${{ secrets.SPARKLE_KEY_ONE }}" }\n';
+  const all = [item("one"), item("two"), { ...item("three"), resume: true }];
+  const held = sparkleGate(all, packages, flow);
+  expect(held.items.map((i) => i.package)).toEqual(["one", "three"]);
+  expect(held.failed.map((f) => f.name)).toEqual(["two"]);
+  expect(held.failed[0]!.error.reason).toBe("the hub does not hold the Sparkle key two, so it cannot publish two");
+  expect(held.failed[0]!.error.fix).toContain("tapster init --sparkle two");
+  expect(held.warnings.map((w) => w.name)).toEqual(["three"]);
+  const quiet = sparkleGate([], packages, flow);
+  expect([quiet.failed.length, quiet.warnings.map((w) => w.name)]).toEqual([0, ["two", "three"]]);
+  const block = "with:\n  mode: sparkle\nenv:\n  SPARKLE_KEY_ONE: x\n  SPARKLE_KEY_TWO: x\n  SPARKLE_KEY_ON: x\n";
+  expect(sparkleGate(all, packages, block)).toEqual({ items: all, failed: [], warnings: [] });
+  expect(sparkleGate(all, packages, "")).toEqual({ items: all, failed: [], warnings: [] });
 });

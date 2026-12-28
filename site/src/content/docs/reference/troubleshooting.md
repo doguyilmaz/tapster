@@ -128,6 +128,7 @@ and run the project's release workflow again.
 | `a release for this tag is already published; delete the draft` | Delete the extra draft. |
 | `the app's version is ..., but the tag says ...` | Set `CFBundleShortVersionString` to the tag without the leading `v`. |
 | `CFBundleVersion` is invalid or conflicts with a previous build | Use the tag version or an increasing positive integer. Keep the build sequence that installed copies use. |
+| `the hub does not hold the Sparkle key ...` | The app's update feed cannot be signed. In a clone of the hub, run `tapster init --sparkle <label>` or store the key in tapster setup under **Optional extras**. The draft continues on the next run. |
 | `SUPublicEDKey ... is not the key pinned in tapster.yml` | The app and its entry name different Sparkle keys. Installed copies would reject the update. |
 
 ## Drafts that wait

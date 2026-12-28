@@ -121,3 +121,5 @@ export function decodeSparkleKey(text: string): SparkleKey {
     },
   };
 }
+
+export const sparkleSecret = (label: string) => `SPARKLE_KEY_${label.toUpperCase()}`;

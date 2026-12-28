@@ -4,6 +4,7 @@ import { type HubConfig, isApp, linuxUrl, macosCode, parseHub } from "../config"
 import { GitHubError, TapsterError } from "../errors";
 import { readHubFile } from "../hubcommit";
 import { protectionProblems } from "../rulesets";
+import { sparkleSecret } from "../sparkle-key";
 import { TAPSTER } from "../version";
 import { type GitHub, early, limited } from "../github";
 import { currentRepo, userGitHub } from "./gh";
@@ -50,7 +51,7 @@ export function otherWorkflowsCheck(files: Record<string, string>): Check {
 export function sparkleCheck(config: HubConfig, secrets: string[], workflow: string): Check {
   const name = "every Sparkle key is stored and passed to the sparkle step";
   const labels = sparkleLabels(config);
-  const unstored = labels.filter((l) => !secrets.includes(`SPARKLE_KEY_${l.toUpperCase()}`));
+  const unstored = labels.filter((l) => !secrets.includes(sparkleSecret(l)));
   if (unstored.length) return bad(name, unstored.map((l) => `Run tapster init --sparkle ${l}.`).join(" "));
   const unwired = labels.filter((l) => !workflow.includes(`SPARKLE_KEY_${l.toUpperCase()}: "\${{ secrets.SPARKLE_KEY_${l.toUpperCase()} }}"`));
   if (unwired.length) return bad(name, `The workflow does not pass ${unwired.map((l) => `SPARKLE_KEY_${l.toUpperCase()}`).join(", ")}. Run tapster init --workflow.`);

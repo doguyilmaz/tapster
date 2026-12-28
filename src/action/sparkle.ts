@@ -6,7 +6,7 @@ import { type AppPackage, imageApp, isApp, versionOf } from "../config";
 import { TapsterError } from "../errors";
 import { readSecret } from "../mask";
 import { failure, info } from "../report";
-import { type SparkleKey, decodeSparkleKey } from "../sparkle-key";
+import { type SparkleKey, decodeSparkleKey, sparkleSecret } from "../sparkle-key";
 import { loadManifest, saveManifest } from "../workdir";
 import type { Context } from "./context";
 import { feedItems, feedPaths } from "./package";
@@ -35,7 +35,7 @@ export function readSparkleKeys(): Map<string, SparkleKey> {
 
 function keyFor(keys: Map<string, SparkleKey>, label: string, publicKey: string): SparkleKey {
   const key = keys.get(label);
-  if (!key) throw new TapsterError(`SPARKLE_KEY_${label.toUpperCase()} is not set`, `Store it with tapster init --sparkle ${label}.`);
+  if (!key) throw new TapsterError(`${sparkleSecret(label)} is not set`, `Store it with tapster init --sparkle ${label}.`);
   if (key.publicKey !== publicKey) {
     throw new TapsterError(`the Sparkle key ${label} does not belong to this app; installed copies would reject the update`, "Check sparkle.public_key in tapster.yml and the stored secret.");
   }
