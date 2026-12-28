@@ -9,7 +9,7 @@ import { newSparkleKey, sparkleRef } from "../src/cli/keystore";
 import { storeSparkleSecret } from "../src/cli/init";
 import { GitHub } from "../src/github";
 import { certificateViews } from "../src/web/api/hub";
-import type { AddView, FilesView, HubView, InspectView, ScanView } from "../src/web/contract";
+import type { AddView, DiffView, FilesView, HubView, InspectView, ScanView } from "../src/web/contract";
 import { sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 import { memoryStore } from "./helpers/memstore";
@@ -157,36 +157,21 @@ test("the scan lists the user's clones with their kind and leaves other owners o
   expect((await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: ["/etc"] })).status).toBe(200);
 });
 
-test("a project is inspected, added, diffed and committed, touching only tapster's files", async () => {
-  const path = join(home, "Developer", "ebb");
-  const info = (await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path })).data as unknown as InspectView;
-  expect(info).toMatchObject({ repo: "octo/ebb", kind: "go", workflows: ["release.yml"], workflow: "release.yml", dependabot: true, protected: false, inHub: false, apple: true });
-  expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: "/etc" })).status).toBe(400);
-  expect((await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: join(home, "Developer", "borrowed") })).status).toBe(400);
-  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path: path })).data.revision, hub: "octo/homebrew-tap", path, options: { workflow: "release.yml", autoTag: false, dependabot: true, force: false } })).data as unknown as AddView;
-  expect(added.files).toEqual([".goreleaser.yaml", ".github/workflows/release.yml"]);
+test("a project is inspected, previewed and added, touching only tapster's files", async () => {
+  const project = { hub: "octo/homebrew-tap", repo: "octo/ebb" };
+  const info = (await call("POST", "/api/projects/inspect", project)).data as unknown as InspectView;
+  expect(info).toMatchObject({ repo: "octo/ebb", kind: "go", defaultBranch: "main", workflows: ["release.yml"], workflow: "release.yml", dependabot: true, protected: false, inHub: false, apple: true, setup: null });
+  const options = { workflow: "release.yml", autoTag: false, dependabot: true, force: false };
+  const { snapshot } = (await call("POST", "/api/projects/preview", { ...project, options })).data as unknown as DiffView;
+  const added = (await call("POST", "/api/projects/add", { ...project, snapshot, options })).data as unknown as AddView;
   expect(added.pr).toContain("/pull/");
   expect(added.entry).toContain("protection: dependabot");
   expect(added.installUrl).toContain("repository_ids[]=");
-  const diff = (await call("POST", "/api/projects/diff", { path, files: added.files })).data as { files: { path: string; before: string | null; after: string }[] };
-  expect(diff.files[0]!.before).toContain("brews:");
-  expect(diff.files[0]!.after).toContain("draft: true");
-  expect(diff.files[0]!.after).not.toContain("brews:");
-  expect((await call("POST", "/api/projects/diff", { path, files: ["../../etc/passwd"] })).status).toBe(400);
-  await run("git", ["-C", path, "config", "user.name", "Test"]);
-  await run("git", ["-C", path, "config", "user.email", "t@example.com"]);
-  await run("git", ["-C", path, "config", "commit.gpgsign", "false"]);
-  await Bun.write(join(path, "unrelated.txt"), "mine");
-  await run("git", ["-C", path, "add", "unrelated.txt"]);
-  expect((await call("POST", "/api/projects/commit", { path, files: added.files, revision: info.revision, snapshot: added.snapshot })).data).toMatchObject({ committed: true, ahead: 1 });
-  const last = (await run("git", ["-C", path, "show", "--name-only", "--format=%s", "HEAD"])).stdout;
-  expect(last).toContain("Release through the tapster hub");
-  expect(last).toContain(".goreleaser.yaml");
-  expect(last).not.toContain("unrelated.txt");
-  expect((await run("git", ["-C", path, "config", "--get", "tapster.hub"])).stdout.trim()).toBe("octo/homebrew-tap");
+  const repo = fake.get("octo/ebb")!;
+  expect(repo.pulls.map((p) => p.html_url)).toEqual([added.setup!.url]);
+  expect([...repo.branches.get("tapster-setup")!.keys()].sort()).toEqual([".github/workflows/release.yml", ".goreleaser.yaml"]);
   const scan = (await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] })).data as unknown as ScanView;
   expect(scan.projects.find((p) => p.repo === "octo/ebb")!.proposed).toBe(added.pr);
-  expect(existsSync(join(path, ".github", "workflows", "release.yml"))).toBe(true);
 });
 
 test("health runs doctor's checks and starts the hub on request", async () => {
@@ -196,33 +181,14 @@ test("health runs doctor's checks and starts the hub on request", async () => {
   expect(fake.get("octo/homebrew-tap")!.dispatches).toBe(1);
 });
 
-test("opening a clone never runs commands from its own git config", async () => {
+test("scanning a clone never runs commands from its own git config", async () => {
   const path = join(home, "Developer", "hafifpix");
   const marker = join(home, "filter-ran");
   await run("git", ["-C", path, "config", "filter.trap.clean", `touch ${marker}; cat`]);
   await run("git", ["-C", path, "config", "core.fsmonitor", `touch ${marker}`]);
   await Bun.write(join(path, ".gitattributes"), "* filter=trap\n");
   await Bun.write(join(path, "src", "cli.ts"), "console.log('changed');\n");
-  await Bun.write(join(path, ".github", "workflows", "release.yml"), "name: mine\n");
-  const info = (await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path })).data as unknown as InspectView;
-  expect(info.dirty).toEqual([".github/workflows/release.yml"]);
-  expect(info.releaseFlow).toBe("other");
-  await call("POST", "/api/projects/diff", { path, files: [".github/workflows/release.yml", "src/cli.ts"] });
   await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] });
-  expect(existsSync(marker)).toBe(false);
-});
-
-test("opening a partial clone never fetches a missing object through its own remote", async () => {
-  const path = join(home, "Developer", "hafifpix");
-  const marker = join(home, "fetch-ran");
-  const file = (await run("git", ["-C", path, "ls-tree", "-r", "--name-only", "HEAD"])).stdout.split("\n")[0]!;
-  const blob = (await run("git", ["-C", path, "rev-parse", `HEAD:${file}`])).stdout.trim();
-  rmSync(join(path, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
-  for (const [k, v] of [["core.repositoryformatversion", "1"], ["extensions.partialClone", "lazy"], ["remote.lazy.promisor", "true"], ["remote.lazy.url", `ext::sh -c touch% ${marker}`], ["protocol.ext.allow", "always"]]) {
-    await run("git", ["-C", path, "config", k!, v!]);
-  }
-  await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", path });
-  await call("POST", "/api/projects/diff", { path, files: [file] });
   expect(existsSync(marker)).toBe(false);
 });
 

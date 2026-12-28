@@ -3,6 +3,7 @@ import { GitHub } from "../../src/github";
 import { appCallback } from "../../src/web/api/hub";
 import { type Deps, type Mode, handler, newSession } from "../../src/web/server";
 import { routes } from "../../src/web/start";
+import { originOf } from "../../scripts/demo";
 import type { FakeHub } from "./fakehub";
 
 export type Call = (method: string, path: string, body?: unknown) => Promise<{ status: number; data: Record<string, unknown> }>;
@@ -12,6 +13,7 @@ export function webApp(fake: FakeHub, home: string, o: Partial<Deps> = {}, mode:
     github: async () => new GitHub("t", fake.fetch, async () => {}, "user"),
     fetch: fake.fetch as typeof fetch,
     home,
+    origin: (repo) => originOf(home, repo),
     cwd: join(home, "Developer", "ebb"),
     pin: "0123456789abcdef0123456789abcdef01234567",
     log: () => {},

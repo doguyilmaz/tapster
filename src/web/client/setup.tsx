@@ -4,7 +4,7 @@ import { post } from "./api";
 import { type Stop, type StopId, capFirst, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
 import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
-import { clonePaths, targetOf } from "./projects";
+import { targetOf } from "./projects";
 import { type SheetTarget, ProjectSheet } from "./sheet";
 import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
 import { SetupProjects } from "./directory";
@@ -530,20 +530,16 @@ function Projects({ h }: { h: HubView }) {
     void loadStatuses();
   }, [h.name]);
   const list = statuses.value?.hub === h.name ? statuses.value.list : null;
-  const local = clonePaths(clones.value?.hub === h.name ? clones.value.scan.projects : []);
   return (
     <div class="panel">
-      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="Open a project to review its release workflow, permissions and publishing status. Add another from a local clone." />
+      <Head title={h.packages.length || list?.length ? "Your projects" : "Add your first project"} lead="Open a project to review its release workflow, permissions and publishing status." />
       <Problem problem={statusError.value} />
       {list === null && h.packages.length > 0 && !statusError.value && (
         <p class="row muted" role="status">
           <Spinner /> Reading where your projects stand
         </p>
       )}
-      {list !== null && list.length > 0 && <div inert={!!statusError.value}><SetupProjects list={list} onOpen={(s, focus) => {
-        if (focus === "settings" && !local.has(s.repo.toLowerCase())) go(`/projects?add&package=${encodeURIComponent(s.name)}`);
-        else setOpen(targetOf(s, local, focus === "settings"));
-      }} /></div>}
+      {list !== null && list.length > 0 && <div inert={!!statusError.value}><SetupProjects list={list} onOpen={(s, focus) => setOpen(targetOf(s, focus === "settings"))} /></div>}
       {open && <ProjectSheet key={open.repo} target={open} hubName={h.name} onClose={() => setOpen(null)} />}
       {h.invalid.length > 0 && (
         <Note tone="warn" title="The hub leaves these entries out">

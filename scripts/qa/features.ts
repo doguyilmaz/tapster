@@ -9,7 +9,7 @@ import { useGhWrite } from "../../src/cli/gh";
 import { linuxRef } from "../../src/cli/linuxkey";
 import { GitHub } from "../../src/github";
 import { run } from "../../src/run";
-import { listAims, sampleHome } from "../demo";
+import { listAims, originOf, pushTo, sampleHome } from "../demo";
 import { FakeHub } from "../../tests/helpers/fakehub";
 import { FakeCloudflare, both } from "../../tests/helpers/fakecloudflare";
 import { memoryStore } from "../../tests/helpers/memstore";
@@ -49,23 +49,19 @@ const aims = fake.get("octo/aims")!;
 aims.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
 aims.keys.push({ title: "tapster tags", read_only: false });
 aims.env = { policies: ["main"], custom: true, vars: new Map(), secrets: new Set(["TAPSTER_TAG_KEY"]) };
-const local = join(home, "Developer", "aims");
-writeFileSync(join(local, AUTO_FILE), autoWorkflow("daily", "main"));
-const saveFixture = async () => {
-  await run("git", ["-C", local, "add", "--", AUTO_FILE, ".github/workflows/release.yml", ".goreleaser.yaml"]);
-  await run("git", ["-C", local, "-c", "user.name=Demo", "-c", "user.email=demo@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "Update release settings"]);
-  aims.head = (await run("git", ["-C", local, "rev-parse", "HEAD"])).stdout.trim();
-};
-await saveFixture();
+pushTo(fake, home, "octo/aims", { [AUTO_FILE]: autoWorkflow("daily", "main") });
 const linuxOnly = join(home, "Developer", "linuxonly");
 cpSync(join(home, "Developer", "ebb"), linuxOnly, { recursive: true });
 await run("git", ["-C", linuxOnly, "remote", "set-url", "origin", "git@github.com:octo/linuxonly.git"]);
 writeFileSync(join(linuxOnly, ".goreleaser.yaml"), "version: 2\nbuilds:\n  - binary: linuxonly\n    goos: [linux, windows]\n    goarch: [amd64]\n");
-fake.repo("linuxonly");
-// A listed repository without a local clone must remain visible and explain disabled settings.
+for (const name of ["linuxonly", "remoteonly"]) {
+  fake.repo(name);
+  cpSync(originOf(home, "octo/ebb"), originOf(home, `octo/${name}`), { recursive: true });
+  pushTo(fake, home, `octo/${name}`, { ".goreleaser.yaml": readFileSync(join(linuxOnly, ".goreleaser.yaml"), "utf8") });
+}
+// A listed repository without a local clone is read from GitHub like the others.
 const config = repo.files!.get("tapster.yml")!;
 repo.files!.set("tapster.yml", config + "  - name: remoteonly\n    repo: octo/remoteonly\n    binaries: [remoteonly]\n    assets: { linux-amd64: 'remoteonly_{version}_linux_amd64.tar.gz' }\n");
-fake.repo("remoteonly");
 const bellPem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 fake.bell = { id: 888, slug: "tapster-doorbell-octo-tap", pem: bellPem, installation: { id: 10, repos: [HUB] } };
 repo.env!.vars.set("TAPSTER_DOORBELL_APP_ID", "888");
@@ -97,7 +93,7 @@ try {
   await page.clickText(HUB, ".choice");
   await page.click('nav a[href="/projects"]');
   await page.clickText("remoteonly", ".project-item button");
-  assert(await page.eval("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Release settings') && b.disabled && b.title.includes('clone'))"), "no-clone explanation");
+  assert(await page.eval("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Release settings') && !b.disabled)"), "settings without a clone");
   await page.clickText("aims", ".project-item button");
   await has("Auto · daily"); await has("New commits");
   assert(await page.eval("!document.querySelector('.sheet') && location.search === '?package=aims'"));
@@ -105,14 +101,14 @@ try {
   const beforeReview = await page.eval<number>(reads);
   await page.click(".inspect");
   await page.waitFor("document.activeElement?.dataset.step === 'app'");
-  assert.equal(await page.eval(reads), beforeReview, "access review does not inspect the clone");
+  assert.equal(await page.eval(reads), beforeReview, "access review does not read the project");
   assert.equal(await page.eval("document.querySelectorAll('.sheet [data-step]').length"), 1);
   await page.click(".sheet .show-all");
   await page.waitFor("document.querySelector('.sheet [data-step=release]')");
   await close();
   check("project selection opens a read-only view and Review access focuses the App step");
   assert(await page.eval("Boolean(document.querySelector('.project-change-dot'))"), "new commits dot");
-  check("list shows Auto, new commits, dot and no-clone settings explanation");
+  check("list shows Auto, new commits, dot and settings without a clone");
   assert(await page.eval("document.querySelector('.appearance select').offsetHeight === document.querySelector('.appearance').offsetHeight"));
   await choose(".appearance select", "light");
   await page.waitFor("document.documentElement.dataset.theme === 'light'");
@@ -168,13 +164,10 @@ try {
   assert(await page.eval("document.activeElement?.matches('.select-project[aria-current]') && document.activeElement.textContent.includes('aims')"), "return to the same project in the list");
   await page.shot(join(out, "list-320.png"));
   await page.clickText("remoteonly", ".project-item button");
-  await page.clickText("Locate clone");
-  await page.waitFor("document.querySelector('#folder') && location.search === '?add&package=remoteonly'");
-  await has("No matching clone found");
-  assert(await page.eval("!document.querySelector('#ready')"));
-  await page.clickText("Close folders");
-  await page.waitFor("document.querySelector('#project-title')?.textContent === 'remoteonly'");
-  check("locating an existing package only offers the selected repository and returns to it");
+  await page.click('[aria-label="Release settings for octo/remoteonly"]');
+  await page.waitFor("document.querySelector('#auto-release')");
+  await close();
+  check("release settings open for a project without a local clone");
   await page.click(".full-project");
   await page.waitFor("document.querySelector('.sheet .config')");
   assert(await page.eval("!document.querySelector('.sheet .macos-signing, .sheet .certificate-assignment')"), "non-macOS projects have no certificate settings");
@@ -203,10 +196,13 @@ try {
     await page.click('[aria-label="Release settings for octo/aims"]');
     await page.waitFor("document.querySelector('#auto-release')");
     await choose("#auto-release", mode);
+    await page.clickText("Review the changes", ".sheet button");
     await page.clickText("Update the project", ".sheet button");
-    await page.waitFor("[...document.querySelectorAll('.sheet button')].some(b => b.textContent.includes('Commit '))");
-    assert.equal(autoMode(readFileSync(join(local, AUTO_FILE), "utf8")), mode);
-    await saveFixture();
+    await page.waitFor("[...document.querySelectorAll('.sheet button')].some(b => b.textContent.includes('Merge the release files'))");
+    assert.equal(autoMode(aims.branches.get("tapster-setup")!.get(AUTO_FILE)!), mode);
+    await page.clickText("Merge the release files", ".sheet button"); await confirm("Merge");
+    await page.waitFor("!document.querySelector('#release-files')");
+    assert.equal(autoMode(aims.files!.get(AUTO_FILE)!), mode);
     await close();
   }
   check("direct release settings save push, manual and daily modes");
@@ -317,11 +313,12 @@ try {
     assert(await page.eval("document.querySelector('.sheet').scrollWidth <= document.querySelector('.sheet').clientWidth"), `new project form overflow at ${width}`);
     await page.shot(join(out, `add-certificate-${width}.png`));
   }
+  await page.clickText("Review the changes", ".sheet button");
   await page.clickText(`Add to ${HUB}`, ".sheet button");
   await has("tapster prepared octo/hafifpix");
   const newEntry = repo.branches.get("tapster-add-hafifpix")!.get("tapster.yml")!;
   assert(newEntry.includes("certificate: newapp"));
-  assert(readFileSync(join(home, "Developer", "hafifpix", ".github", "workflows", "release.yml"), "utf8").includes("darwin-arm64"));
+  assert(fake.get("octo/hafifpix")!.branches.get("tapster-setup")!.get(".github/workflows/release.yml")!.includes("darwin-arm64"));
   await close();
   check("macOS projects show a concise signing summary, allow changes on demand and offer certificates during setup");
   await page.click('nav a[href="/setup"]');
@@ -371,6 +368,7 @@ try {
   assert(!logs.join("\n").includes(fake.pem) && !logs.join("\n").includes(bellPem));
   assert(!logs.join("\n").includes("fixture-password"));
   assert.deepEqual(page.errors, []);
+  assert.deepEqual(await Promise.all(["aims", "hafifpix"].map(async (name) => (await run("git", ["-C", join(home, "Developer", name), "status", "--porcelain"])).stdout)), ["", ""], "the clones stay as they were");
   writeFileSync(join(out, "report.json"), JSON.stringify({ passed: seen, consoleErrors: page.errors }, null, 2));
 } catch (error) {
   await page.shot(join(out, "failure.png")).catch(() => {});

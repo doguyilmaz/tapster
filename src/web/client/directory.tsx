@@ -74,7 +74,7 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
   const tracking = summary.group === "active" && summary.focus === "release";
   const published = summary.group === "current" && r.latest;
   const milestone = published && published.byHub ? 3 : tracking ? r.draft ? 2 : 1 : 0;
-  const settings = path ? `Release settings for ${title}` : "Add the project’s clone folder to edit release settings";
+  const settings = `Release settings for ${title}`;
   return (
     <article class="project-detail" aria-labelledby="project-title">
       <button type="button" class="all-projects" onClick={backToList}><Icon name="back" /> All projects</button>
@@ -86,7 +86,7 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
             <span>{KIND[s.kind] ?? s.kind}</span>
           </div>
         </div>
-        <button class="btn secondary small edit-release" type="button" disabled={!path} title={settings} aria-label={`Release settings for ${title}`} onClick={() => onOpen(s, "settings")}>
+        <button class="btn secondary small edit-release" type="button" title={settings} aria-label={`Release settings for ${title}`} onClick={() => onOpen(s, "settings")}>
           <Icon name="sliders" /><span>Release settings</span>
         </button>
       </div>
@@ -134,9 +134,7 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
               {mode && <Entry icon="clock" label="Tagging"><span title={mode.detail}>{mode.label}</span>
                 {r.auto === "daily" && <span class="muted">03:23 UTC</span>}
               </Entry>}
-              <Entry icon="folder" label="Local clone">
-                {path ? <span class="mono">{tilde(path)}</span> : <button type="button" class="text-link" onClick={() => go(`/projects?add&package=${encodeURIComponent(s.name)}`)}>Locate clone <Icon name="right" /></button>}
-              </Entry>
+              {path && <Entry icon="folder" label="Local clone"><span class="mono">{tilde(path)}</span></Entry>}
               {updates.filter((u) => u.id === "config").map((u) => <Entry key={u.id} icon="pr" label="Hub configuration">
                 <button class="text-link" type="button" onClick={() => onOpen(s, "config")}>{u.label} <Icon name="right" /></button>
               </Entry>)}

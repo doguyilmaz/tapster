@@ -405,17 +405,17 @@ test("following a release shows its run, then the draft with the hub's note, the
   expect((await call("GET", `/api/projects/follow?hub=${HUB}&repo=octo/aims&tag=nope`)).status).toBe(400);
 });
 
-test("adding a clone that already has tapster's files changes nothing and its diff says so", async () => {
-  const path = join(home, "Developer", "aims");
-  const info = (await call("POST", "/api/projects/inspect", { hub: HUB, path })).data as unknown as InspectView;
-  expect(info).toMatchObject({ inHub: true, ready: true, dirty: [], ahead: 0 });
-  const added = (await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: path })).data.revision, hub: HUB, path, options: { workflow: "release.yml", autoTag: false, dependabot: false, force: false } })).data as unknown as AddView;
-  expect(added.files).toEqual([]);
-  expect(added.lines.join("\n")).toContain("octo/homebrew-tap already has the entry for aims");
-  const diff = (await call("POST", "/api/projects/diff", { path, files: [".goreleaser.yaml", ".github/workflows/release.yml"] })).data as unknown as DiffView;
+test("adding a project that already has tapster's files opens no pull request", async () => {
+  const project = { hub: HUB, repo: "octo/aims" };
+  expect((await call("POST", "/api/projects/inspect", project)).data).toMatchObject({ inHub: true, ready: true, setup: null });
+  const options = { workflow: "release.yml", autoTag: false, dependabot: false, force: false };
+  const diff = (await call("POST", "/api/projects/preview", { ...project, options })).data as unknown as DiffView;
   expect(diff.files.map((f) => f.change)).toEqual(["same", "same"]);
-  const ebb = (await call("POST", "/api/projects/inspect", { hub: HUB, path: join(home, "Developer", "ebb") })).data as unknown as InspectView;
-  expect(ebb.ready).toBe(false);
+  const added = (await call("POST", "/api/projects/add", { ...project, snapshot: diff.snapshot, options })).data as unknown as AddView;
+  expect(added.setup).toBeNull();
+  expect(fake.get("octo/aims")!.pulls).toEqual([]);
+  expect(added.lines.join("\n")).toContain("octo/homebrew-tap already has the entry for aims");
+  expect((await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/ebb" })).data.ready).toBe(false);
 });
 
 test("the status reads the hub's tapster.yml once, lists its pull requests once and keeps at most 8 GitHub calls in flight", async () => {

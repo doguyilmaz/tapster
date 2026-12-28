@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { addOptions, addProject, bunWorkflow } from "../src/cli/add";
@@ -10,7 +10,7 @@ import { parseHub } from "../src/config";
 import { GitHub } from "../src/github";
 import { entryText, entryWithCertificate, withEntryText } from "../src/hubentry";
 import { run } from "../src/run";
-import { sampleHome } from "../scripts/demo";
+import { originOf, pushTo, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 import { type Call, webApp } from "./helpers/web";
 
@@ -92,39 +92,30 @@ test("certificate edits keep unrelated entry values, including flow lists and li
 });
 
 test("inspection offers Apple signing for macOS Go targets, including later builds and implicit defaults", async () => {
-  const path = join(home, "Developer", "ebb");
-  const file = join(path, ".goreleaser.yaml");
-  const original = readFileSync(file, "utf8");
-  try {
-    for (const [config, macos] of [
-      ["builds: [{ goos: [linux, windows] }]", false],
-      ["builds: [{ goos: [linux] }, { goos: [darwin] }]", true],
-      ["builds: [{ binary: ebb }]", true],
-      ["builds: [{ goos: ['{{ .Env.GOOS }}'] }]", null],
-      ["builds: [", null],
-    ] as const) {
-      writeFileSync(file, config);
-      const result = await call("POST", "/api/projects/inspect", { hub: HUB, path });
-      expect(result.status).toBe(200);
-      expect(result.data.macos).toBe(macos);
-    }
-  } finally { writeFileSync(file, original); }
+  const file = ".goreleaser.yaml";
+  const original = readFileSync(join(originOf(home, "octo/ebb"), file), "utf8");
+  for (const [config, macos] of [
+    ["builds: [{ goos: [linux, windows] }]", false],
+    ["builds: [{ goos: [linux] }, { goos: [darwin] }]", true],
+    ["builds: [{ binary: ebb }]", true],
+    ["builds: [{ goos: ['{{ .Env.GOOS }}'] }]", null],
+    ["builds: [", null],
+  ] as const) {
+    pushTo(fake, home, "octo/ebb", { [file]: config });
+    const result = await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/ebb" });
+    expect(result.status).toBe(200);
+    expect(result.data.macos).toBe(macos);
+  }
+  pushTo(fake, home, "octo/ebb", { [file]: original });
 });
 
 test("inspection distinguishes a new Bun CLI, a macOS build and an explicit Linux/Windows-only workflow", async () => {
-  const path = join(home, "Developer", "hafifpix");
-  const file = join(path, ".github", "workflows", "release.yml");
-  expect(existsSync(file)).toBe(false);
-  expect((await call("POST", "/api/projects/inspect", { hub: HUB, path })).data.macos).toBe(true);
-  mkdirSync(join(file, ".."), { recursive: true });
-  try {
-    for (const macos of [true, false]) {
-      writeFileSync(file, bunWorkflow("hafifpix", "src/cli.ts", pins, macos));
-      const result = await call("POST", "/api/projects/inspect", { hub: HUB, path });
-      expect(result.status).toBe(200);
-      expect(result.data.macos).toBe(macos);
-    }
-  } finally { rmSync(file, { force: true }); }
+  const macos = async () => (await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/hafifpix" })).data.macos;
+  expect(await macos()).toBe(true);
+  for (const mac of [true, false]) {
+    pushTo(fake, home, "octo/hafifpix", { ".github/workflows/release.yml": bunWorkflow("hafifpix", "src/cli.ts", pins, mac) });
+    expect(await macos()).toBe(mac);
+  }
 });
 
 test("a new project can use a labeled certificate without requiring the hub's default credentials", async () => {
@@ -142,26 +133,23 @@ test("a new project can use a labeled certificate without requiring the hub's de
 });
 
 test("an existing Mac app with its own certificate can switch to Auto without hub default credentials", async () => {
-  const dir = join(home, "Developer", "pix");
-  mkdirSync(dir, { recursive: true });
   const publicKey = Buffer.alloc(32, 1).toString("base64");
-  writeFileSync(join(dir, "project.yml"), `name: Pix\ntargets:\n  Pix:\n    type: application\n    info:\n      properties:\n        CFBundleIdentifier: com.octo.Pix\n        SUFeedURL: https://github.com/octo/pix/releases/latest/download/appcast.xml\n        SUPublicEDKey: ${publicKey}\n`);
-  await run("git", ["-C", dir, "init", "-q", "-b", "main"]);
-  await run("git", ["-C", dir, "remote", "add", "origin", "git@github.com:octo/pix.git"]);
-  await run("git", ["-C", dir, "add", "project.yml"]);
-  await run("git", ["-C", dir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "start"]);
-  fake.repo("pix", { files: new Map(), head: (await run("git", ["-C", dir, "rev-parse", "HEAD"])).stdout.trim() });
+  await run("git", ["init", "-q", "-b", "main", originOf(home, "octo/pix")]);
+  fake.repo("pix");
+  pushTo(fake, home, "octo/pix", { "project.yml": `name: Pix\ntargets:\n  Pix:\n    type: application\n    info:\n      properties:\n        CFBundleIdentifier: com.octo.Pix\n        SUFeedURL: https://github.com/octo/pix/releases/latest/download/appcast.xml\n        SUPublicEDKey: ${publicKey}\n` });
   const config = repo.files!.get("tapster.yml")! + `  - name: pix\n    repo: octo/pix\n    kind: app\n    app: Pix.app\n    bundle_id: com.octo.Pix\n    certificate: client\n    assets: { darwin-arm64: 'Pix-{version}.app.tar.gz' }\n    dmg: { name: 'Pix-{version}.dmg' }\n    sparkle: { key: pix, public_key: '${publicKey}' }\n`;
   expect(parseHub(config, "octo").invalid).toEqual([]);
   repo.files!.set("tapster.yml", config);
   fake.track(HUB);
-  const inspected = await call("POST", "/api/projects/inspect", { hub: HUB, path: dir });
+  const inspected = await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/pix" });
   expect(inspected.status).toBe(200);
   expect(inspected.data.apple).toBe(true);
   expect(inspected.data.macos).toBe(true);
-  const added = await call("POST", "/api/projects/add", { revision: (await call("POST", "/api/projects/inspect", { hub: HUB, path: dir })).data.revision, hub: HUB, path: dir, options: { workflow: "release.yml", autoTag: true, auto: "daily", dependabot: false, force: false } });
+  const project = { hub: HUB, repo: "octo/pix", options: { workflow: "release.yml", autoTag: true, auto: "daily", dependabot: false, force: false } };
+  const { snapshot } = (await call("POST", "/api/projects/preview", project)).data;
+  const added = await call("POST", "/api/projects/add", { ...project, snapshot });
   expect(added.status).toBe(200);
-  expect(autoMode(readFileSync(join(dir, AUTO_FILE), "utf8"))).toBe("daily");
+  expect(autoMode(fake.get("octo/pix")!.branches.get("tapster-setup")!.get(AUTO_FILE)!)).toBe("daily");
   expect(repo.files!.get("tapster.yml")).toBe(config);
   expect(repo.env!.vars.has("TAPSTER_TEAM_ID")).toBe(false);
 });

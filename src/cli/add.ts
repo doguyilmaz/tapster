@@ -632,9 +632,9 @@ async function committedFile(dir: string, rel: string): Promise<Buffer | null> {
   return blob?.code === 0 ? blob.bytes : null;
 }
 
-function localSources(gh: GitHub, dir: string, repo: string, prepared: Prepared, apple: boolean, opts: AddOptions): EntrySources {
+function localSources(gh: GitHub, dir: string, repo: string, prepared: Prepared, writes: Map<string, string>, apple: boolean, opts: AddOptions): EntrySources {
   const flow = prepared.flow ?? `.github/workflows/${prepared.kind === "go" ? opts.workflow : "release.yml"}`;
-  const text = readSmall(join(dir, flow));
+  const text = writes.get(flow) ?? readSmall(join(dir, flow));
   const appDir = prepared.appDir ?? dir;
   return {
     kind: prepared.kind,
@@ -689,9 +689,16 @@ async function sparkleGap(gh: GitHub, hub: string, name: string, proposed: strin
   return { label: s.key, publicKey: /^[A-Za-z0-9+/]{43}=$/.test(s.public_key ?? "") ? s.public_key! : null };
 }
 
+// How the prepared files reach the project: into the clone in dir unless the caller has another way.
+type Save = (writes: Map<string, string>) => Promise<void>;
+
+async function saveInside(dir: string, writes: Map<string, string>): Promise<void> {
+  for (const [path, text] of writes) await writeInside(dir, path, text);
+}
+
 export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"]; sparkle: SparkleGap | null };
 
-export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, revision?: string): Promise<Added> {
+export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, save: Save = (writes) => saveInside(dir, writes)): Promise<Added> {
   const { slug } = facts;
   const entries = await hubEntries(gh, hub);
   const { name, existing, sibling } = addTarget(dir, repo, entries);
@@ -706,13 +713,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
   const project = await gh.getRepo(repo);
   const writes = new Map<string, string>();
   const prepared = await prepare(dir, repo, name, opts, apple, async (path, text) => { writes.set(path, text); }, project.default_branch, sibling, existing ? asFound : fill);
-  if (revision) {
-    if (await currentRepo(dir) !== repo) throw new TapsterError("The clone changed", "Inspect the project again.");
-    await checkRevision(gh, dir, repo, revision);
-    const changed = await changedPaths(dir, [...writes.keys()]);
-    if (changed.length) throw new TapsterError("The project files changed", "Review the clone again.");
-  }
-  for (const [path, text] of writes) await writeInside(dir, path, text);
+  await save(writes);
   for (const n of prepared.notes) say(n);
   if (opts.autoTag) say(await setupAutoTag(gh, repo, project.default_branch));
   say(await protectProject(gh, repo, opts.autoTag, branchPolicy));
@@ -721,7 +722,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
     say("  To keep it, run tapster add --allow-dependabot. Branches named dependabot/... then stay open to anything with write access, the hub's App included, so a stolen App key could run your workflows on its own code there.");
   }
   let { entry, reason } = prepared;
-  const sources = localSources(gh, dir, repo, prepared, apple, opts);
+  const sources = localSources(gh, dir, repo, prepared, writes, apple, opts);
   if (existing) {
     entry = null;
     if (existing.pr) say(`- the hub entry for ${existing.name} waits in ${existing.pr}; merge it to start publishing`);
@@ -800,7 +801,13 @@ export async function add(args: string[]): Promise<void> {
   const dirty = await changedPaths(dir, [`.github/workflows/${opts.workflow}`, AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml", PROJECT_FILE]);
   if (dirty.length) throw new TapsterError(`Local changes in ${dirty.join(", ")}`, "Commit or stash them before running tapster add.");
   await remember();
-  const added = await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, live.revision);
+  const added = await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, async (writes) => {
+    if (await currentRepo(dir) !== repo) throw new TapsterError("The clone changed", "Run tapster add again.");
+    await checkRevision(gh, dir, repo, live.revision);
+    const changed = await changedPaths(dir, [...writes.keys()]);
+    if (changed.length) throw new TapsterError("The project files changed", "Review the clone, then run tapster add again.");
+    await saveInside(dir, writes);
+  });
   if (added.sparkle && process.stdin.isTTY) await offerSparkleKey(gh, hub, added.sparkle);
   const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup, under Projects.");
   console.log(`\nReview the changes with git diff, then commit and push them.\n${hint}`);

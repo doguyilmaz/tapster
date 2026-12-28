@@ -21,7 +21,7 @@ export type FakeRepo = {
   actions: { allowed_actions: string; sha_pinning_required: boolean; selected: { github_owned_allowed: boolean; verified_allowed: boolean; patterns_allowed: string[] } | null };
   workflowPerm: string;
   releases: Release[];
-  pulls: { number: number; head: string; html_url: string; title: string; state?: "open" | "closed"; merged?: string; fork?: string; base?: string }[];
+  pulls: { number: number; head: string; html_url: string; title: string; state?: "open" | "closed"; merged?: string; fork?: string; base?: string; sha?: string }[];
   issues: { number: number; title: string; body: string; html_url: string; updated_at: string; user: { login: string } }[];
   keys: { title: string; read_only: boolean }[];
   repoVars: Map<string, string>;
@@ -109,8 +109,12 @@ export class FakeHub {
     r.history = { activity: [{ actor: this.login, after: r.head, type: "push" }], commits: [{ sha: r.head, files: new Map(r.files ?? []), message: "Start" }] };
   }
 
+  // Writes a merged pull request into the real repository behind the fake one and answers with its new commit.
+  land: ((full: string, files: Map<string, string>, message: string) => string | null) | null = null;
+  private readonly tips = new Map<string, string>();
+
   branchHead(full: string, branch: string): string {
-    return sha(`${full}${branch}${JSON.stringify([...(this.get(full)!.branches.get(branch) ?? [])])}`);
+    return this.tips.get(`${full.toLowerCase()} ${branch}`) ?? sha(`${full}${branch}${JSON.stringify([...(this.get(full)!.branches.get(branch) ?? [])])}`);
   }
 
   private readonly trees = new Map<string, Map<string, string>>();
@@ -166,7 +170,7 @@ export class FakeHub {
       title: p.title,
       state: p.state ?? "open",
       merged: Boolean(p.merged),
-      head: { ref: p.head, sha: this.branchHead(full, p.head), repo: { full_name: p.fork ?? full } },
+      head: { ref: p.head, sha: p.sha ?? this.branchHead(full, p.head), repo: { full_name: p.fork ?? full } },
       base: { ref: p.base ?? "main", sha: r.head },
     };
   }
@@ -184,7 +188,8 @@ export class FakeHub {
       if (head.has(f)) r.files.set(f, head.get(f)!);
       else r.files.delete(f);
     }
-    r.head = sha(`${r.head}merge${pr.number}`);
+    pr.sha = this.branchHead(full, pr.head);
+    r.head = this.land?.(full, new Map(files.filter((f) => head.has(f)).map((f) => [f, head.get(f)!])), pr.title) ?? sha(`${r.head}merge${pr.number}`);
     this.wrote(r, "pr_merge", pr.title);
     Object.assign(pr, { state: "closed", merged: String(body.merge_method ?? "merge") });
     return json({ sha: r.head, merged: true, message: "Pull Request successfully merged" });
@@ -322,6 +327,7 @@ export class FakeHub {
     if (dropRef) {
       const branch = decodeURIComponent(dropRef[1]!);
       if (!r.branches.delete(branch)) return json({ message: "Reference does not exist" }, 422);
+      this.tips.delete(`${full.toLowerCase()} ${branch}`);
       r.bases.delete(branch);
       return json({}, 204);
     }
@@ -381,6 +387,14 @@ export class FakeHub {
       for (const p of r.pulls) if ((p.state ?? "open") === "open" && made?.parents.includes(this.branchHead(full, p.head))) Object.assign(p, { state: "closed", merged: "merge" });
       return json({});
     }
+    const moved = method === "PATCH" ? /^\/git\/refs\/heads\/(.+)$/.exec(rest) : null;
+    if (moved) {
+      if (!r.branches.has(moved[1]!) || body.force !== true) return json({ message: "Reference does not exist" }, 422);
+      r.branches.set(moved[1]!, this.filesAt(r, full, String(body.sha)));
+      r.bases.set(moved[1]!, new Map(r.files ?? []));
+      this.tips.set(`${full.toLowerCase()} ${moved[1]}`, String(body.sha));
+      return json({ object: { sha: body.sha } });
+    }
     if (rest === "/git/refs" && method === "POST") {
       const ref = String(body.ref);
       if (ref.startsWith("refs/tags/")) {
@@ -392,8 +406,9 @@ export class FakeHub {
       }
       const branch = ref.slice("refs/heads/".length);
       if (r.branches.has(branch)) return json({ message: "Reference already exists" }, 422);
-      r.branches.set(branch, new Map(r.files ?? []));
+      r.branches.set(branch, this.filesAt(r, full, String(body.sha)));
       r.bases.set(branch, new Map(r.files ?? []));
+      if (this.commits.has(String(body.sha))) this.tips.set(`${full.toLowerCase()} ${branch}`, String(body.sha));
       return json({ ref, object: { sha: body.sha } }, 201);
     }
     if (rest === "/activity") {
@@ -418,6 +433,7 @@ export class FakeHub {
       const path = decodeURIComponent(content[1]!);
       if (method === "PUT") {
         if (body.branch && body.branch !== "main") {
+          this.tips.delete(`${full.toLowerCase()} ${body.branch}`);
           r.branches.get(String(body.branch))?.set(path, Buffer.from(String(body.content), "base64").toString("utf8"));
           return json({ commit: { sha: this.branchHead(full, String(body.branch)) } }, 201);
         }
@@ -496,13 +512,13 @@ export class FakeHub {
       r.pulls.push(pr);
       return json(pr, 201);
     }
-    if (rest === "/pulls") return json(r.pulls.filter((x) => (q.get("state") !== "open" || (x.state ?? "open") === "open") && (!q.get("head") || q.get("head")!.toLowerCase() === `${(x.fork ?? full).split("/")[0]}:${x.head}`.toLowerCase())).map((x) => this.pullView(r, full, x)));
+    if (rest === "/pulls") return json(r.pulls.filter((x) => (!q.get("state") || q.get("state") === "all" || (x.state ?? "open") === q.get("state")) && (!q.get("head") || q.get("head")!.toLowerCase() === `${(x.fork ?? full).split("/")[0]}:${x.head}`.toLowerCase())).map((x) => this.pullView(r, full, x)));
     const pull = /^\/pulls\/(\d+)(\/files|\/merge)?$/.exec(rest);
     if (pull) {
       const pr = r.pulls.find((x) => x.number === Number(pull[1]));
       if (!pr) return json({ message: "Not Found" }, 404);
       if (pull[2] === "/merge" && method === "PUT") return this.merge(r, full, pr, body);
-      if (!pull[2] && method === "PATCH" && body.state === "closed") pr.state = "closed";
+      if (!pull[2] && method === "PATCH" && body.state === "closed") Object.assign(pr, { state: "closed", sha: this.branchHead(full, pr.head) });
       return json(pull[2] === "/files" ? this.changedIn(r, pr.head) : this.pullView(r, full, pr));
     }
     if (rest === "/issues") return json(r.issues);

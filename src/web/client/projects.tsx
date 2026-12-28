@@ -30,12 +30,7 @@ function Row({ p, onOpen }: { p: LocalProject; onOpen: (p: LocalProject) => void
   );
 }
 
-export const clonePaths = (list: LocalProject[]) => new Map(list.map((p) => [p.repo.toLowerCase(), p]));
-
-export function targetOf(s: ProjectStatus, local: Map<string, LocalProject>, settings = false): SheetTarget {
-  const c = local.get(s.repo.toLowerCase());
-  return { repo: s.repo, name: s.name, path: c?.path ?? null, others: c?.others ?? [], details: c?.details, listed: true, settings };
-}
+export const targetOf = (s: ProjectStatus, settings = false): SheetTarget => ({ repo: s.repo, name: s.name, listed: true, settings });
 
 export function Projects() {
   const h = hub.value;
@@ -96,34 +91,30 @@ export function Projects() {
   const showAdd = adding || listed?.length === 0;
   const showDirectory = !showAdd && (listed !== null || !statusError.value);
   const projects = scan?.projects ?? [];
-  const local = clonePaths(projects);
-  const target = adding ? listed?.find((s) => s.name === selectedPackage.value) : null;
-  const found = target && local.get(target.repo.toLowerCase());
-  const closeFolders = () => go(target ? `/projects?package=${encodeURIComponent(target.name)}` : "/projects", true);
   const known = new Set((listed ?? []).map((s) => s.repo.toLowerCase()));
   // A clone with an app the hub does not list yet stays offered, though its repository is in the hub.
   const inHub = (p: LocalProject) => !p.adds && (known.has(p.repo.toLowerCase()) || p.inHub || p.proposed !== null);
   const ready = projects.filter((p) => p.kind && !inHub(p));
   const other = projects.filter((p) => !p.kind && !inHub(p));
-  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), path: p.path, others: p.others, details: p.details, listed: inHub(p) });
+  const openLocal = (p: LocalProject) => setOpen({ repo: p.repo, ...(p.adds ? { name: p.adds } : {}), listed: inHub(p) });
   return (
     <div class={showAdd ? "stack workspace add" : showDirectory ? "project-page" : "stack workspace"}>
       {!showDirectory && <div class="spread">
         <div class="stack tight">
-          <h1 class="title">{target ? `Locate ${target.name}` : showAdd ? listed?.length === 0 ? "Add your first project" : "Add project" : "Projects"}</h1>
-          <p class="muted" role="status">{target ? `Choose the folder containing ${target.repo} to edit its release settings.` : showAdd ? "Choose a local clone to connect to this hub." : statusError.value ? "Could not refresh projects" : "Checking GitHub…"}</p>
+          <h1 class="title">{showAdd ? listed?.length === 0 ? "Add your first project" : "Add project" : "Projects"}</h1>
+          <p class="muted" role="status">{showAdd ? "Choose a project to connect to this hub. tapster reads it from GitHub." : statusError.value ? "Could not refresh projects" : "Checking GitHub…"}</p>
         </div>
         <div class="row actions">
           <button type="button" class="btn secondary" onClick={() => void run()} disabled={scanning}>
             <Icon name="refresh" spin={scanning} />Refresh
           </button>
-          {!!listed?.length && <button type="button" class="btn secondary" onClick={closeFolders}>
+          {!!listed?.length && <button type="button" class="btn secondary" onClick={() => go("/projects", true)}>
             <Icon name="x" />Close folders
           </button>}
         </div>
       </div>}
       {showAdd && <div class="folder-find">
-        <label for="folder">{target ? "Local folder" : "Scan another folder"}</label>
+        <label for="folder">Scan another folder</label>
         <form class="row folders" onSubmit={addFolder}>
           <input id="folder" class="input mono" placeholder="Full folder path" value={folder} onInput={(e) => setFolder((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" />
           {session.value?.platform === "darwin" && <Busy type="button" class="btn secondary" busy={picking} onClick={browse}>Choose folder</Busy>}
@@ -144,20 +135,13 @@ export function Projects() {
       {showDirectory && <Directory
         list={listed}
         packages={h?.packages ?? []}
-        paths={new Map([...local].map(([k, p]) => [k, p.path]))}
-        onOpen={(s, focus) => setOpen({ ...targetOf(s, local, focus === "settings"), focus: focus === "settings" ? undefined : focus })}
+        paths={new Map(projects.map((p) => [p.repo.toLowerCase(), p.path]))}
+        onOpen={(s, focus) => setOpen({ ...targetOf(s, focus === "settings"), focus: focus === "settings" ? undefined : focus })}
         refreshing={scanning}
         refresh={() => void run()}
       />}
       {showAdd && scan && !statusError.value && listed && (
         <>
-          {target ? <div class="card folder-match spread" role="status">
-            <div class="stack tight">
-              <strong>{found ? "Clone found" : scanning ? "Looking for a clone…" : "No matching clone found"}</strong>
-              <span class="muted small">{found ? tilde(found.path) : `Looking for a Git remote pointing to ${target.repo}.`}</span>
-            </div>
-            {found && <button class="btn" type="button" onClick={closeFolders}>Return to project <Icon name="arrow" /></button>}
-          </div> : <>
             <section class="stack tight" aria-labelledby="ready">
               <h2 id="ready" class="section-title">
                 Ready to add ({ready.length})
@@ -189,7 +173,6 @@ export function Projects() {
                 )}
               </section>
             )}
-          </>}
           <p class="faint small">
             Looked in {scan.roots.map(tilde).join(", ")}
             {scan.truncated ? "; it stopped early because there were many folders" : ""}. {scan.others ? `${scan.others} ${scan.others === 1 ? "clone belongs" : "clones belong"} to other owners and ${scan.others === 1 ? "is" : "are"} not listed.` : ""}

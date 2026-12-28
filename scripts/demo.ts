@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitHub } from "../src/github";
@@ -55,8 +55,30 @@ export function listAims(fake: FakeHub): void {
   hub.files!.set("tapster.yml", `${now.replace(/packages: \[\]\n?$/, "packages:\n").trimEnd()}\n${AIMS_ENTRY}`);
 }
 
+// The repository as GitHub has it, apart from the clones under Developer.
+export const originOf = (home: string, repo: string) => join(home, "origin", repo.split("/")[1]!);
+
+const COMMIT = ["-c", "user.name=Demo", "-c", "user.email=demo@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m"];
+
+// Commits files to a repository on GitHub's side, as a push of someone would.
+export function pushTo(fake: FakeHub, home: string, repo: string, files: Record<string, string>, message = "Update"): string {
+  const dir = originOf(home, repo);
+  const git = (...args: string[]) => {
+    const done = Bun.spawnSync(["/usr/bin/git", "-C", dir, ...args]);
+    if (done.exitCode !== 0) throw new Error(done.stderr.toString());
+    return done.stdout.toString().trim();
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), text);
+    git("add", "--", path);
+  }
+  git(...COMMIT, message);
+  return (fake.get(repo)!.head = git("rev-parse", "HEAD"));
+}
+
 export async function sampleHome(fake: FakeHub): Promise<string> {
-  const home = mkdtempSync(join(tmpdir(), "tapster-demo-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "tapster-demo-")));
   const git = (dir: string, args: string[]) => run("git", ["-C", dir, ...args]);
   const save = async (dir: string, files: Record<string, string>, message: string) => {
     for (const [path, text] of Object.entries(files)) {
@@ -64,7 +86,7 @@ export async function sampleHome(fake: FakeHub): Promise<string> {
       writeFileSync(join(dir, path), text);
     }
     await git(dir, ["add", "-A"]);
-    await git(dir, ["-c", "user.name=Demo", "-c", "user.email=demo@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
+    await git(dir, [...COMMIT, message]);
   };
   const clone = async (name: string, files: Record<string, string>, owner = fake.login, at = name) => {
     const dir = join(home, "Developer", at);
@@ -100,8 +122,11 @@ export async function sampleHome(fake: FakeHub): Promise<string> {
   for (const name of ["aims", "ebb", "hafifpix", "lockstep"]) {
     const repo = fake.get(`${fake.login}/${name}`)!;
     repo.files ??= new Map();
-    repo.head = (await git(join(home, "Developer", name), ["rev-parse", "HEAD"])).stdout.trim();
+    const dir = join(home, "Developer", name);
+    repo.head = (await git(dir, ["rev-parse", "HEAD"])).stdout.trim();
+    cpSync(dir, originOf(home, `octo/${name}`), { recursive: true });
   }
+  fake.land = (full, files, message) => (existsSync(originOf(home, full)) ? pushTo(fake, home, full, Object.fromEntries(files), message) : null);
   return home;
 }
 
@@ -119,6 +144,7 @@ export async function demo(port: number, log: (line: string) => void): Promise<{
     github: async () => new GitHub("demo", fake.fetch, async () => {}, "user"),
     fetch: both(fake.fetch, cf),
     home,
+    origin: (repo) => originOf(home, repo),
     cwd: join(home, "Developer", "ebb"),
     pin,
     log,

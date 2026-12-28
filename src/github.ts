@@ -51,6 +51,10 @@ export class GitHub {
     private readonly who: "app" | "user" = "app",
   ) {}
 
+  gitHeader(): string {
+    return `Authorization: Basic ${Buffer.from(`x-access-token:${this.token}`).toString("base64")}`;
+  }
+
   async request(method: string, url: string, init: RequestInitLite = {}): Promise<Response> {
     const full = url.startsWith("https://") ? url : `https://api.github.com${url}`;
     const headers: Record<string, string> = {

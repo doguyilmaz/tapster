@@ -5,10 +5,11 @@ import { readGit } from "../clone";
 import { TapsterError } from "../errors";
 import type { GitHub } from "../github";
 import { readRegular } from "../cli/paths";
-import { safeBranch } from "./sync";
+
+const safeBranch = (name: string) => /^[A-Za-z0-9._/-]+$/.test(name) && !name.startsWith("-") && !name.includes("..");
 
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const reviewClone = () => new TapsterError("The clone or its GitHub branch changed", "Refresh this clone and review the changes again.");
+const reviewClone = () => new TapsterError("The clone or its GitHub branch changed", "Refresh this clone and review the changes again.");
 
 export async function revisionOf(gh: GitHub, dir: string, repo: string, target: string) {
   if (!safeBranch(target)) throw reviewClone();
@@ -40,7 +41,7 @@ export async function checkRevision(gh: GitHub, dir: string, repo: string, expec
 }
 
 // Inspect blobs and the index directly. Status and a working-tree diff can run clone-specific filters.
-export async function changedPaths(dir: string, files: string[], mode: "add" | "commit" | "commit-local" = "add") {
+export async function changedPaths(dir: string, files: string[]) {
   const unique = [...new Set(files)];
   if (!unique.length) return [];
   const [index, tree] = await Promise.all([
@@ -54,39 +55,18 @@ export async function changedPaths(dir: string, files: string[], mode: "add" | "
     const staged = entries(index.stdout);
     const before = entries(tree.stdout)[0]?.split("\t")[0]?.replace(" blob ", " ");
     const now = staged[0]?.split("\t")[0]?.replace(/ 0$/, "");
-    if (staged.length > 1 || (mode !== "commit-local" && now !== before)) { dirty.push(path); continue; }
+    if (staged.length > 1 || now !== before) { dirty.push(path); continue; }
     const file = join(dir, path);
     const disk = readRegular(file);
     if (disk === null) {
-      const conflict = mode === "commit-local" ? Boolean(now && now !== before) : Boolean(before) || mode === "commit";
-      if (existsSync(file) || conflict) dirty.push(path);
+      if (existsSync(file) || before) dirty.push(path);
       continue;
     }
     const executable = (lstatSync(file).mode & 0o100) !== 0;
-    if (mode === "commit") continue;
-    if (mode === "commit-local") {
-      if (now === before) continue;
-      // An earlier attempt may have marked a new file intent-to-add without staging its content.
-      if (!before && (await readGit(dir, ["diff-index", "--cached", "--quiet", "--ita-invisible-in-index", "HEAD", "--", path])).code === 0) continue;
-    }
-    const expected = mode === "commit-local" ? now : before;
-    if (!expected || executable !== expected.startsWith("100755")) { dirty.push(path); continue; }
-    const oid = expected.split(" ")[1]!;
+    if (!before || executable !== before.startsWith("100755")) { dirty.push(path); continue; }
+    const oid = before.split(" ")[1]!;
     const hash = createHash(oid.length === 64 ? "sha256" : "sha1");
     if (hash.update(`blob ${disk.length}\0`).update(disk).digest("hex") !== oid) dirty.push(path);
   }
   return dirty;
-}
-
-export function pushProblem(output: string) {
-  const cases = [
-    [/non-fast-forward|fetch first|behind its remote|stale info/i, "GitHub has new commits", "Fetch and review the two histories before retrying."],
-    [/GH006|GH013|protected branch|rule violations|hook declined|repository rule/i, "GitHub branch rules rejected the push", "Check the branch rules and use a pull request if required."],
-    [/timed? ?out|timeout|did not finish in time/i, "Git push timed out", "Refresh the branch before retrying. GitHub may already have the commit."],
-    [/permission denied|authentication|could not read username|password|passphrase|publickey|403/i, "Git could not authenticate or lacks write access", "Check your Git credentials and repository permissions."],
-    [/could not resolve|couldn't connect|failed to connect|connection (reset|refused|closed)|network is unreachable/i, "Git could not reach GitHub", "Check your connection and retry Push."],
-    [/repository not found|does not appear to be a git repository/i, "Git could not find the remote repository", "Check origin and repository access."],
-  ] as const;
-  const found = cases.find(([re]) => re.test(output));
-  return new TapsterError(found?.[1] ?? "Git rejected the push", found?.[2] ?? "Inspect the push in your terminal. Your local commit is still available.");
 }

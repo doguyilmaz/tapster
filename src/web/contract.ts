@@ -83,7 +83,6 @@ export type LocalProject = {
   inHub: boolean;
   proposed: string | null;
   others: string[];
-  details?: { path: string; branch: string | null; changed: number }[];
   // adds: the package tapster add would propose for an app of this clone that the hub does not list yet.
   adds?: string | null;
 };
@@ -91,17 +90,12 @@ export type LocalProject = {
 export type ScanView = { projects: LocalProject[]; roots: string[]; others: number; truncated: boolean };
 
 export type InspectView = {
-  revision: string;
-  behind: number | null;
   policy?: "on" | "off" | "dependabot";
   auto?: "daily" | "push" | "off" | null;
-  path: string;
   repo: string;
   name: string;
   kind: ProjectKind;
-  branch: string;
   defaultBranch: string;
-  dirty: string[];
   workflows: string[];
   workflow: string | null;
   releaseFlow: "missing" | "ours" | "other";
@@ -113,25 +107,19 @@ export type InspectView = {
   apple: boolean;
   macos: boolean | null;
   ready: boolean;
-  ahead: number | null;
-  unpushed: Unpushed[];
-  // shares: the packages the hub lists for this repository already, when this clone adds another one beside them.
+  setup: SetupPull | null;
+  // shares: the packages the hub lists for this repository already, when the project adds another one beside them.
   shares?: string[];
 };
 
-export type Unpushed = { sha: string; subject: string; tapster: boolean };
-
-export type CommitResult = { revision: string; committed: boolean; ahead: number | null; unpushed: Unpushed[] };
-
-export type SyncView =
-  | { state: "changes"; files: string[] }
-  | { state: "synced"; branch: string; from: string | null; stashed: boolean; fetched: boolean; pulled: number; diverged: { ahead: number; behind: number } | null };
+// The open pull request that brings tapster's release files to the project's default branch.
+export type SetupPull = { url: string; number: number; head: string };
 
 export type AddOptionsView = { strict?: boolean; workflow: string; autoTag: boolean; auto?: "daily" | "push" | "off" | null; certificate?: string; dependabot: boolean; force: boolean };
 
-export type AddView = { snapshot: string; lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[] };
+export type AddView = { lines: string[]; pr: string | null; head: string | null; entry: string | null; installUrl: string; setup: SetupPull | null };
 
-export type DiffView = { snapshot?: string; files: { path: string; before: string | null; after: string | null; change: "create" | "update" | "same" | "remove" }[] };
+export type DiffView = { snapshot: string; files: { path: string; before: string | null; after: string; change: "create" | "update" | "same" }[] };
 
 // skip, parent and changesRelease are set only when the commit's message carries a skip marker. parent.tag stays
 // undefined until tapster has read the tags.

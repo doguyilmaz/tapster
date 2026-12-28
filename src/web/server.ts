@@ -9,6 +9,7 @@ import type { Runner } from "../cli/runner";
 import type { Where } from "../cli/upgrade";
 import { scrub } from "../mask";
 import { TAPSTER } from "../version";
+import { Checkouts } from "./checkouts";
 import { COURIER_URI, LOGO_URI } from "../ui/images";
 import { geist, logoPng, webScript } from "./assets";
 import { hostAllowed, json, problem, respond } from "./http";
@@ -17,7 +18,7 @@ import css from "./client/app.css" with { type: "text" };
 
 export type Deps = {
   github(): Promise<GitHub>;
-  push?(dir: string, repo: string, head: string, branch: string): Promise<import("../cli/runner").Ran>;
+  origin?(repo: string): string;
   fetch: typeof fetch;
   home: string;
   cwd: string;
@@ -54,6 +55,7 @@ export type Session = {
   sparkle: Map<string, { seed: string; at: number }>;
   dispatched: Map<string, { at: number; known: number[] }>;
   scans: Map<string, Promise<{ repo: string; path: string }[]>>;
+  checkouts: Checkouts;
   memo: Map<string, unknown>;
   warm: Map<string, { at: number; value: Promise<unknown> }>;
   touched: number;
@@ -129,6 +131,7 @@ export function newSession(deps: Deps, port: number, mode: Mode = "once"): Sessi
     sparkle: new Map(),
     dispatched: new Map(),
     scans: new Map(),
+    checkouts: new Checkouts(deps.home, deps.origin),
     memo: new Map(),
     warm: new Map(),
     touched: Date.now(),
