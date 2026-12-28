@@ -7,6 +7,7 @@ import { noteIn } from "../draftnote";
 import type { GitHub } from "../github";
 import { readHubFile } from "../hubcommit";
 import type { BumpKind } from "../release";
+import { lastFailure } from "./hubrun";
 import { compareSemver, parseTag, TAG } from "../semver";
 import { headOf } from "../web/api/status";
 import { defaultRoots, scanClones } from "../web/scan";
@@ -33,6 +34,12 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   const blockers = (parsed?.invalid.filter(match) ?? []).map(({ reason, fix }) => ({ reason, fix }));
   if (pkgs.some((p) => p.paused)) blockers.push({ reason: "Publishing is paused.", fix: "Resume the repository in Projects." });
   if (!pkgs.length && !blockers.length) blockers.push({ reason: "Project missing from this hub.", fix: "Propose the entry through tapster setup or tapster add." });
+  if (!bump) {
+    const last = await lastFailure(gh, hub).catch(() => null);
+    for (const f of last?.failures ?? []) {
+      if (f.stopsEveryProject) blockers.push({ reason: `The latest hub run (${last!.started}) stopped before publishing any project: ${f.reason}.`, fix: f.fix! });
+    }
+  }
   const branch = (await gh.getRepo(repo)).default_branch;
   const tip = await headOf(gh, repo, branch);
   const sha = tip && hash.test(tip.sha) ? tip.sha : null;

@@ -23,11 +23,11 @@ Other assistants take the same command in their MCP settings: the command is `bu
 | Tool | What it does |
 | --- | --- |
 | `plan_release` | Simulates the next tag and explains the bump from the default branch and committed path rules. |
-| `explain_blocker` | Checks project entries, skip markers, waiting drafts and missing shared packages. |
+| `explain_blocker` | Checks project entries, a failure that stops every hub run, skip markers, waiting drafts and missing shared packages. |
 | `preview_upgrade` | Lists the pin and file changes that this version would propose in Hub files. |
 | `hub_status` | Where the hub's setup stands, the projects it publishes and the open health issue. |
 | `doctor` | The checks of `tapster doctor`, each with its fix. |
-| `hub_runs` | The hub's latest runs with their result and log link. |
+| `hub_runs` | The hub's latest runs with their result and log link. Says why the last one failed. |
 | `release_status` | Releases, drafts, hub notes and Mac signing settings. Flags private repositories and reused tags with a different release ID. |
 | `local_projects` | Local clones, hub membership and Mac build settings declared in `tapster.project.yml`. |
 | `run_hub` | Starts a hub run now. The only tool that changes anything. |

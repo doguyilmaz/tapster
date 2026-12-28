@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { installationProblems } from "../src/action/check";
 import { GitHub } from "../src/github";
 import { handle, serve, TOOLS } from "../src/mcp/server";
 import type { Deps } from "../src/web/server";
@@ -219,6 +220,33 @@ test("a refused draft blocks planning and the explanation includes the hub's rea
     expect(JSON.stringify(result.blockers)).toContain("checksums.txt lists a file that is not attached");
   }
   expect((await call("plan_release", { repo: "octo/ebb", bump: "force" })).result.isError).toBe(true);
+});
+
+test("a run that stops the whole hub explains a waiting draft and names the fix", async () => {
+  const hub = fake.get("octo/homebrew-tap")!;
+  const saved = hub.runs;
+  const run = (id: number, message: string, conclusion = "failure") => ({
+    id, event: "schedule", status: "completed", conclusion, created_at: `2026-10-21T00:0${id}:00Z`, html_url: `https://github.com/octo/homebrew-tap/actions/runs/${id}`,
+    jobs: [{ id: id * 10, name: "check", status: "completed", conclusion, completed_at: null, html_url: "", annotations: [{ annotation_level: "failure", title: "", message }, { annotation_level: "warning", title: "", message: "tapster: not this" }] }],
+  });
+  const reason = installationProblems(["octo/Homebrew-Tap", "octo/ebb"], "octo/homebrew-tap", ["octo/ebb"]).fatal!;
+  const blockers = async (tool = "explain_blocker") => JSON.stringify((await call(tool, { repo: "octo/ebb" })).result.structuredContent!.blockers);
+  try {
+    hub.runs = [{ ...run(3, ""), status: "in_progress", conclusion: null }, run(2, `tapster: ${reason}`), run(1, "tapster: older")];
+    const { lastFailure } = (await call("hub_runs")).result.structuredContent as { lastFailure: { log: string; failures: { reason: string; fix: string; stopsEveryProject: boolean }[] } };
+    expect(lastFailure.log).toEndWith("/runs/2");
+    expect(lastFailure.failures).toEqual([{ reason, stopsEveryProject: true, fix: expect.stringContaining("https://github.com/settings/installations") }]);
+    expect(await blockers()).toContain(`stopped before publishing any project: ${reason}.`);
+    expect(await blockers("plan_release")).not.toContain(reason);
+    hub.runs = [run(2, "ebb v1.1.0: checksums.txt lists a file")];
+    expect(((await call("hub_runs")).result.structuredContent as { lastFailure: { failures: unknown[] } }).lastFailure.failures).toEqual([{ reason: "ebb v1.1.0: checksums.txt lists a file", stopsEveryProject: false }]);
+    expect(await blockers()).not.toContain("latest hub run");
+    hub.runs = [run(3, "", "success"), run(2, `tapster: ${reason}`)];
+    expect((await call("hub_runs")).result.structuredContent!.lastFailure).toBeNull();
+    expect(await blockers()).not.toContain(reason);
+  } finally {
+    hub.runs = saved;
+  }
 });
 
 test("upgrade preview lists changes without writing files or returning their contents", async () => {
