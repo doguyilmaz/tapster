@@ -9,7 +9,7 @@ import { newSparkleKey, sparkleRef } from "../src/cli/keystore";
 import { storeSparkleSecret } from "../src/cli/init";
 import { GitHub } from "../src/github";
 import { certificateViews } from "../src/web/api/hub";
-import type { AddView, DiffView, FilesView, HubView, InspectView, ScanView } from "../src/web/contract";
+import type { AddView, DiffView, FilesView, HubView, InspectView, RepositoriesView } from "../src/web/contract";
 import { sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 import { memoryStore } from "./helpers/memstore";
@@ -141,11 +141,10 @@ test("hub files are previewed, then written in one commit that removes the old w
   expect((await hubView()).files.workflow).toBe("current");
 });
 
-test("the scan lists the user's clones with their kind and leaves other owners out", async () => {
-  const scan = (await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] })).data as unknown as ScanView;
-  const byRepo = Object.fromEntries(scan.projects.map((p) => [p.repo, p.kind ?? p.why]));
-  expect(scan.projects.filter((p) => p.repo === "octo/ebb").map((p) => [p.path, p.others])).toEqual([[realpathSync(join(home, "Developer", "ebb")), [realpathSync(join(home, "Developer", "FORK", "discain"))]]]);
-  expect(byRepo).toEqual({
+const ownProjects = async () => ((await call("GET", "/api/projects?hub=octo/homebrew-tap")).data as unknown as RepositoriesView).projects;
+
+test("the account's repositories are listed with their kind and the hub is left out", async () => {
+  expect(Object.fromEntries((await ownProjects()).map((p) => [p.repo, p.kind ?? p.why]))).toEqual({
     "octo/aims": "go",
     "octo/ebb": "go",
     "octo/hafifpix": "bun",
@@ -153,8 +152,6 @@ test("the scan lists the user's clones with their kind and leaves other owners o
     "octo/notes": "no build that tapster knows",
     "octo/website": "a JavaScript project without Bun",
   });
-  expect(scan.others).toBe(1);
-  expect((await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: ["/etc"] })).status).toBe(200);
 });
 
 test("a project is inspected, previewed and added, touching only tapster's files", async () => {
@@ -170,8 +167,7 @@ test("a project is inspected, previewed and added, touching only tapster's files
   const repo = fake.get("octo/ebb")!;
   expect(repo.pulls.map((p) => p.html_url)).toEqual([added.setup!.url]);
   expect([...repo.branches.get("tapster-setup")!.keys()].sort()).toEqual([".github/workflows/release.yml", ".goreleaser.yaml"]);
-  const scan = (await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] })).data as unknown as ScanView;
-  expect(scan.projects.find((p) => p.repo === "octo/ebb")!.proposed).toBe(added.pr);
+  expect((await ownProjects()).find((p) => p.repo === "octo/ebb")!.proposed).toBe(added.pr);
 });
 
 test("health runs doctor's checks and starts the hub on request", async () => {
@@ -181,14 +177,15 @@ test("health runs doctor's checks and starts the hub on request", async () => {
   expect(fake.get("octo/homebrew-tap")!.dispatches).toBe(1);
 });
 
-test("scanning a clone never runs commands from its own git config", async () => {
+test("adding a project never runs commands from a clone's own git config", async () => {
   const path = join(home, "Developer", "hafifpix");
   const marker = join(home, "filter-ran");
   await run("git", ["-C", path, "config", "filter.trap.clean", `touch ${marker}; cat`]);
   await run("git", ["-C", path, "config", "core.fsmonitor", `touch ${marker}`]);
   await Bun.write(join(path, ".gitattributes"), "* filter=trap\n");
   await Bun.write(join(path, "src", "cli.ts"), "console.log('changed');\n");
-  await call("POST", "/api/projects/scan", { hub: "octo/homebrew-tap", extra: [] });
+  await ownProjects();
+  await call("POST", "/api/projects/inspect", { hub: "octo/homebrew-tap", repo: "octo/hafifpix" });
   expect(existsSync(marker)).toBe(false);
 });
 

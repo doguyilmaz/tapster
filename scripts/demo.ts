@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GitHub } from "../src/github";
@@ -119,13 +119,19 @@ export async function sampleHome(fake: FakeHub): Promise<string> {
   await clone("notes", { "README.md": "# notes\n" });
   await clone("website", { "package.json": "{}\n", "package-lock.json": "{}\n" });
   await clone("borrowed", { "go.mod": "module x\n" }, "someone");
-  for (const name of ["aims", "ebb", "hafifpix", "lockstep"]) {
+  for (const name of ["aims", "ebb", "hafifpix", "lockstep", "notes", "website"]) {
     const repo = fake.get(`${fake.login}/${name}`)!;
     repo.files ??= new Map();
     const dir = join(home, "Developer", name);
     repo.head = (await git(dir, ["rev-parse", "HEAD"])).stdout.trim();
     cpSync(dir, originOf(home, `octo/${name}`), { recursive: true });
   }
+  fake.tip = (full) => {
+    const dir = originOf(home, full);
+    if (!existsSync(dir)) return null;
+    const names = Bun.spawnSync(["/usr/bin/git", "-C", dir, "ls-files"]).stdout.toString().trim().split("\n");
+    return new Map(names.map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+  };
   fake.land = (full, files, message) => (existsSync(originOf(home, full)) ? pushTo(fake, home, full, Object.fromEntries(files), message) : null);
   return home;
 }

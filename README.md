@@ -63,7 +63,7 @@ The page runs on your own computer. It walks you through setup and shows what ea
 2. **Protect the hub and connect GitHub.** Create its GitHub App and, for macOS signing, add your Apple certificate
    and notary key. Signing needs an Apple Developer account and Xcode command line tools.
 3. **Write the hub files.** tapster commits them through GitHub; you need no clone of the tap.
-4. **Add your projects and release.** tapster finds local clones and prepares their release workflows. Click
+4. **Add your projects and release.** tapster lists your repositories and prepares their release workflows. Click
    **Release** to tag a project and follow it through publication.
 
 The [tutorial](https://tapster.doguyilmaz.com/tutorial/before/) covers every step. To keep the page available at login,

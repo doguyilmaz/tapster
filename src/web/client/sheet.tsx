@@ -7,7 +7,7 @@ import type { ProjectStepId } from "../status";
 import { notes } from "../steps";
 import { post } from "./api";
 import { confirm } from "./confirm";
-import { hub, loadClones, loadHub, problemOf, recall, remember, say, statusCached, statusError, statuses, statusOf } from "./state";
+import { hub, loadHub, loadOwned, problemOf, recall, remember, say, statusCached, statusError, statuses, statusOf } from "./state";
 import { CertificateChoice, validCertificateLabel } from "./certificates";
 import { KIND, Mark, StatusCard, projectTitle } from "./status";
 import { Badge, Busy, DiffBlock, Icon, Note, Out, Problem, Spinner, useTrap } from "./ui";
@@ -413,7 +413,7 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     setAdded(a);
     setEditing(false);
     void inspect();
-    void loadClones().catch(() => undefined);
+    void loadOwned(true).catch(() => undefined);
     void statusOf(target.repo, target.name ?? info?.name).then(setStatus, (e) => setProblem(problemOf(e)));
   };
   const oneGo = async (options: AddOptionsView) => {

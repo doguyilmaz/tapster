@@ -1,6 +1,6 @@
 export type Problem = { reason: string; fix: string };
 
-export type SessionView = { version: string; dev: boolean; service: boolean; platform: string; home: string; here: { hub: string | null; repo: string | null; path: string } };
+export type SessionView = { version: string; dev: boolean; service: boolean; platform: string; here: { hub: string | null; repo: string | null; path: string } };
 
 // update: "here" when this setup can update itself (the service of an installed tapster), "command" when the user runs the command.
 export type TapsterView = { installed?: string; running: string; latest: string | null; update: "here" | "command"; command: string | null };
@@ -75,19 +75,17 @@ export type FilesView = { approval?: string; files: FilePlan[]; kept: string[]; 
 
 export type ProjectKind = "go" | "bun" | "app";
 
-export type LocalProject = {
-  path: string;
+export type OwnProject = {
   repo: string;
   kind: ProjectKind | null;
   why: string | null;
   inHub: boolean;
   proposed: string | null;
-  others: string[];
-  // adds: the package tapster add would propose for an app of this clone that the hub does not list yet.
+  // adds: the package tapster would propose for an app of this repository that the hub does not list yet.
   adds?: string | null;
 };
 
-export type ScanView = { projects: LocalProject[]; roots: string[]; others: number; truncated: boolean };
+export type RepositoriesView = { projects: OwnProject[]; truncated: boolean };
 
 export type InspectView = {
   policy?: "on" | "off" | "dependabot";

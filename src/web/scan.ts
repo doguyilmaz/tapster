@@ -1,8 +1,8 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { findApp } from "../cli/add";
 import { readSmall } from "../cli/paths";
-import { basename, dirname, join, resolve, sep } from "node:path";
-import type { LocalProject, ProjectKind } from "./contract";
+import { dirname, join, resolve, sep } from "node:path";
+import type { ProjectKind } from "./contract";
 import { parse } from "yaml";
 import { PROJECT_FILE, readProjectApp } from "../project-app";
 import { TapsterError } from "../errors";
@@ -61,8 +61,27 @@ type Detection = {
   declaredApp?: { path: string; bundleId: string; architecture: "arm64" | "universal"; bun?: string };
 };
 
+// "app": a Mac app is recognized by files deeper in the project, so projectKind looks there.
+export function buildKind(entries: string[], file: (name: string) => boolean, manifest: () => string | null): Detection | "app" {
+  const has = (f: string) => entries.includes(f) && file(f);
+  if (entries.some((f) => f === PROJECT_FILE || f === "project.yml" || f === "Package.swift" || f.endsWith(".xcodeproj"))) return "app";
+  if (has("go.mod")) return has(".goreleaser.yaml") || has(".goreleaser.yml") ? { kind: "go", why: null } : { kind: null, why: "a Go project without GoReleaser" };
+  if (has("package.json")) {
+    if (!has("bun.lock") && !has("bun.lockb")) return { kind: null, why: "a JavaScript project without Bun" };
+    let bin: unknown = null;
+    try {
+      bin = (JSON.parse(manifest() ?? "{}") as { bin?: unknown }).bin;
+    } catch {
+      bin = null;
+    }
+    return bin ? { kind: "bun", why: null } : { kind: null, why: "a Bun project without a command (no bin in package.json)" };
+  }
+  return { kind: null, why: "no build that tapster knows" };
+}
+
 export function projectKind(dir: string, entries: string[]): Detection {
-  const has = (f: string) => entries.includes(f) && isFile(join(dir, f));
+  const build = buildKind(entries, (f) => isFile(join(dir, f)), () => readSmall(join(dir, "package.json")));
+  if (build !== "app") return build;
   if (entries.includes(PROJECT_FILE)) {
     try {
       const { path, bundle_id, architecture, bun } = readProjectApp(dir);
@@ -72,21 +91,7 @@ export function projectKind(dir: string, entries: string[]): Detection {
       return { kind: null, why: e.reason };
     }
   }
-  if (entries.some((f) => f === "project.yml" || f === "Package.swift" || f.endsWith(".xcodeproj"))) {
-    return findApp(dir) ? { kind: "app", why: null } : { kind: null, why: "an Xcode project without a Sparkle feed" };
-  }
-  if (has("go.mod")) return has(".goreleaser.yaml") || has(".goreleaser.yml") ? { kind: "go", why: null } : { kind: null, why: "a Go project without GoReleaser" };
-  if (has("package.json")) {
-    if (!has("bun.lock") && !has("bun.lockb")) return { kind: null, why: "a JavaScript project without Bun" };
-    let bin: unknown = null;
-    try {
-      bin = (JSON.parse(readSmall(join(dir, "package.json")) ?? "{}") as { bin?: unknown }).bin;
-    } catch {
-      bin = null;
-    }
-    return bin ? { kind: "bun", why: null } : { kind: null, why: "a Bun project without a command (no bin in package.json)" };
-  }
-  return { kind: null, why: "no build that tapster knows" };
+  return findApp(dir) ? { kind: "app", why: null } : { kind: null, why: "an Xcode project without a Sparkle feed" };
 }
 
 export function defaultRoots(home: string, cwd: string): string[] {
@@ -103,15 +108,15 @@ const real = (p: string) => {
   }
 };
 
-export function insideHome(path: string, home: string): boolean {
+function insideHome(path: string, home: string): boolean {
   return within(resolve(path), resolve(home)) || within(real(path), real(home));
 }
 
-export type ScanResult = { found: (LocalProject & Detection & { owner: string })[]; truncated: boolean };
+export type ScanResult = { found: (Detection & { path: string; repo: string; owner: string })[]; truncated: boolean };
 
 type ScanOptions = { depth?: number; maxDirs?: number; deadline?: number };
 
-function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult> {
+export function scanClones(roots: string[], o: ScanOptions = {}): ScanResult {
   const depth = o.depth ?? 3;
   const maxDirs = o.maxDirs ?? 4000;
   const deadline = o.deadline ?? Date.now() + 3000;
@@ -119,7 +124,7 @@ function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult
   const found: ScanResult["found"] = [];
   let visited = 0;
   let truncated = false;
-  function* walk(dir: string, level: number): Generator<void> {
+  const walk = (dir: string, level: number): void => {
     if (visited >= maxDirs || Date.now() > deadline) {
       truncated = true;
       return;
@@ -133,7 +138,6 @@ function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult
     if (seen.has(canonical)) return;
     seen.add(canonical);
     visited++;
-    if (visited % 32 === 0) yield;
     let entries;
     try {
       entries = readdirSync(canonical, { withFileTypes: true });
@@ -149,60 +153,16 @@ function* walkRoots(roots: string[], o: ScanOptions): Generator<void, ScanResult
       }
       const config = git?.isDirectory() ? readSmall(join(canonical, ".git", "config"), 64 * 1024) : null;
       const repo = config ? originRepo(config) : null;
-      if (repo) found.push({ path: canonical, repo, owner: repo.split("/")[0]!, inHub: false, proposed: null, others: [], ...projectKind(canonical, entries.map((e) => e.name)) });
+      if (repo) found.push({ path: canonical, repo, owner: repo.split("/")[0]!, ...projectKind(canonical, entries.map((e) => e.name)) });
       return;
     }
     if (level >= depth) return;
     for (const entry of entries) {
       if (truncated) return;
       if (!entry.isDirectory() || entry.name.startsWith(".") || SKIP.has(entry.name)) continue;
-      yield* walk(join(dir, entry.name), level + 1);
-    }
-  }
-  for (const root of roots) yield* walk(root, 0);
-  return { found, truncated };
-}
-
-export function scanClones(roots: string[], options: ScanOptions = {}): ScanResult {
-  const walk = walkRoots(roots, options);
-  let step = walk.next();
-  while (!step.done) step = walk.next();
-  return step.value;
-}
-
-export async function scanFolders(roots: string[], options: ScanOptions = {}): Promise<ScanResult> {
-  const walk = walkRoots(roots, options);
-  let step = walk.next();
-  while (!step.done) {
-    await new Promise<void>((resume) => setImmediate(resume));
-    step = walk.next();
-  }
-  return step.value;
-}
-
-export type CloneFacts = { branch: string | null; defaultBranch: string | null; changed: number };
-
-export function cloneFacts(dir: string): CloneFacts {
-  const ref = (path: string, prefix: string) => new RegExp(`^ref: ${prefix}(.+)$`).exec(readSmall(join(dir, ".git", path), 4096)?.trim() ?? "")?.[1] ?? null;
-  const mtime = (path: string) => {
-    try {
-      return lstatSync(join(dir, ".git", path)).mtimeMs;
-    } catch {
-      return 0;
+      walk(join(dir, entry.name), level + 1);
     }
   };
-  return { branch: ref("HEAD", "refs/heads/"), defaultBranch: ref(join("refs", "remotes", "origin", "HEAD"), "refs/remotes/origin/"), changed: Math.max(mtime("HEAD"), mtime("index"), mtime(join("logs", "HEAD"))) };
-}
-
-const onDefault = (c: CloneFacts) => c.branch !== null && c.branch === (c.defaultBranch ?? (c.branch === "main" || c.branch === "master" ? c.branch : null));
-
-const named = (f: { path: string; repo: string }) => basename(f.path).toLowerCase() === f.repo.split("/")[1]!.toLowerCase();
-
-export function oneClonePerRepo<T extends { path: string; repo: string }>(found: T[], facts: (dir: string) => CloneFacts = cloneFacts): (T & { others: string[] })[] {
-  const groups = new Map<string, T[]>();
-  for (const f of found) groups.set(f.repo.toLowerCase(), [...(groups.get(f.repo.toLowerCase()) ?? []), f]);
-  return [...groups.values()].map((list) => {
-    const ranked = list.length === 1 ? list : list.map((f) => ({ f, c: facts(f.path) })).sort((a, b) => Number(named(b.f)) - Number(named(a.f)) || Number(onDefault(b.c)) - Number(onDefault(a.c)) || b.c.changed - a.c.changed).map((x) => x.f);
-    return { ...ranked[0]!, others: ranked.slice(1).map((f) => f.path) };
-  });
+  for (const root of roots) walk(root, 0);
+  return { found, truncated };
 }

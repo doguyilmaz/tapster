@@ -1,17 +1,18 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import { TapsterError } from "../../errors";
 import { protectionProblems } from "../../rulesets";
 import { readGit } from "../../clone";
-import { addOptions, addProject, addTarget, appStem, prepare, projectName } from "../../cli/add";
+import { type AppAt, addOptions, addProject, addTarget, appStem, prepare, projectName, targetAmong } from "../../cli/add";
 import { type HubEntry, binName, hubEntries, hubFacts } from "../../cli/hubpr";
-import type { AddView, DiffView, InspectView, ScanView, SetupPull } from "../contract";
+import type { AddView, DiffView, InspectView, RepositoriesView, SetupPull } from "../contract";
 import { digest } from "../git";
-import { defaultRoots, insideHome, oneClonePerRepo, projectKind, readSmall, releaseMacos, scanFolders } from "../scan";
+import { repositories } from "../repos";
+import { projectKind, readSmall, releaseMacos } from "../scan";
 import { type Ctx, type Routes, readJson } from "../server";
 import { mergeSetupPull, openSetupPull, setupPull } from "../setuppull";
-import { checkHub, me } from "./hub";
+import { checkHub, hubFrom, me } from "./access";
 import { setupProblems } from "./status";
 import { AUTO_FILE, autoMode } from "../../cli/auto";
 
@@ -29,36 +30,26 @@ async function committed(dir: string, path: string): Promise<string | null> {
 const repoName = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/);
 const hubBody = { hub: z.string(), repo: repoName };
 
-// The package tapster add would propose for an app of the clone that the hub does not list beside its repository's packages.
-function adds(dir: string, repo: string, entries: HubEntry[]): string | null {
-  if (!entries.some((e) => e.repo.toLowerCase() === repo.toLowerCase())) return null;
+// The package tapster would propose for an app the hub does not list beside its repository's packages.
+function adds(apps: AppAt[], repo: string, entries: HubEntry[]): string | null {
   try {
-    const t = addTarget(dir, repo, entries);
+    const t = targetAmong(() => apps, repo, entries);
     return t.sibling ? t.name : null;
   } catch {
     return null;
   }
 }
 
-async function scan(c: Ctx): Promise<ScanView> {
-  const body = await readJson(c.req, z.object({ hub: z.string(), extra: z.array(z.string()).max(10) }).strict());
-  const { gh, login } = await me(c.s);
-  const hub = checkHub(body.hub, login);
-  const extra = body.extra.map((p) => resolve(p)).filter((p) => isAbsolute(p) && insideHome(p, c.s.deps.home) && existsSync(p));
-  const roots = [...new Set([...extra, ...defaultRoots(c.s.deps.home, c.s.deps.cwd)])].filter((p) => existsSync(p));
-  const listing = hubEntries(gh, hub).catch(() => []);
-  const { found, truncated } = await scanFolders(roots);
-  const entries = await listing;
-  const entry = (repo: string) => entries.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
-  const mine = found.filter((f) => f.owner.toLowerCase() === login.toLowerCase() && f.repo.toLowerCase() !== hub.toLowerCase());
-  const unique = oneClonePerRepo([...new Map(mine.map((f) => [f.path, f])).values()]);
+async function list(c: Ctx): Promise<RepositoriesView> {
+  const { gh, hub, login } = await hubFrom(c, c.url.searchParams.get("hub"));
+  const entries = await hubEntries(gh, hub).catch(() => []);
+  const { repos, truncated } = await repositories(gh, login, new Set(entries.map((e) => e.repo.toLowerCase())), c.s.deps);
   return {
-    projects: unique.map(({ owner: _, ...p }) => {
-      const more = adds(p.path, p.repo, entries);
-      return { ...p, inHub: !more && entry(p.repo)?.state === "merged", proposed: more ? null : (entry(p.repo)?.pr ?? null), ...(more ? { adds: more } : {}) };
-    }).sort((a, b) => Number(b.kind !== null) - Number(a.kind !== null) || a.repo.localeCompare(b.repo)),
-    roots,
-    others: found.length - mine.length,
+    projects: repos.filter((r) => r.repo.toLowerCase() !== hub.toLowerCase()).map(({ apps = [], ...r }) => {
+      const entry = entries.find((e) => e.repo.toLowerCase() === r.repo.toLowerCase());
+      const more = entry ? adds(apps, r.repo, entries) : null;
+      return { ...r, inHub: !more && entry?.state === "merged", proposed: more ? null : (entry?.pr ?? null), ...(more ? { adds: more } : {}) };
+    }),
     truncated,
   };
 }
@@ -205,20 +196,8 @@ async function mergeSetup(c: Ctx): Promise<{ merged: true }> {
   return { merged: true };
 }
 
-async function chooseFolder(c: Ctx) {
-  if (c.s.deps.platform !== "darwin") throw new TapsterError("Folder picker unavailable", "Enter the folder path.");
-  const result = await c.s.deps.run(["/usr/bin/osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder for tapster")']);
-  if (result.code !== 0 && result.stderr.includes("-128")) return { path: null };
-  const path = result.stdout.trim();
-  if (result.code !== 0 || !isAbsolute(path) || !insideHome(path, c.s.deps.home)) {
-    throw new TapsterError("Could not select a project folder", "Choose a folder in your home directory or enter its path.");
-  }
-  return { path: resolve(path) };
-}
-
 export const projectRoutes: Routes = {
-  "POST /api/projects/folder": chooseFolder,
-  "POST /api/projects/scan": scan,
+  "GET /api/projects": list,
   "POST /api/projects/inspect": inspect,
   "POST /api/projects/add": add,
   "POST /api/projects/preview": preview,

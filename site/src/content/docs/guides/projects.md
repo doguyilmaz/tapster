@@ -40,7 +40,7 @@ Opening a project only checks release status. For a failed job, open its link an
 
 ## Custom Mac builds
 
-Add `tapster.project.yml` at the root of a project with its own macOS build. The setup page reads the file when it scans your clone.
+Add `tapster.project.yml` at the root of a project with its own macOS build. The setup page reads the file from the default branch on GitHub.
 
 ```yaml title="tapster.project.yml"
 version: 1

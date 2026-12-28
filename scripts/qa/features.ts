@@ -141,10 +141,10 @@ try {
   const from = await page.eval<number>("performance.getEntriesByType('resource').length");
   await page.clickText("Refresh", "main button");
   await page.waitFor("!document.querySelector('.actions button:disabled')");
-  const requests = await page.eval<string[]>(`performance.getEntriesByType('resource').slice(${from}).filter(x => x.name.includes('/api/projects/')).map(x => new URL(x.name).pathname)`);
-  assert.equal(requests.filter((r) => r.endsWith("/scan")).length, 1);
+  const requests = await page.eval<string[]>(`performance.getEntriesByType('resource').slice(${from}).filter(x => x.name.includes('/api/projects')).map(x => new URL(x.name).pathname)`);
+  assert.equal(requests.filter((r) => r === "/api/projects").length, 0);
   assert.equal(requests.filter((r) => r.endsWith("/status")).length, 1);
-  check("health checks remain available and a refresh reads the project list once");
+  check("health checks remain available and a refresh reads the project statuses once");
   for (const [width, height] of [[1490, 774], [1280, 668], [1024, 630], [900, 540], [768, 900], [390, 790], [320, 568]] as const) {
     await page.size(width, height);
     assert(await page.eval("document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight"), `page overflow at ${width}×${height}`);
@@ -174,12 +174,12 @@ try {
   await close();
   await page.click(".all-projects");
   await page.clickText("Add project");
-  await page.waitFor("location.search === '?add' && document.querySelector('#folder')");
+  await page.waitFor("location.search === '?add' && document.querySelector('.workspace.add')");
   await page.eval("history.back()");
-  await page.waitFor("document.querySelector('#in-hub') && !document.querySelector('#folder')");
+  await page.waitFor("document.querySelector('#in-hub') && !document.querySelector('.workspace.add')");
   await page.eval("history.forward()");
-  await page.waitFor("document.querySelector('#folder')");
-  check("Back and Forward switch between projects and local folders");
+  await page.waitFor("document.querySelector('.workspace.add')");
+  check("Back and Forward switch between projects and adding one");
   await page.size(1280, 900);
   await page.shot(join(out, "add-project.png"));
   await page.size(320, 900);
@@ -188,7 +188,7 @@ try {
   assert(await page.eval("!document.querySelector('#add-certificate')"), "Linux/Windows-only new projects have no Developer ID selector");
   assert(await page.eval("!document.querySelector('.sheet').textContent.includes('The hub has no default Apple credentials')"), "non-macOS projects do not ask for Apple credentials");
   await close();
-  await page.clickText("Close folders");
+  await page.clickText("Close", ".workspace.add button");
   await page.waitFor("location.pathname === '/projects' && !location.search");
   check("Linux/Windows-only projects omit certificate settings in details and during setup");
   await page.clickText("aims", ".project-item button");

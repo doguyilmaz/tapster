@@ -10,7 +10,7 @@ Run each command with `bunx @doguyilmaz/tapster <command>`. Every command takes 
 ## tapster
 
 Opens the setup in your browser: choosing the hub, its protection, the GitHub App, the Apple credentials, the hub files,
-the projects on your computer and the hub's health. Under **Optional extras** it also deploys the
+your projects and the hub's health. Under **Optional extras** it also deploys the
 [doorbell](/guides/doorbell/), makes the [apt and dnf](/guides/linux/) key and stores Sparkle keys and the
 [certificates of single apps](/guides/certificates/). It does what `init`,
 `add` and `doctor` do. It needs no clone of the hub. See [Create the hub](/tutorial/hub/).

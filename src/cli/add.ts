@@ -295,13 +295,15 @@ export type AddTarget = { name: string; existing: HubEntry | undefined; sibling:
 
 // Which package add works on. In a repository the hub lists, an app no entry ships becomes a new package beside the
 // listed ones; app entries that match no app found are taken to be the apps found first, so a renamed app stays itself.
-export function addTarget(dir: string, repo: string, entries: HubEntry[]): AddTarget {
+export const addTarget = (dir: string, repo: string, entries: HubEntry[]): AddTarget => targetAmong(() => findApps(dir), repo, entries);
+
+export function targetAmong(apps: () => AppAt[], repo: string, entries: HubEntry[]): AddTarget {
   const name = projectName(repo);
   const same = (e: HubEntry) => e.repo.toLowerCase() === repo.toLowerCase();
   const listed = { name, existing: entries.find((e) => e.name === name || same(e)), sibling: null };
   const mine = entries.filter(same);
   if (mine.length === 0) return listed;
-  const found = findApps(dir);
+  const found = apps();
   const loose = mine.filter((e) => e.kind === "app" && !found.some((a) => describes(e, a))).length;
   const app = found.filter((a) => !mine.some((e) => describes(e, a)))[loose];
   if (!app) return listed;

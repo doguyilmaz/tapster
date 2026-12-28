@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useGhWrite } from "../src/cli/gh";
-import type { AddView, DiffView, InspectView, ScanView } from "../src/web/contract";
+import type { AddView, DiffView, InspectView, RepositoriesView } from "../src/web/contract";
 import { listAims, pushTo, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 import { type Call, webApp } from "./helpers/web";
@@ -47,9 +47,9 @@ afterAll(() => {
 const options = { workflow: "release.yml", autoTag: false, dependabot: false, force: false };
 
 test("the projects page offers an app the hub does not list beside its repository's package", async () => {
-  const scan = (await call("POST", "/api/projects/scan", { hub: HUB, extra: [] })).data as unknown as ScanView;
-  expect(scan.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ kind: "go", inHub: false, proposed: null, adds: "aims-usage" });
-  expect(scan.projects.find((p) => p.repo === "octo/ebb")?.adds).toBeUndefined();
+  const list = (await call("GET", `/api/projects?hub=${HUB}`)).data as unknown as RepositoriesView;
+  expect(list.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ kind: "go", inHub: false, proposed: null, adds: "aims-usage" });
+  expect(list.projects.find((p) => p.repo === "octo/ebb")?.adds).toBeUndefined();
   const info = (await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/aims" })).data as unknown as InspectView;
   expect(info).toMatchObject({ repo: "octo/aims", name: "aims-usage", kind: "app", inHub: false, proposed: null, shares: ["aims"], releaseFlow: "ours", ready: false, workflow: null });
 });
@@ -63,9 +63,9 @@ test("adding it from the page proposes its own entry and leaves the release work
   expect(fake.get("octo/aims")!.pulls).toEqual([]);
   expect(added.pr).toBe(fake.get(HUB)!.pulls[0]!.html_url);
   expect(fake.get(HUB)!.pulls.map((p) => p.head)).toEqual(["tapster-add-aims-usage"]);
-  const scan = (await call("POST", "/api/projects/scan", { hub: HUB, extra: [] })).data as unknown as ScanView;
-  expect(scan.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: true, proposed: null });
-  expect(scan.projects.find((p) => p.repo === "octo/aims")?.adds).toBeUndefined();
+  const list = (await call("GET", `/api/projects?hub=${HUB}`)).data as unknown as RepositoriesView;
+  expect(list.projects.find((p) => p.repo === "octo/aims")).toMatchObject({ inHub: true, proposed: null });
+  expect(list.projects.find((p) => p.repo === "octo/aims")?.adds).toBeUndefined();
 
   for (let refresh = 0; refresh < 2; refresh++) {
     const start = fake.calls.length;

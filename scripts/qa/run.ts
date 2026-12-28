@@ -97,7 +97,7 @@ const flashed = async (name: string) => {
 const clickOut = (text: string) =>
   page.eval<string>(`(() => { const a = [...document.querySelectorAll('a')].find((e) => e.textContent.includes(${JSON.stringify(text)})); a.addEventListener('click', (e) => e.preventDefault(), { once: true }); a.click(); return a.getAttribute('href'); })()`);
 const openProject = async (name: string) => {
-  if (await page.eval("Boolean(document.getElementById('folder'))")) {
+  if (await page.eval("Boolean(document.querySelector('.workspace.add'))")) {
     await page.clickText(`octo/${name}`, ".item button.link");
     return;
   }

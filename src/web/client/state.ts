@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { type AccountView, type BellCloud, type HubChoice, type HubView, type Problem, type ProjectStatus, type ScanView, type SessionView, type StatusView, HUB_VIEW_VERSION, STATUS_VIEW_VERSION } from "../contract";
+import { type AccountView, type BellCloud, type HubChoice, type HubView, type Problem, type ProjectStatus, type RepositoriesView, type SessionView, type StatusView, HUB_VIEW_VERSION, STATUS_VIEW_VERSION } from "../contract";
 import type { Answer, Landing, MacChoice } from "../steps";
 import { ApiError, get, post } from "./api";
 
@@ -139,7 +139,7 @@ export function chooseHub(name: string | null, load = true): void {
   }
   loading = null;
   hubRequest++;
-  scanRequest++;
+  ownedRequest++;
   hubLoading.value = false;
   hubName.value = name;
   remember(HUB_KEY, name);
@@ -150,7 +150,7 @@ export function chooseHub(name: string | null, load = true): void {
   lastChecked.value = null;
   if (statusCached.value) settleStatuses(null);
   statusError.value = null;
-  clones.value = null;
+  owned.value = null;
   if (name && load) {
     restoreHub();
     void loadHub();
@@ -191,7 +191,7 @@ function restoreStatuses(name: string): void {
 
 let loading: { hub: string; done: Promise<void> } | null = null;
 let hubRequest = 0;
-let scanRequest = 0;
+let ownedRequest = 0;
 
 // The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
 export function loadStatuses(force = false): Promise<void> {
@@ -241,27 +241,22 @@ export async function statusOf(repo: string, name?: string): Promise<ProjectStat
   return s;
 }
 
-const ROOTS_KEY = "tapster.roots";
+export const owned = signal<{ hub: string; view: RepositoriesView; at: number } | null>(null);
+let owning: { hub: string; done: Promise<void> } | null = null;
 
-export function savedRoots(): string[] {
-  try {
-    const v = JSON.parse(recall(ROOTS_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 10) : [];
-  } catch {
-    return [];
-  }
-}
-
-export const saveRoots = (roots: string[]) => remember(ROOTS_KEY, JSON.stringify(roots));
-
-export const clones = signal<{ hub: string; scan: ScanView } | null>(null);
-
-export async function loadClones(extra = savedRoots()): Promise<void> {
+// fresh: ask again even while an earlier question is open, because the hub changed since.
+export function loadOwned(fresh = false): Promise<void> {
   const name = hubName.value;
-  if (!name) return;
-  const id = ++scanRequest;
-  const scan = await post<ScanView>("/api/projects/scan", { hub: name, extra });
-  if (scanRequest === id) clones.value = { hub: name, scan };
+  if (!name) return Promise.resolve();
+  if (!fresh && owning?.hub === name) return owning.done;
+  const id = ++ownedRequest;
+  const done = get<RepositoriesView>(`/api/projects?hub=${encodeURIComponent(name)}`).then((view) => {
+    if (ownedRequest === id) owned.value = { hub: name, view, at: Date.now() };
+  }).finally(() => {
+    if (owning?.done === done) owning = null;
+  });
+  owning = { hub: name, done };
+  return done;
 }
 
 export async function loadHub(): Promise<void> {
@@ -313,10 +308,4 @@ export const back = signal<Landing | null>(null);
 export function setCloud(name: string, cloud: BellCloud): void {
   const h = hub.value;
   if (h?.name === name) hub.value = { ...h, extras: { ...h.extras, doorbell: { ...h.extras.doorbell, ...cloud } } };
-}
-
-export function tilde(path: string): string {
-  const home = session.value?.home;
-  if (!home) return path;
-  return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }

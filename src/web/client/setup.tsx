@@ -6,7 +6,7 @@ import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
 import { targetOf } from "./projects";
 import { type SheetTarget, ProjectSheet } from "./sheet";
-import { appResult, back, clones, go, hub, hubCached, hubError, hubLoading, hubName, loadClones, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
+import { appResult, back, go, hub, hubCached, hubError, hubLoading, hubName, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
 import { SetupProjects } from "./directory";
 import { Extras } from "./extras";
 import { confirm } from "./confirm";
@@ -526,7 +526,6 @@ function Files({ h }: { h: HubView }) {
 function Projects({ h }: { h: HubView }) {
   const [open, setOpen] = useState<SheetTarget | null>(null);
   useEffect(() => {
-    if (clones.value?.hub !== h.name) void loadClones().catch(() => undefined);
     void loadStatuses();
   }, [h.name]);
   const list = statuses.value?.hub === h.name ? statuses.value.list : null;

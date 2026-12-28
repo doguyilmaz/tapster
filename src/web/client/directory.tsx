@@ -4,7 +4,7 @@ import type { HubView, ProjectStatus } from "../contract";
 import { bumps, projectSteps, projectUpdates, releaseMode } from "../status";
 import { groups, projectSummary, type ProjectFocus, type ProjectSummary } from "../summary";
 import { Airmail } from "./airmail";
-import { go, lastChecked, selectedPackage, statusCached, statusError, tilde } from "./state";
+import { go, lastChecked, selectedPackage, statusCached, statusError } from "./state";
 import { KIND, projectTitle } from "./status";
 import { Icon, type IconName, Out, Spinner } from "./ui";
 
@@ -56,7 +56,7 @@ function backToList() {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".index .select-project[aria-current]")?.focus({ preventScroll: true }));
 }
 
-function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpen: Open }) {
+function ProjectDetail({ item, onOpen }: { item: Row; onOpen: Open }) {
   const { project: s, summary } = item;
   const r = s.release;
   const title = projectTitle(s);
@@ -134,7 +134,6 @@ function ProjectDetail({ item, path, onOpen }: { item: Row; path?: string; onOpe
               {mode && <Entry icon="clock" label="Tagging"><span title={mode.detail}>{mode.label}</span>
                 {r.auto === "daily" && <span class="muted">03:23 UTC</span>}
               </Entry>}
-              {path && <Entry icon="folder" label="Local clone"><span class="mono">{tilde(path)}</span></Entry>}
               {updates.filter((u) => u.id === "config").map((u) => <Entry key={u.id} icon="pr" label="Hub configuration">
                 <button class="text-link" type="button" onClick={() => onOpen(s, "config")}>{u.label} <Icon name="right" /></button>
               </Entry>)}
@@ -166,10 +165,9 @@ function Entry({ icon, label, children }: { icon: IconName; label: string; child
   return <div><dt><Icon name={icon} />{label}</dt><dd>{children}</dd></div>;
 }
 
-export function Directory({ list, packages, paths, onOpen, refreshing, refresh }: {
+export function Directory({ list, packages, onOpen, refreshing, refresh }: {
   list: ProjectStatus[] | null;
   packages: HubView["packages"];
-  paths: Map<string, string>;
   onOpen: Open;
   refreshing: boolean;
   refresh: () => void;
@@ -296,7 +294,7 @@ export function Directory({ list, packages, paths, onOpen, refreshing, refresh }
         </div>}
         <fieldset class="project-view" disabled={stale} inert={stale}>
           {!list ? <div class="project-detail row muted" role="status"><Spinner />Checking release status…</div> :
-            current ? <ProjectDetail key={current.project.name} item={current} path={paths.get(current.project.repo.toLowerCase())} onOpen={onOpen} /> :
+            current ? <ProjectDetail key={current.project.name} item={current} onOpen={onOpen} /> :
             <div class="no-match"><Airmail /><p>Try another repository or package name.</p></div>}
         </fieldset>
       </div>

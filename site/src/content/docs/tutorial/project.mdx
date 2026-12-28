@@ -19,23 +19,19 @@ In tapster setup, open **Projects** and click **Add project**.
 <Image src={projects} alt="The Projects page. A list of the hub's projects with their next step is on the left, with Add project above it. The selected project's release details and checks are on the right." />
 
 **Projects** lists every project in the hub's `tapster.yml` or waiting in a hub pull request, with its next step.
-Select one to see its release details and checks. **Add project** opens **Ready to add**, the clones of your own
-repositories that tapster can publish. It opens by itself while the hub has no projects.
+Select one to see its release details and checks. **Add project** opens **Ready to add**, your own repositories that
+tapster can publish. It opens by itself while the hub has no projects.
 
-tapster looks for clones in the folder you started it from, its parent and the usual places such as `~/Developer`,
-`~/Projects` and `~/code`. It reads each clone's `.git/config` and checks which build files exist. Nothing leaves your
-computer. If a project lives elsewhere, type its folder under **Scan another folder** and click
-**Scan folder**. If several clones point at the same repository, the list shows it once.
-
-tapster uses the clones only to find your projects. Everything after that works on the default branch as GitHub has it,
-so it does not matter which branch your clone is on, how far behind it is or what you have not committed. tapster never
-changes your clone.
+tapster reads the list from GitHub, so you need no clone of a project. Forks and archived repositories are left out. The
+first look at an account with many repositories takes a few seconds. After that tapster looks again only at the ones you
+pushed to. Everything else on the page also works on the default branch as GitHub has it. tapster never reads or
+changes a clone on your computer. To work in a clone instead, run `tapster add` there.
 
 It recognizes three kinds of projects:
 
 - **Go with GoReleaser**: a `.goreleaser.yaml` next to `go.mod`. See [Move a GoReleaser project](/guides/goreleaser/).
 - **Bun**: a `package.json` with `bin` and a `bun.lock`. See [Bun projects](/guides/bun/).
-- **A Mac app**: Tapster finds apps with a Sparkle feed or reads a [custom Mac build](/guides/projects/#custom-mac-builds) from the clone.
+- **A Mac app**: Tapster finds apps with a Sparkle feed or reads a [custom Mac build](/guides/projects/#custom-mac-builds).
 
 ## 1. Choose the options
 

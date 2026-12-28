@@ -279,11 +279,27 @@ export class FakeHub {
     return json({ message: `fake doorbell App has no ${method} ${p}` }, 404);
   }
 
+  // The files at the tip of a project that has a real repository behind the fake one.
+  tip: ((full: string) => Map<string, string> | null) | null = null;
+
+  private query(text: string, { ids }: { ids?: string[] }): unknown {
+    if (text.includes("viewer")) {
+      const nodes = [...this.repos].map(([id, r]) => ({ id, nameWithOwner: `${this.login}/${r.name}`, pushedAt: r.files === null ? null : r.head }));
+      return { viewer: { repositories: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } };
+    }
+    return { nodes: ids!.map((id) => {
+      const files = this.tip?.(id) ?? this.repos.get(id)!.files;
+      const top = new Map([...(files ?? new Map<string, string>()).keys()].map((f) => [f.split("/")[0]!, f.includes("/") ? "tree" : "blob"]));
+      return { id, root: files && { entries: [...top].map(([name, type]) => ({ name, type })) }, manifest: files?.has("package.json") ? { text: files.get("package.json") } : null };
+    }) };
+  }
+
   private route(method: string, url: URL, body: Record<string, unknown>): Response {
     const p = url.pathname;
     const q = url.searchParams;
     if (p === "/user") return json({ login: this.login, type: "User" }, 200, { "x-oauth-scopes": "gist, read:org, repo, workflow" });
     if (p === `/users/${this.login}`) return json({ id: 42, login: this.login });
+    if (p === "/graphql") return json({ data: this.query(body.query as string, body.variables as { ids?: string[] }) });
     if (p === "/user/repos" && method === "GET") {
       const all = [...this.repos.entries()].map(([full, r]) => ({ full_name: `${this.login}/${r.name}`, name: r.name, private: r.private, html_url: `https://github.com/${full}`, owner: { login: this.login } }));
       const per = Number(q.get("per_page") ?? 30);
