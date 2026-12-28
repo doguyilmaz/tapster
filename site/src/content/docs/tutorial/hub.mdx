@@ -116,12 +116,12 @@ workflows on `main` can read them. Keep your backups: GitHub never shows a secre
 
 ## 6. Hub files
 
-<Image src={files} alt="The Hub files stop shows how often the hub looks for releases and each file it will write, with a button that writes them to main." />
+<Image src={files} alt="The Hub files stop shows how often the hub looks for releases, the tap's old workflows and the files it will write to main." />
 
 tapster shows the four files it writes to `main`: `tapster.yml`, `.tapster/state.json`, a README for your users and the
 hub workflow, which pins the exact tapster you run by its commit. Open a file to read it. An existing README stays
-unless you ask for tapster's. Then click **Write the changes to main**: tapster commits them through GitHub, so you
-need no clone of the hub.
+unless you ask for tapster's. Then click **Write the changes to main** and confirm. tapster commits them through GitHub, so
+you need no clone of the hub.
 
 :::caution[Before it writes]{icon="clock"}
 If someone else changed `main` since your last push, tapster stops and lists what changed. The hub refuses to run in

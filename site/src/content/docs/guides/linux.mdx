@@ -45,12 +45,12 @@ Service on Linux), because GitHub never gives a secret back. Nothing else holds 
 Below the key, tapster setup lists every command line tool in `tapster.yml` that maps a `linux-amd64` or `linux-arm64`
 archive.
 
-<Image src={linux} alt="The apt and dnf repositories section after the key is made: its fingerprint, a Maintainer field and a box to ship aims to apt and dnf, with a Write to tapster.yml button." />
+<Image src={linux} alt="The apt and dnf repositories section after the key is made: its fingerprint, a Maintainer field, a box to ship aims to apt and dnf and the change to tapster.yml." />
 
 1. Fill in **Maintainer** as `Name <address>`. Every `.deb` and `.rpm` names this person.
 2. Tick each tool that should ship to apt and dnf.
-3. Click **Write to tapster.yml**. tapster writes the change to the hub's `main` in one commit. Like the hub files, it
-   refuses while `main` holds commits that are not yours.
+3. Check the change below the tools and click the button that writes it to `tapster.yml`. tapster commits it to the
+   hub's `main`. Like the hub files, it refuses while `main` holds commits that are not yours.
 
 To edit `tapster.yml` by hand instead, name a maintainer once and set `linux: true` on each tool with Linux builds:
 

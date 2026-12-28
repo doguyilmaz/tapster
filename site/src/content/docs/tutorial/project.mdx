@@ -14,17 +14,18 @@ import added from "../../../assets/setup/added.webp";
 
 <TutorialProgress step={4} />
 
-In tapster setup, open **Projects**.
+In tapster setup, open **Projects** and click **Add project**.
 
-<Image src={projects} alt="The Projects page lists the projects in the hub with their next step, then the clones of your repositories that are ready to add." />
+<Image src={projects} alt="The Projects page. A list of the hub's projects with their next step is on the left, with Add project above it. The selected project's release details and checks are on the right." />
 
-**In the hub** lists every project in the hub's `tapster.yml` or waiting in a hub pull request, with its next step.
-**Ready to add** lists the clones of your own repositories that tapster can publish.
+**Projects** lists every project in the hub's `tapster.yml` or waiting in a hub pull request, with its next step.
+Select one to see its release details and checks. **Add project** opens **Ready to add**, the clones of your own
+repositories that tapster can publish. It opens by itself while the hub has no projects.
 
 tapster looks for clones in the folder you started it from, its parent and the usual places such as `~/Developer`,
 `~/Projects` and `~/code`. It reads each clone's `.git/config` and checks which build files exist. Nothing leaves your
-computer. If a project lives elsewhere, type its folder and click **Look there too**. If several clones point at the
-same repository, the list shows it once.
+computer. If a project lives elsewhere, type its folder under **Scan another folder** and click
+**Scan folder**. If several clones point at the same repository, the list shows it once.
 
 tapster uses the clones only to find your projects. Everything after that works on the default branch as GitHub has it,
 so it does not matter which branch your clone is on, how far behind it is or what you have not committed. tapster never
@@ -47,7 +48,7 @@ The sheet shows what tapster found and what it will do. The options:
 - **The workflow that runs GoReleaser**, when a Go project has more than one.
 - **Let the release workflow push tags**, for workflows that tag by themselves. See
   [Releases tagged by a workflow](/guides/auto-tag/).
-- **Keep Dependabot's pull requests**, preselected when the project uses Dependabot. See [Dependabot](/guides/dependabot/).
+- **Allow Dependabot branches**, off by default because it leaves `dependabot/` branches open to writers. See [Dependabot](/guides/dependabot/).
 - **Replace the existing release workflow**, when a Bun project or app already has one tapster does not recognize.
 
 Click **Review the changes** to see the diff. Nothing changes until you click **Add to you/homebrew-tap**. tapster then:
@@ -89,7 +90,7 @@ better one. Homebrew wants a short description that starts with a capital letter
 
 ## 3. Come back at any time
 
-Click a project under **In the hub** (or under **Your projects** in Setup) to see where it stands. Each fact comes from
+Select a project under **Projects** and click **All project details** to see where it stands. Each fact comes from
 GitHub and shows as done or as the next step:
 
 - **Release workflow**: the files on the default branch open drafts, attest the archives and leave signing to the hub.
