@@ -1,6 +1,7 @@
 import { analyzeClones } from "../auto/local";
 import { AUTO_FILE, autoMode } from "../cli/auto";
-import { currentRepo } from "../cli/gh";
+import { currentRepo, hubEnv } from "../cli/gh";
+import { sparkleLabels } from "../cli/hubfiles";
 import { tagCommit, tagRefs } from "../cli/hubpr";
 import { parseHub, waitingSiblings } from "../config";
 import { noteIn } from "../draftnote";
@@ -9,6 +10,7 @@ import { readHubFile } from "../hubcommit";
 import type { BumpKind } from "../release";
 import { lastFailure } from "./hubrun";
 import { compareSemver, parseTag, TAG } from "../semver";
+import { sparkleSecret } from "../sparkle-key";
 import { headOf } from "../web/api/status";
 import { defaultRoots, scanClones } from "../web/scan";
 
@@ -34,6 +36,12 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   const blockers = (parsed?.invalid.filter(match) ?? []).map(({ reason, fix }) => ({ reason, fix }));
   if (pkgs.some((p) => p.paused)) blockers.push({ reason: "Publishing is paused.", fix: "Resume the repository in Projects." });
   if (!pkgs.length && !blockers.length) blockers.push({ reason: "Project missing from this hub.", fix: "Propose the entry through tapster setup or tapster add." });
+  if (pkgs.some((p) => p.sparkle)) {
+    const secrets = await hubEnv(gh, hub, "secrets").catch(() => null);
+    for (const label of secrets ? sparkleLabels({ packages: pkgs }) : []) {
+      if (!secrets!.some((s) => s.name === sparkleSecret(label))) blockers.push({ reason: `The hub does not hold the Sparkle key ${label}.`, fix: `The user runs tapster init --sparkle ${label} in a clone of the hub and allows the keychain read or stores it in tapster setup under Optional extras.` });
+    }
+  }
   if (!bump) {
     const last = await lastFailure(gh, hub).catch(() => null);
     for (const f of last?.failures ?? []) {

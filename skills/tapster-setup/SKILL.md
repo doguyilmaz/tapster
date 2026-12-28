@@ -73,9 +73,12 @@ entry includes `sparkle` before proceeding.
   entry. Verify an encrypted backup outside Git with `tapster sparkle verify <file>`. Keep an offline copy
   and save the recovery code separately. Local key creation and hub storage are separate steps.
 - The panel's **Read or store a key** list comes from merged hub entries. Select the label and enter
-  the actual Keychain account, which may differ from the default `ed25519`. For an existing key the CLI
-  equivalent is `tapster init --sparkle <label> --account <account>`. Verify hub storage with `doctor`
-  after the entry is merged.
+  the actual Keychain account, which may differ from the one filled in. For an existing key the CLI
+  equivalent is `tapster init --sparkle <label>`. Add `--account <account>` when the key is under neither the
+  label nor `ed25519`. Verify hub storage with `doctor` after the entry is merged.
+- An entry with a `sparkle` section publishes nothing until the hub holds its key. `explain_blocker` and
+  `tapster add` report a missing one. The user runs the command because macOS asks them to allow the
+  keychain read and tapster asks for an offline backup. Never read, print or pass on the key yourself.
 - Test the release build with tag inputs when authorized. For `v1.2.3`, expect `CFBundleShortVersionString`
   of `1.2.3`. Keep integer build numbers increasing across releases. Check that the packaged app starts
   and can find its helpers without the checkout.
