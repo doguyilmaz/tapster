@@ -253,7 +253,8 @@ export async function storeSparkleKey(gh: GitHub, hub: string, label: string, na
   checkLabel(label);
   const config = await mainConfig(gh, hub);
   const pin = sparklePin(config, label);
-  const account = named ?? (pin ? await sparkleAccount(localStore(), label, pin) : null) ?? "ed25519";
+  const store = localStore();
+  const account = named ?? (pin ? await sparkleAccount(store, label, pin) : (await store?.exists(sparkleRef(label))) ? label : null) ?? "ed25519";
   console.log("macOS asks whether tapster may read the Sparkle key from your keychain; choose Allow.");
   const read = await run("security", ["find-generic-password", "-s", "https://sparkle-project.org", "-a", account, "-w"], { allowFail: true });
   if (read.code !== 0) throw new TapsterError(`the login keychain gave no Sparkle key for the account ${account}`, "Choose Allow when macOS asks. If the key has another account, pass it with --account.");
