@@ -2,6 +2,7 @@ import { certificateLabels, certificateNames } from "../certificates";
 import { type HubConfig, compareSemver, parseHub, parseTag } from "../config";
 import { TapsterError } from "../errors";
 import type { GitHub } from "../github";
+import { sparkleHeld, sparkleSecret } from "../sparkle-key";
 import { TAPSTER } from "../version";
 import hubReadme from "../../templates/hub/README.md" with { type: "text" };
 import hubWorkflow from "../../templates/hub/tapster.yml" with { type: "text" };
@@ -12,7 +13,7 @@ type Pins = typeof pinsJson;
 
 export const FLOW = ".github/workflows/tapster.yml";
 
-export function sparkleLabels(config: Pick<HubConfig, "packages">): string[] {
+export function sparkleLabels(config: HubConfig): string[] {
   const labels = config.packages.flatMap((p) => (p.sparkle ? [p.sparkle.key, ...(p.sparkle.next_key ? [p.sparkle.next_key] : [])] : []));
   return [...new Set(labels)];
 }
@@ -27,7 +28,7 @@ export function sparklePin(config: HubConfig, label: string): string | null {
 }
 
 export function sparkleEnv(labels: string[]): string {
-  const lines = labels.map((l) => `SPARKLE_KEY_${l.toUpperCase()}: "\${{ secrets.SPARKLE_KEY_${l.toUpperCase()} }}"`);
+  const lines = labels.map((l) => `${sparkleSecret(l)}: "\${{ secrets.${sparkleSecret(l)} }}"`);
   return lines.length ? `{ ${lines.join(", ")} }` : "{}";
 }
 
@@ -50,6 +51,11 @@ export function certificateCheckEnv(labels: string[]): string {
     .join("");
 }
 
+// Tells the check step whether each Sparkle key is stored, never the key: the workflow passes a label before it is.
+export function sparkleCheckEnv(labels: string[]): string {
+  return labels.map((l) => `${ENV_INDENT}${sparkleHeld(l)}: \${{ secrets.${sparkleSecret(l)} != '' }}\n`).join("");
+}
+
 // The lines the sign and seal steps get for each certificate label, after the hub's MACOS_NOTARY_ISSUER_ID.
 export function certificateEnv(labels: string[]): string {
   return labels
@@ -64,6 +70,7 @@ export function fillWorkflow(template: string, pins: Pins, tapster: { sha: strin
   const certificates = labels.certificates ?? [];
   return template
     .replaceAll(`${ENV_INDENT}#__CERTIFICATE_CHECK_ENV__\n`, () => certificateCheckEnv(certificates))
+    .replaceAll(`${ENV_INDENT}#__SPARKLE_CHECK_ENV__\n`, () => sparkleCheckEnv(labels.sparkle ?? []))
     .replaceAll(`${ENV_INDENT}#__CERTIFICATE_ENV__\n`, () => certificateEnv(certificates))
     .replaceAll("__CRON__", cronFor(every))
     .replaceAll("__SPARKLE_ENV__", sparkleEnv(labels.sparkle ?? []))
@@ -120,10 +127,12 @@ export function pinState(flow: string | null, me: { version: string; sha: string
   return order < 0 ? "older" : order > 0 ? "newer" : "other";
 }
 
+const SPARKLE_CHECK = /(\n {10}TAPSTER_CERT_EXPIRES: \$\{\{ vars\.TAPSTER_CERT_EXPIRES \}\}\n(?: {10}(?:TAPSTER_TEAM_ID|TAPSTER_CERT_EXPIRES)_[A-Z0-9]+: .*\n)*)(?: {10}TAPSTER_SPARKLE_[A-Z0-9]+: .*\n)*/;
+
 export function patchSparkleEnv(flow: string, labels: string[]): string {
   const step = /(\n\s+with: \{ mode: sparkle(?:, template: \d+)? \}\n\s+env: ).*\n/;
   if (!step.test(flow)) throw new TapsterError("the hub workflow has no sparkle step", "Run tapster init --workflow to rewrite it from the template.");
-  return flow.replace(step, (_, head: string) => `${head}${sparkleEnv(labels)}\n`);
+  return flow.replace(step, (_, head: string) => `${head}${sparkleEnv(labels)}\n`).replace(SPARKLE_CHECK, (_, head: string) => head + sparkleCheckEnv(labels));
 }
 
 const CHECK_ENV = /(\n {10}TAPSTER_CERT_EXPIRES: \$\{\{ vars\.TAPSTER_CERT_EXPIRES \}\}\n)(?: {10}(?:TAPSTER_TEAM_ID|TAPSTER_CERT_EXPIRES)_[A-Z0-9]+: .*\n)*/;

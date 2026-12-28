@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { appleGate, sparkleGate } from "../src/action/check";
 import { macosCode } from "../src/config";
 import { cleanPath } from "../src/cli/paths";
 import { checkCertificate, checkP12, notaryArgs, notaryCheckError } from "../src/cli/apple";
+import { fillWorkflow, patchCertificateEnv, patchSparkleEnv } from "../src/cli/hubfiles";
 import { doneSteps, initSteps, privateHubError } from "../src/cli/init";
 import { parseConfig } from "../src/config";
 import { GitHubError, TapsterError } from "../src/errors";
+import pins from "../templates/pins.json" with { type: "json" };
 
 test("paths dropped from Finder or typed with ~ resolve", () => {
   expect(cleanPath("'/Users/me/My Keys/cert.p12' ", "/Users/me")).toBe("/Users/me/My Keys/cert.p12");
@@ -211,5 +215,24 @@ test("a draft stops before macOS work while the hub lacks its Sparkle key", () =
   expect([quiet.failed.length, quiet.warnings.map((w) => w.name)]).toEqual([0, ["two", "three"]]);
   const block = "with:\n  mode: sparkle\nenv:\n  SPARKLE_KEY_ONE: x\n  SPARKLE_KEY_TWO: x\n  SPARKLE_KEY_ON: x\n";
   expect(sparkleGate(all, packages, block)).toEqual({ items: all, failed: [], warnings: [] });
+  expect(sparkleGate(all, packages, block.replaceAll(/SPARKLE_KEY_[A-Z]+/g, '"$&"'))).toEqual({ items: all, failed: [], warnings: [] });
   expect(sparkleGate(all, packages, "")).toEqual({ items: all, failed: [], warnings: [] });
+  const empty = sparkleGate(all, packages, block, { TAPSTER_SPARKLE_ONE: "false", TAPSTER_SPARKLE_TWO: "true" });
+  expect([empty.items.map((i) => i.package), empty.failed.map((f) => f.name)]).toEqual([["two", "three"], ["one"]]);
+  const turning = packages.map((p) => (p.name === "one" ? { ...p, sparkle: { ...p.sparkle!, next_key: "newer", next_public_key: `${"B".repeat(43)}=` } } : p)) as typeof packages;
+  const rotation = sparkleGate(all, turning, block);
+  expect([rotation.items, rotation.failed]).toEqual([all, []]);
+  expect(rotation.warnings.map((w) => w.error.reason)).toEqual(["the hub does not hold the next Sparkle key newer, so it cannot publish a one that ships with it"]);
+});
+
+test("the check step learns whether each Sparkle key is stored and never sees a key", () => {
+  const text = readFileSync("templates/hub/tapster.yml", "utf8");
+  const fill = (sparkle: string[], certificates: string[] = []) => fillWorkflow(text, pins, { sha: "f".repeat(40), tag: "v1.0.0" }, { sparkle, certificates });
+  const checkEnv = (flow: string) => (parse(flow) as { jobs: { check: { steps: { with?: { mode?: string }; env?: Record<string, string> }[] } } }).jobs.check.steps.find((s) => s.with?.mode === "check")!.env!;
+  const env = checkEnv(fill(["pix"], ["acme"]));
+  expect(env.TAPSTER_SPARKLE_PIX).toBe("${{ secrets.SPARKLE_KEY_PIX != '' }}");
+  expect(Object.values(env).filter((v) => v.includes("SPARKLE_KEY"))).toEqual(["${{ secrets.SPARKLE_KEY_PIX != '' }}"]);
+  expect(patchSparkleEnv(fill([], ["acme"]), ["pix", "ebb"])).toBe(fill(["pix", "ebb"], ["acme"]));
+  expect(patchSparkleEnv(fill(["pix", "ebb"]), ["ebb"])).toBe(fill(["ebb"]));
+  expect(patchCertificateEnv(fill(["pix"]), ["acme"])).toBe(fill(["pix"], ["acme"]));
 });

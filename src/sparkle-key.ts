@@ -123,3 +123,6 @@ export function decodeSparkleKey(text: string): SparkleKey {
 }
 
 export const sparkleSecret = (label: string) => `SPARKLE_KEY_${label.toUpperCase()}`;
+
+// The check step's variable that says whether the hub holds the key.
+export const sparkleHeld = (label: string) => `TAPSTER_SPARKLE_${label.toUpperCase()}`;

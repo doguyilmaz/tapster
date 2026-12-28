@@ -43,6 +43,7 @@ jobs:
           TAPSTER_TEAM_ID: ${{ vars.TAPSTER_TEAM_ID }}
           TAPSTER_CERT_EXPIRES: ${{ vars.TAPSTER_CERT_EXPIRES }}
           #__CERTIFICATE_CHECK_ENV__
+          #__SPARKLE_CHECK_ENV__
   report:
     needs: check
     if: ${{ !cancelled() && (needs.check.outputs.report == 'true' || (needs.check.result == 'failure' && needs.check.outputs.findings == '')) }}

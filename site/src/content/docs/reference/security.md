@@ -61,7 +61,7 @@ you.
 - The job that attests runs apart from the jobs that sign.
 - The hub reaches each project with a token limited to that one repository and revokes it when the work is done.
 - The Sparkle key reaches only the step that signs the feed. The hub refuses a Sparkle key whose public half differs
-  from the one your installed apps trust.
+  from the one your installed apps trust. The check step learns only whether each key is stored.
 - The job that builds Linux packages has no key. The job that signs them rebuilds what each package must contain and
   refuses anything else.
 - The check job's own token can only read the hub's files and issues.

@@ -12,7 +12,7 @@ import { clearNotes, noteOutcome, waitingSince } from "../draftnote";
 import { concern, failure, reached, record, warn } from "../report";
 import { protectionProblems } from "../rulesets";
 import { GitHubError, TapsterError } from "../errors";
-import { sparkleSecret } from "../sparkle-key";
+import { sparkleHeld, sparkleSecret } from "../sparkle-key";
 import { STATE_PATH, type State, parseState, recordedChecksums, recordedEntry, retagged, upsert } from "../state";
 import { type InstallationToken, installationRepos, installationToken } from "../token";
 import type { Context } from "./context";
@@ -25,17 +25,22 @@ export function linuxNeeded(config: HubConfig, items: WorkItem[], asked: boolean
   return linux.size > 0 && (asked || items.some((i) => linux.has(i.package)));
 }
 
-// A Sparkle key the workflow does not pass was never stored: storing one adds it to the workflow. An item that needs it
-// stops here, before a macOS runner signs and notarizes an app whose feed nobody can sign.
-export function sparkleGate(items: WorkItem[], packages: PackageConfig[], flow: string): { items: WorkItem[]; failed: { name: string; error: TapsterError }[]; warnings: { name: string; error: TapsterError }[] } {
+// An item whose Sparkle key the hub lacks stops here, before a macOS runner signs and notarizes an app whose feed nobody
+// can sign. The workflow says whether a key it passes is stored. A label it does not pass was never stored: storing one
+// adds it. A missing next_key only warns, since most builds do not need it yet.
+export function sparkleGate(items: WorkItem[], packages: PackageConfig[], flow: string, env: Record<string, string | undefined> = {}): { items: WorkItem[]; failed: { name: string; error: TapsterError }[]; warnings: { name: string; error: TapsterError }[] } {
+  const lacks = (label: string) => env[sparkleHeld(label)] === "false" || (/\bmode: sparkle\b/.test(flow) && !new RegExp(`\\b${sparkleSecret(label)}["']?\\s*:`).test(flow));
+  const fix = (label: string) => `Store it under Optional extras in tapster setup or run tapster init --sparkle ${label} in a clone of the hub.`;
   const missing = new Map<string, TapsterError>();
-  for (const p of /\bmode: sparkle\b/.test(flow) ? packages : []) {
-    if (!p.sparkle || new RegExp(`\\b${sparkleSecret(p.sparkle.key)}\\s*:`).test(flow)) continue;
-    missing.set(p.name, new TapsterError(`the hub does not hold the Sparkle key ${p.sparkle.key}, so it cannot publish ${p.name}`, `Store it under Optional extras in tapster setup or run tapster init --sparkle ${p.sparkle.key} in a clone of the hub.`));
+  const next: { name: string; error: TapsterError }[] = [];
+  for (const { name, sparkle: s } of packages) {
+    if (!s) continue;
+    if (lacks(s.key)) missing.set(name, new TapsterError(`the hub does not hold the Sparkle key ${s.key}, so it cannot publish ${name}`, fix(s.key)));
+    if (s.next_key && lacks(s.next_key)) next.push({ name, error: new TapsterError(`the hub does not hold the next Sparkle key ${s.next_key}, so it cannot publish a ${name} that ships with it`, fix(s.next_key)) });
   }
   const held = new Set(items.filter((i) => !i.resume && missing.has(i.package)).map((i) => i.package));
   const named = [...missing].map(([name, error]) => ({ name, error }));
-  return { items: items.filter((i) => i.resume || !missing.has(i.package)), failed: named.filter((m) => held.has(m.name)), warnings: named.filter((m) => !held.has(m.name)) };
+  return { items: items.filter((i) => i.resume || !missing.has(i.package)), failed: named.filter((m) => held.has(m.name)), warnings: [...named.filter((m) => !held.has(m.name)), ...next] };
 }
 
 export function feedWarning(latest: Release | null, state: State, pkg: PackageConfig): { reason: string; fix: string } | null {
@@ -329,7 +334,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const gate = appleGate(items, ctx.config.packages, varsOf(null), Date.now(), certificates);
   for (const f of gate.failed) failure(f.name, f.error);
   for (const w of gate.warnings) concern("hub", w.reason, w.fix);
-  const keys = sparkleGate(gate.items, ctx.config.packages, flow);
+  const keys = sparkleGate(gate.items, ctx.config.packages, flow, process.env);
   for (const f of keys.failed) failure(f.name, f.error);
   for (const w of keys.warnings) {
     const pkg = ctx.config.packages.find((p) => p.name === w.name)!;
