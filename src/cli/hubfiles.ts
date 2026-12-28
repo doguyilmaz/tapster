@@ -12,9 +12,18 @@ type Pins = typeof pinsJson;
 
 export const FLOW = ".github/workflows/tapster.yml";
 
-export function sparkleLabels(config: HubConfig): string[] {
+export function sparkleLabels(config: Pick<HubConfig, "packages">): string[] {
   const labels = config.packages.flatMap((p) => (p.sparkle ? [p.sparkle.key, ...(p.sparkle.next_key ? [p.sparkle.next_key] : [])] : []));
   return [...new Set(labels)];
+}
+
+// The public half tapster.yml pins for a Sparkle key.
+export function sparklePin(config: HubConfig, label: string): string | null {
+  for (const { sparkle: s } of config.packages) {
+    if (s?.key === label) return s.public_key;
+    if (s?.next_key === label) return s.next_public_key ?? null;
+  }
+  return null;
 }
 
 export function sparkleEnv(labels: string[]): string {

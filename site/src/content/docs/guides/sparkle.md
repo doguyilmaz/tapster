@@ -142,7 +142,11 @@ When the app has no public key yet, `tapster add` offers to make its Sparkle key
 the public key in the entry. If tapster still lacks the bundle id or the public key, the entry holds a placeholder and is
 printed instead of proposed. Fill it in and add it to the hub's `tapster.yml` yourself. Then follow [Commit, merge and install](/tutorial/project/#2-commit-merge-and-install).
 
-**For an app that already ships with a key**, store that key once the entry is merged and before the first tag. In
+**For an app that already ships with a key**, `tapster add` checks whether the hub holds that key. If it does not and
+your login keychain has the key, tapster offers to store it right away. The hub publishes nothing for the app until the
+key is there: a draft stops at the hub's check and setup shows **Optional extras** as needing you.
+
+You can also store the key later, before the first tag. In
 tapster setup, open **Optional extras**: under **Sparkle keys**, click **Read it from my keychain**, paste the key it
 shows into the form below it and click **Store in the hub**. Your password manager offers to save the key at that point,
 which is the offline copy you need. tapster also passes the key to the hub workflow for you.
@@ -150,10 +154,11 @@ which is the offline copy you need. tapster also passes the key to the hub workf
 Or, in a clone of your hub:
 
 ```sh
-bunx @doguyilmaz/tapster init --sparkle myapp --account ed25519
+bunx @doguyilmaz/tapster init --sparkle myapp
 ```
 
-`ed25519` is the account Sparkle's `generate_keys` uses unless you named another. macOS asks whether tapster may read
+tapster looks for the key `tapster.yml` pins under the keychain accounts `myapp` and `ed25519`, which Sparkle's
+`generate_keys` uses by default. Pass another account with `--account <account>`. macOS asks whether tapster may read
 the key; choose **Allow**. tapster checks that the key's public half matches `sparkle.public_key` in `tapster.yml`, then
 asks `Do you keep an offline backup of this key? Type yes to store it in the hub:`.
 

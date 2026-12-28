@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { teamIdFromSubject } from "../src/cli/apple";
-import { appKeyFingerprint, certificateUsers, initAction, keyPins } from "../src/cli/init";
+import { appKeyFingerprint, certificateUsers, initAction, keyPins, offerSparkleKey } from "../src/cli/init";
 import { appManifest } from "../src/cli/hubapp";
 import { fillWorkflow, sparkleEnv, sparkleLabels } from "../src/cli/hubfiles";
 import { parseConfig } from "../src/config";
 import { generateKeyPairSync } from "node:crypto";
+import { newSparkleKey, sparkleRef } from "../src/cli/keystore";
 import { TapsterError } from "../src/errors";
+import { GitHub } from "../src/github";
+import { memoryStore } from "./helpers/memstore";
 import pins from "../templates/pins.json";
 
 test("the App asks only for what tapster needs", () => {
@@ -135,4 +138,36 @@ packages:
   const flow = withCert.files.find((f) => f.path === FLOW)!.content;
   expect(flow).toBe(fillWorkflow(readFileSync("templates/hub/tapster.yml", "utf8"), pins, { sha, tag: "main" }, { sparkle: ["shared"], certificates: ["acme"] }, 10));
   expect(flow.split("MACOS_SIGN_P12_ACME: ${{ secrets.MACOS_SIGN_P12_ACME }}").length).toBe(3);
+});
+
+test("init --sparkle leaves the account open unless one is named", () => {
+  expect(initAction(["--sparkle", "pix"])).toEqual({ kind: "sparkle", label: "pix", account: null });
+  expect(initAction(["--sparkle", "pix", "--account", "mine"])).toEqual({ kind: "sparkle", label: "pix", account: "mine" });
+});
+
+test("add offers to store a missing Sparkle key only when this keychain holds it", async () => {
+  const store = memoryStore();
+  const key = newSparkleKey();
+  const saved: string[] = [];
+  const asked: string[] = [];
+  const io = (answer: boolean, fail = false) => ({
+    store,
+    askYes: async (q: string) => (asked.push(q), answer),
+    save: async (_: GitHub, hub: string, label: string, account: string | null) => {
+      if (fail) throw new TapsterError("no offline backup confirmed", "Back it up.");
+      saved.push(`${hub} ${label} ${account}`);
+      return key.publicKey;
+    },
+  });
+  const gh = new GitHub("t");
+  const offer = (publicKey: string | null, o = io(true)) => offerSparkleKey(gh, "o/hub", { label: "pix", publicKey }, o);
+  await offer(key.publicKey);
+  await store.save({ ...sparkleRef("pix"), comment: `key: ${key.publicKey}` }, key.seed);
+  await offer(null);
+  expect([asked, saved]).toEqual([[], []]);
+  await offer(key.publicKey, io(false));
+  expect([asked.length, saved]).toEqual([1, []]);
+  await offer(key.publicKey, io(true, true));
+  await offer(key.publicKey);
+  expect(saved).toEqual(["o/hub pix pix"]);
 });

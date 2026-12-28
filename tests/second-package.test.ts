@@ -111,7 +111,8 @@ test("add in a listed repository proposes an app the hub does not list as a new 
   expect(said).toContain("checksums.txt");
   expect(said).toContain("attest");
   expect(said).toContain("ring the hub's doorbell once, after every file is attached");
-  expect(said).toContain("tapster init --sparkle aimsusage");
+  expect(said).toContain("the hub does not hold the Sparkle key aimsusage yet and cannot publish aims-usage without it");
+  expect(added.sparkle).toEqual({ label: "aimsusage", publicKey: KEY });
   expect(said).not.toContain("already has the entry for aims");
   expect(readFileSync(join(dir, ".github/workflows/release.yml"), "utf8")).toBe(flow);
   expect(readFileSync(join(dir, ".goreleaser.yaml"), "utf8")).toBe(goreleaser);
@@ -125,6 +126,30 @@ test("add in a listed repository proposes an app the hub does not list as a new 
   expect(invalid).toEqual([]);
   expect(config.packages.map((p) => [p.name, p.repo, p.kind])).toEqual([["aims", "octo/aims", "go"], ["aims-usage", "octo/aims", "app"]]);
   expect((parse(proposed) as { packages: Record<string, unknown>[] }).packages[1]).toMatchObject({ app: "Aims Usage.app", bundle_id: "com.octo.aims.usage", assets: { "darwin-arm64": "Aims-Usage-{version}.app.tar.gz" }, sparkle: { key: "aimsusage", feed: "aims-usage.xml" } });
+});
+
+test("add asks for no Sparkle key the hub holds and still asks once the entry is proposed or merged", async () => {
+  const gh = (fake: FakeHub) => new GitHub("t", fake.fetch, async () => {}, "user");
+  const stored = new FakeHub("octo");
+  hubWith(stored, AIMS).env!.secrets.add("SPARKLE_KEY_AIMSUSAGE");
+  const lines: string[] = [];
+  const first = await addProject(gh(stored), await clone("stored"), "octo/aims", "octo/homebrew-tap", facts, addOptions([]), (l) => lines.push(l));
+  expect(first.sparkle).toBeNull();
+  expect(lines.join("\n")).not.toContain("the hub does not hold the Sparkle key");
+  const waiting = new FakeHub("octo");
+  const hub = hubWith(waiting, " []\n");
+  const dir = join(base, "waiting");
+  write(dir, { "project.yml": XCODEGEN });
+  await run("git", ["-C", dir, "init", "-q", "-b", "main"]);
+  await run("git", ["-C", dir, "remote", "add", "origin", "git@github.com:octo/aims.git"]);
+  const proposed = await addProject(gh(waiting), dir, "octo/aims", "octo/homebrew-tap", facts, addOptions([]), () => {});
+  expect(proposed.pr).toBe(hub.pulls[0]!.html_url);
+  const again = await addProject(gh(waiting), dir, "octo/aims", "octo/homebrew-tap", facts, addOptions([]), () => {});
+  expect(again).toMatchObject({ pr: proposed.pr, entry: null, sparkle: { label: "aims", publicKey: KEY } });
+  hub.files!.set("tapster.yml", hub.branches.get("tapster-add-aims")!.get("tapster.yml")!);
+  hub.pulls.length = 0;
+  const merged = await addProject(gh(waiting), dir, "octo/aims", "octo/homebrew-tap", facts, addOptions([]), () => {});
+  expect(merged).toMatchObject({ pr: null, entry: null, sparkle: { label: "aims", publicKey: KEY } });
 });
 
 test("add for a package the hub lists already keeps today's answer, beside a second package", async () => {

@@ -22,6 +22,7 @@ function fixture() {
   const store: Store = {
     kind: "keychain",
     async exists(ref) { return values.has(ref.account); },
+    async comment() { return null; },
     async save(ref, value) { values.set(ref.account, value); },
     async read(ref) { return values.get(ref.account) ?? null; },
     async remove() { throw Error("unexpected deletion"); },

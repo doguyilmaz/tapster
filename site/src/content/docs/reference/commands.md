@@ -59,7 +59,7 @@ rewrite the hub workflow for the tapster that runs them; review the diff before 
 | `init --every <minutes>` | Sets how often the hub looks for drafts: 5, 6, 10, 12, 15, 20 or 30 minutes. Longer intervals must be 60 minutes times a divisor of 24. The default is 10 for a public hub and 60 for a private one. |
 | `init --workflow` | Rewrites the hub workflow, pinned to the tapster that runs the command. See [Upgrade tapster](/guides/upgrade/). |
 | `init --tapster <commit>` | Pins the workflow to a specific tapster commit. Goes with `init` or `init --workflow`. |
-| `init --sparkle <label> [--account <account>]` | Stores a Sparkle key from your login keychain in the hub. See [Mac apps with Sparkle](/guides/sparkle/). |
+| `init --sparkle <label> [--account <account>]` | Stores a Sparkle key from your login keychain in the hub. Without `--account`, tapster looks under the label and `ed25519`. See [Mac apps with Sparkle](/guides/sparkle/). |
 | `init --sparkle <label> --new` | Makes a new Sparkle key, keeps it in your login keychain and stores it in the hub. |
 | `init --linux` | Makes the key that signs the apt and dnf repositories and turns on GitHub Pages. Needs GnuPG. See [apt and dnf](/guides/linux/). |
 | `init --doorbell` | Deploys the Worker that starts the hub when a project releases, through Cloudflare's API. Asks for a Cloudflare API token with a hidden prompt. Set `CLOUDFLARE_API_TOKEN` to skip the prompt. When the token reaches several accounts, tapster asks which one; `CLOUDFLARE_ACCOUNT_ID` answers that in advance. See [Faster releases](/guides/doorbell/). |

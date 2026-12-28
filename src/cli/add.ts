@@ -20,17 +20,18 @@ import { parsePlist } from "../plist";
 import { PROJECT_FILE, readProjectApp } from "../project-app";
 import { descProblems } from "../render";
 import { createProtection } from "../rulesets";
+import { sparkleSecret } from "../sparkle-key";
 import { ringStep } from "./doorbell";
 import pinsJson from "../../templates/pins.json";
 import appTemplate from "../../templates/project/app-release.yml" with { type: "text" };
 import bunTemplate from "../../templates/project/bun-release.yml" with { type: "text" };
-import { currentRepo, setEnvSecret, setRepoVariable, userGitHub } from "./gh";
+import { currentRepo, hubEnv, setEnvSecret, setRepoVariable, userGitHub } from "./gh";
 import { removeTemp, tempDir } from "./temp";
 import { highestTag, nextTag, releasableParent, tagCommand } from "../web/status";
 import { headOf, releaseTriggers, withParentTag } from "../web/api/status";
 import { type HubEntry, YAML_OUT, appInstallUrl, autoTagSteps, goreleaserCask, hasHomebrew, keepStyle, binName, bunEntry, descriptionNote, entryExtras, goEntry, hubEntries, hubFacts, hubName, installSentence, proposeEntry, proposeUpdate, releaseEntry, releaseSecrets, repoTags, tagRefs, withoutMac } from "./hubpr";
 import { ask, askYes } from "./prompt";
-import { sparkleKeyFor } from "./init";
+import { type SparkleGap, offerSparkleKey, sparkleKeyFor } from "./init";
 import { mustRead, readRegular, readSmall, writeInside } from "./paths";
 import { AUTO_FILE, autoMode, autoWorkflow, checkAutoReleaseWorkflow, type AutoMode } from "./auto";
 
@@ -678,7 +679,17 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
   for (const m of found?.manual ?? []) say(byHand(m));
 }
 
-export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"] };
+// The Sparkle key the project's entry names, when the hub does not hold it.
+async function sparkleGap(gh: GitHub, hub: string, name: string, proposed: string | null, waits: boolean): Promise<SparkleGap | null> {
+  const listed = proposed ?? (await readHubFile(gh, hub, "tapster.yml", waits ? `tapster-add-${name}` : "main").then((t) => (t === null ? null : entryText(t, name)), () => null));
+  const s = listed === null ? undefined : (parse(listed) as { sparkle?: { key?: string; public_key?: string } }[] | null)?.[0]?.sparkle;
+  if (!s?.key) return null;
+  const secrets = await hubEnv(gh, hub, "secrets").catch(() => null);
+  if (!secrets || secrets.some((x) => x.name === sparkleSecret(s.key!))) return null;
+  return { label: s.key, publicKey: /^[A-Za-z0-9+/]{43}=$/.test(s.public_key ?? "") ? s.public_key! : null };
+}
+
+export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"]; sparkle: SparkleGap | null };
 
 export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, revision?: string): Promise<Added> {
   const { slug } = facts;
@@ -762,6 +773,8 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
       if (opts.dependabot && e.reason.includes("is already in")) say("  Its existing entry needs protection: dependabot, or the hub refuses the project.");
     }
   } else if (!existing) say(`- no hub entry yet: ${reason}`);
+  const sparkle = await sparkleGap(gh, hub, name, entry, Boolean(existing?.pr));
+  if (sparkle) say(`- the hub does not hold the Sparkle key ${sparkle.label} yet and cannot publish ${name} without it. Store it under Optional extras in tapster setup or run tapster init --sparkle ${sparkle.label} in a clone of the hub`);
   const bell = await hubDoorbell(gh, hub);
   if (bell) {
     await setRepoVariable(repo, "TAPSTER_DOORBELL", bell);
@@ -771,7 +784,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
   if (secrets.length) say(`- ${repo} still holds release secrets that the hub replaces: ${secrets.join(", ")}. Delete them once the hub has published a release: gh secret delete <name> --repo ${repo}`);
   const installUrl = await appInstallUrl(gh, slug, repo);
   say(installSentence(repo, installUrl));
-  return { pr, head, entry, installUrl, files: prepared.files, kind: prepared.kind };
+  return { pr, head, entry, installUrl, files: prepared.files, kind: prepared.kind, sparkle };
 }
 
 export const projectName = (repo: string) => repo.split("/")[1]!.toLowerCase().replace(/[^a-z0-9-]/g, "-");
@@ -787,7 +800,8 @@ export async function add(args: string[]): Promise<void> {
   const dirty = await changedPaths(dir, [`.github/workflows/${opts.workflow}`, AUTO_FILE, ".goreleaser.yaml", ".goreleaser.yml", PROJECT_FILE]);
   if (dirty.length) throw new TapsterError(`Local changes in ${dirty.join(", ")}`, "Commit or stash them before running tapster add.");
   await remember();
-  await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, live.revision);
+  const added = await addProject(gh, dir, repo, hub, facts, opts, (line) => console.log(line), process.stdin.isTTY ? askApp(gh, hub) : asFound, live.revision);
+  if (added.sparkle && process.stdin.isTTY) await offerSparkleKey(gh, hub, added.sparkle);
   const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup, under Projects.");
   console.log(`\nReview the changes with git diff, then commit and push them.\n${hint}`);
 }

@@ -8,6 +8,8 @@ export type KeyRef = { service: string; account: string; label: string; comment?
 export type Store = {
   kind: "keychain" | "secret-service";
   exists(ref: KeyRef): Promise<boolean>;
+  // The note saved beside the item, which macOS shows without asking the user. null where there is none.
+  comment(ref: KeyRef): Promise<string | null>;
   save(ref: KeyRef, secret: string): Promise<void>;
   read(ref: KeyRef): Promise<string | null>;
   remove(ref: KeyRef): Promise<void>;
@@ -67,9 +69,16 @@ const SECURITY = "/usr/bin/security";
 const OSASCRIPT = "/usr/bin/osascript";
 const SECRET_TOOL = "/usr/bin/secret-tool";
 
+// security prints a comment with a line break as hex followed by its escaped text.
+export const itemComment = (attributes: string): string | null => /^\s*"icmt"<blob>=(?:0x[0-9A-F]+\s+)?"(.*)"\s*$/m.exec(attributes)?.[1] ?? null;
+
 const keychain: Store = {
   kind: "keychain",
   exists: async (ref) => (await runPath(SECURITY, "security", ["find-generic-password", "-s", ref.service, "-a", ref.account], { allowFail: true })).code === 0,
+  async comment(ref) {
+    const res = await runPath(SECURITY, "security", ["find-generic-password", "-s", ref.service, "-a", ref.account], { allowFail: true });
+    return res.code === 0 ? itemComment(res.stdout) : null;
+  },
   async save(ref, secret) {
     let script: string | null = null;
     try {
@@ -97,6 +106,7 @@ const keychain: Store = {
 const secretService: Store = {
   kind: "secret-service",
   exists: async (ref) => (await secretService.read(ref)) !== null,
+  comment: async () => null,
   async save(ref, secret) {
     const res = await runPath(SECRET_TOOL, "secret-tool", secretToolArgs(ref), { stdin: secret, allowFail: true });
     if (res.code !== 0) throw new TapsterError("the Secret Service refused the key", "Unlock your keyring (GNOME Keyring or KWallet) and run this again.");
@@ -115,6 +125,17 @@ const secretService: Store = {
 export function localStore(platform: string = process.platform, has: (path: string) => boolean = existsSync): Store | null {
   if (platform === "darwin") return has(SECURITY) && has(OSASCRIPT) ? keychain : null;
   if (platform === "linux") return has(SECRET_TOOL) ? secretService : null;
+  return null;
+}
+
+export const sparkleRef = (account: string): KeyRef => ({ service: "https://sparkle-project.org", account, label: "Private key for signing Sparkle updates" });
+
+// The account whose Sparkle key has this public half. generate_keys and tapster both note it beside the key, so macOS
+// need not ask the user. ed25519 is the account generate_keys uses by default.
+export async function sparkleAccount(store: Store | null, label: string, publicKey: string): Promise<string | null> {
+  for (const account of store ? new Set([label, "ed25519"]) : []) {
+    if ((await store!.comment(sparkleRef(account)))?.includes(publicKey)) return account;
+  }
   return null;
 }
 

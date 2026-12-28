@@ -17,12 +17,12 @@ import { appInstallation, appManifest, storeApp } from "./hubapp";
 import { type Certificate, type LabelNotary, checkKeyId, checkP8, inspectP12, labelNotary, labelNotaryRemoved, notaryKey, saveCertificate, saveNotary, verifyNotary } from "./apple";
 import { doorbellRepos, rotateDoorbell, setupDoorbell } from "./doorbell";
 import { currentRepo, deleteEnvSecret, hubEnv, setEnvSecret, setEnvVariable, userGitHub } from "./gh";
-import { localStore, newSparkleKey, requireStore } from "./keystore";
+import { localStore, newSparkleKey, requireStore, sparkleAccount, sparkleRef } from "./keystore";
 import { findGpg, finishLinuxRotation, linuxKeyAllowed, makeLinuxKey } from "./linuxkey";
 import { cleanPath, readInput } from "./paths";
 import { waitFor } from "./poll";
 import { cronFor, everyFromFlow } from "./schedule";
-import { FLOW, type HubLabels, PIN, type Schedule, hubFiles, hubLabels, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, workflowFile } from "./hubfiles";
+import { FLOW, type HubLabels, PIN, type Schedule, hubFiles, hubLabels, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, sparklePin, workflowFile } from "./hubfiles";
 import { ask, askYes } from "./prompt";
 
 export function initSteps(have: { vars: string[]; secrets: string[] }, mac: boolean): string[] {
@@ -243,18 +243,20 @@ async function storeSparkle(gh: GitHub, hub: string, label: string, seed: string
   console.log(`Stored SPARKLE_KEY_${label.toUpperCase()} in the hub${passed === "committed" ? ` and passed it to the sparkle step of ${FLOW} on main` : ""}.`);
 }
 
-const sparkleRef = (account: string) => ({ service: "https://sparkle-project.org", account, label: "Private key for signing Sparkle updates" });
 const checkLabel = (label: string) => {
   if (!/^[a-z0-9]+$/.test(label)) throw new TapsterError(`${label} is not a valid label`, "Use lowercase letters and digits, as in sparkle.key.");
 };
 
-// Stores the keychain's Sparkle key of account under label and returns its public key.
-export async function storeSparkleKey(gh: GitHub, hub: string, label: string, account: string): Promise<string> {
+// Stores the keychain's Sparkle key of account under label and returns its public key. Without an account, it is the
+// one whose key tapster.yml pins for the label.
+export async function storeSparkleKey(gh: GitHub, hub: string, label: string, named: string | null): Promise<string> {
   checkLabel(label);
   const config = await mainConfig(gh, hub);
+  const pin = sparklePin(config, label);
+  const account = named ?? (pin ? await sparkleAccount(localStore(), label, pin) : null) ?? "ed25519";
   console.log("macOS asks whether tapster may read the Sparkle key from your keychain; choose Allow.");
   const read = await run("security", ["find-generic-password", "-s", "https://sparkle-project.org", "-a", account, "-w"], { allowFail: true });
-  if (read.code !== 0) throw new TapsterError(`the login keychain has no Sparkle key for the account ${account}`, "Pass the account generate_keys used with --account (ed25519 by default).");
+  if (read.code !== 0) throw new TapsterError(`the login keychain gave no Sparkle key for the account ${account}`, "Choose Allow when macOS asks. If the key has another account, pass it with --account.");
   const text = read.stdout.trim();
   const key = decodeSparkleKey(text);
   const users = keyPins(config, label, key.publicKey);
@@ -265,6 +267,19 @@ export async function storeSparkleKey(gh: GitHub, hub: string, label: string, ac
   if (!confirmed(backup)) throw new TapsterError("no offline backup confirmed", "Use tapster sparkle backup to create an encrypted copy and save the recovery code separately.");
   await storeSparkle(gh, hub, label, text);
   return key.publicKey;
+}
+
+// Offers to store the key an app was just added with, when this computer's keychain holds it.
+export async function offerSparkleKey(gh: GitHub, hub: string, gap: SparkleGap, io = { store: localStore(), askYes, save: storeSparkleKey }): Promise<void> {
+  const account = gap.publicKey ? await sparkleAccount(io.store, gap.label, gap.publicKey) : null;
+  if (!account) return;
+  if (!(await io.askYes(`\nYour keychain holds the Sparkle key ${gap.label}. Store it in the hub now? [Y/n] `))) return;
+  try {
+    await io.save(gh, hub, gap.label, account);
+  } catch (e) {
+    if (!(e instanceof TapsterError)) throw e;
+    console.log(`The Sparkle key was not stored: ${e.reason}. ${e.fix}`);
+  }
 }
 
 // Creates a Sparkle key in the keychain and stores it in the hub once the user keeps an offline copy.
@@ -292,6 +307,9 @@ export async function createSparkleKey(gh: GitHub, hub: string, label: string): 
   await storeSparkle(gh, hub, label, key.seed);
   return { publicKey: key.publicKey, stored: true };
 }
+
+// A Sparkle key an entry names that the hub does not hold. publicKey is null while the entry has a placeholder.
+export type SparkleGap = { label: string; publicKey: string | null };
 
 export type SparkleKeyFor = { publicKey: string; stored: boolean };
 
@@ -418,7 +436,7 @@ export type InitAction =
   | { kind: "rotate"; what: "app" | "certificate" | "notary" | "doorbell" | "linux" | "linux-finish" }
   | { kind: "doorbell" }
   | { kind: "linux" }
-  | { kind: "sparkle"; label: string; account: string }
+  | { kind: "sparkle"; label: string; account: string | null }
   | { kind: "sparkle-new"; label: string }
   | { kind: "certificate"; label: string; notaryOnly: boolean }
   | { kind: "workflow" };
@@ -440,7 +458,7 @@ export function initAction(args: string[]): InitAction {
   if (a === "--linux" && args.length === 1) return { kind: "linux" };
   if (a === "--workflow" && args.length === 1) return { kind: "workflow" };
   if (a === "--sparkle" && b && !b.startsWith("-")) {
-    if (args.length === 2) return { kind: "sparkle", label: b, account: "ed25519" };
+    if (args.length === 2) return { kind: "sparkle", label: b, account: null };
     if (c === "--new" && args.length === 3) return { kind: "sparkle-new", label: b };
     if (c === "--account" && d && args.length === 4) return { kind: "sparkle", label: b, account: d };
   }
