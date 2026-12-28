@@ -227,7 +227,7 @@ test("an app whose Sparkle key the hub lacks has a blocker with the command that
   const before = hub.files!.get("tapster.yml")!;
   const blockers = async (tool: string) => JSON.stringify((await call(tool, { repo: "octo/ebb" })).result.structuredContent!.blockers);
   try {
-    hub.files!.set("tapster.yml", `version: 1\ntap: octo/tap\npackages:\n  - { name: ebb, repo: octo/ebb, kind: app, app: Ebb.app, bundle_id: com.octo.Ebb, assets: { darwin-arm64: "Ebb-{version}.app.tar.gz" }, dmg: { name: "Ebb-{version}.dmg" }, sparkle: { key: ebb, public_key: "${"A".repeat(43)}=" } }\n`);
+    hub.files!.set("tapster.yml", `version: 1\ntap: octo/tap\npackages:\n  - { name: ebb, repo: octo/ebb, kind: app, app: Ebb.app, bundle_id: com.octo.Ebb, assets: { darwin-arm64: "Ebb-{version}.app.tar.gz" }, dmg: { name: "Ebb-{version}.dmg" }, sparkle: { key: ebb, public_key: "${"A".repeat(43)}=", next_key: later, next_public_key: "${"B".repeat(43)}=" } }\n`);
     for (const tool of ["plan_release", "explain_blocker"]) {
       expect(await blockers(tool)).toContain("The hub does not hold the Sparkle key ebb.");
       expect(await blockers(tool)).toContain("tapster init --sparkle ebb");

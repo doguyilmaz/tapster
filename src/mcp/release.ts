@@ -1,7 +1,6 @@
 import { analyzeClones } from "../auto/local";
 import { AUTO_FILE, autoMode } from "../cli/auto";
 import { currentRepo, hubEnv } from "../cli/gh";
-import { sparkleLabels } from "../cli/hubfiles";
 import { tagCommit, tagRefs } from "../cli/hubpr";
 import { parseHub, waitingSiblings } from "../config";
 import { noteIn } from "../draftnote";
@@ -38,7 +37,7 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   if (!pkgs.length && !blockers.length) blockers.push({ reason: "Project missing from this hub.", fix: "Propose the entry through tapster setup or tapster add." });
   if (pkgs.some((p) => p.sparkle)) {
     const secrets = await hubEnv(gh, hub, "secrets").catch(() => null);
-    for (const label of secrets ? sparkleLabels({ packages: pkgs }) : []) {
+    for (const label of secrets ? new Set(pkgs.flatMap((p) => p.sparkle?.key ?? [])) : []) {
       if (!secrets!.some((s) => s.name === sparkleSecret(label))) blockers.push({ reason: `The hub does not hold the Sparkle key ${label}.`, fix: `The user runs tapster init --sparkle ${label} in a clone of the hub and allows the keychain read or stores it in tapster setup under Optional extras.` });
     }
   }
