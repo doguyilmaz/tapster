@@ -69,7 +69,7 @@ export const TOOLS: Tool[] = [
   {
     name: "plan_release",
     title: "Preview the next release",
-    description: "Predict the tag using the current planner, remote Git refs and a complete local clone. Mode describes the workflow file. No tag or dispatch is made.",
+    description: "Predict the tag using the current planner, the project's tags and its branch history on GitHub. Mode describes the workflow file. No tag or dispatch is made.",
     input: z.object({ ...project, bump: z.enum(["auto", "patch", "minor", "major"]).optional().describe("Simulate the minimum bump for a manual workflow dispatch.") }),
     readOnly: true,
     async run(args, ctx) {

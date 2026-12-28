@@ -101,7 +101,9 @@ you.
 - For a project's setup, tapster fetches the latest commit of its default branch into a private folder under
   `~/.tapster/cache`. It only reads there and runs no git hooks or filters. The changes go to GitHub as a pull request, so
   your own clone stays as it is. tapster removes the copy two minutes after its last use, when you open another
-  project and when it stops. The next start removes what a crash left behind. Your GitHub sign-in is never written to that folder.
+  project and when it stops. The next start removes what a crash left behind.
+  To suggest a version, tapster fetches the default branch's commits and file names there and removes them once it has read them.
+  Your GitHub sign-in is never written to that folder.
 - Before it writes to the hub's `main`, tapster runs the hub's own check: if someone else changed `main` since your last
   push, it stops, because a write from you would mark their commits as reviewed.
 

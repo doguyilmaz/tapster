@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { realpathSync, rmSync } from "node:fs";
+import { readdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { installationProblems } from "../src/action/check";
+import { checkoutRoot } from "../src/fetch";
 import { GitHub } from "../src/github";
 import { handle, serve, TOOLS } from "../src/mcp/server";
 import type { Deps } from "../src/web/server";
-import { sampleHome } from "../scripts/demo";
+import { originOf, pushTo, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 
 const fake = new FakeHub("octo");
@@ -24,7 +25,7 @@ beforeAll(async () => {
   ];
   const gh = new GitHub("t", (url, init) => fake.fetch(url, init), async () => {}, "user");
   ctx = {
-    deps: { github: async () => gh, fetch: fake.fetch as typeof fetch, home, cwd: home, pin: null, log: () => {}, open: () => {}, notary: async () => false, keychain: async () => null, gpg: async () => null, store: () => null, platform: "darwin", where: { exec: "", script: "", sha: null }, run: async () => ({ code: 1, stdout: "", stderr: "" }), exit: () => {} },
+    deps: { github: async () => gh, fetch: fake.fetch as typeof fetch, home, origin: (repo) => originOf(home, repo), cwd: home, pin: null, log: () => {}, open: () => {}, notary: async () => false, keychain: async () => null, gpg: async () => null, store: () => null, platform: "darwin", where: { exec: "", script: "", sha: null }, run: async () => ({ code: 1, stdout: "", stderr: "" }), exit: () => {} },
     gh: async () => gh,
   };
 });
@@ -281,39 +282,26 @@ test("upgrade preview lists changes without writing files or returning their con
   }
 });
 
-test("MCP plans with remote objects and committed path rules, never tagging or reading dirty files", async () => {
-  const cwd = join(home, "preview");
-  await Bun.$`git init -q ${cwd} && git -C ${cwd} remote add origin https://github.com/octo/ebb.git`.quiet();
-  const git = async (...args: string[]) => (await Bun.$`git -C ${cwd} -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false ${args}`.quiet()).text().trim();
-  await git("commit", "--allow-empty", "-m", "start");
-  const base = await git("rev-parse", "HEAD");
-  await Bun.write(join(cwd, "bin.ts"), "source");
-  await Bun.write(join(cwd, ".github/tapster-release.json"), '{"minorPaths":["bin.ts"]}');
-  await git("add", ".");
-  await git("commit", "-m", "fix: update command");
-  await Bun.write(join(cwd, ".github/tapster-release.json"), "broken");
+test("MCP plans from the branch history on GitHub and committed path rules, never tagging", async () => {
+  const dir = originOf(home, "octo/ebb");
   const ebb = fake.get("octo/ebb")!;
   const saved = { head: ebb.head, releases: ebb.releases, tags: ebb.tags, commit: ebb.commit };
-  const previous = ctx.deps.cwd;
-  ctx.deps.cwd = cwd;
   try {
     ebb.releases = [];
-    ebb.head = await git("rev-parse", "HEAD");
     ebb.commit = { message: "fix: update command", date: "2026-10-20T00:00:00Z" };
-    ebb.tags = new Map([["v1.0.0", base]]);
+    ebb.tags = new Map([["v1.0.0", ebb.head!]]);
+    pushTo(fake, home, "octo/ebb", { "bin.ts": "source", ".github/tapster-release.json": '{"minorPaths":["bin.ts"]}' }, "fix: update command");
     const args = { repo: "octo/ebb", hub: "octo/homebrew-tap" };
     expect((await call("plan_release", args)).result.structuredContent).toMatchObject({ highest: "v1.0.0", tag: "v1.1.0", commits: 1 });
     expect((await call("plan_release", { ...args, bump: "major" })).result.structuredContent?.tag).toBe("v2.0.0");
-    await Bun.write(join(cwd, ".github/tapster-release.json"), '{"ignorePaths":["bin.ts"]}');
-    await git("commit", "-am", "Configure path rules");
-    ebb.head = await git("rev-parse", "HEAD");
+    pushTo(fake, home, "octo/ebb", { ".github/tapster-release.json": '{"ignorePaths":["bin.ts"]}' }, "Configure path rules");
     expect((await call("plan_release", args)).result.structuredContent).toMatchObject({ tag: null, blocked: false, commits: 2 });
     ebb.head = "e".repeat(40);
     expect((await call("plan_release", args)).result.structuredContent?.tag).toBeNull();
-    expect(await git("tag")).toBe("");
+    expect((await Bun.$`git -C ${dir} tag`.quiet()).text()).toBe("");
     expect(ebb.tags.size).toBe(1);
+    expect(readdirSync(checkoutRoot(home))).toEqual([]);
   } finally {
-    ctx.deps.cwd = previous;
     Object.assign(ebb, saved);
   }
 });

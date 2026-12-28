@@ -36,8 +36,8 @@ The tools use your GitHub CLI sign-in, like every tapster command. They find you
 in or from your only hub; pass `hub` to pick another one.
 
 For a release preview, pass `repo` as `owner/project`. Optionally pass `bump` as `patch`, `minor` or `major` to
-simulate a manual run. Tapster reads the GitHub tip and tags and needs their history in a full local clone.
-It leaves your checkout and tags untouched. A project with an older automatic workflow may choose a different bump.
+simulate a manual run. Tapster reads the tip, the tags and the commits between them from GitHub and needs no clone.
+A project with an older automatic workflow may choose a different bump.
 Check the reported mode before expecting an automatic release.
 
 For a custom Mac app, compare `declaredApp.bundleId` in the local project with `appSigning.bundleId` in

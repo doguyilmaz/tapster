@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { GitHub } from "../src/github";
-import { Checkouts, checkoutRoot } from "../src/web/checkouts";
+import { checkoutRoot } from "../src/fetch";
+import { Checkouts } from "../src/web/checkouts";
 import { originOf, pushTo, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
 
@@ -14,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
-const open = (idle?: number) => new Checkouts(home, (repo) => originOf(home, repo), idle);
+const open = (idle?: number) => new Checkouts({ home, origin: (repo) => originOf(home, repo) }, idle);
 const copies = () => (existsSync(checkoutRoot(home)) ? readdirSync(checkoutRoot(home)) : []);
 const gone = async () => {
   for (let i = 0; i < 100 && copies().length; i++) await Bun.sleep(10);
@@ -62,7 +63,7 @@ test("a copy in use stays until its reader is done", async () => {
 test("a failed fetch leaves nothing behind and the next one starts over", async () => {
   rmSync(checkoutRoot(home), { recursive: true, force: true });
   let broken = true;
-  const c = new Checkouts(home, (repo) => (broken ? join(home, "missing") : originOf(home, repo)));
+  const c = new Checkouts({ home, origin: (repo) => (broken ? join(home, "missing") : originOf(home, repo)) });
   await expect(c.use(gh, "octo/ebb", async () => {})).rejects.toMatchObject({ reason: "tapster could not fetch octo/ebb from GitHub" });
   expect(copies()).toEqual([]);
   broken = false;
@@ -88,7 +89,7 @@ test("a process that ends takes its copies with it", async () => {
   const script = `
     import { Checkouts } from ${JSON.stringify(join(import.meta.dir, "../src/web/checkouts.ts"))};
     const gh = { getRepo: async () => ({ default_branch: "main" }), json: async () => ({ object: { sha: ${JSON.stringify(fake.get("octo/ebb")!.head)} } }), gitHeader: () => "" };
-    await new Checkouts(${JSON.stringify(home)}, () => ${JSON.stringify(originOf(home, "octo/ebb"))}).use(gh, "octo/ebb", async ({ dir }) => console.log(dir));
+    await new Checkouts({ home: ${JSON.stringify(home)}, origin: () => ${JSON.stringify(originOf(home, "octo/ebb"))} }).use(gh, "octo/ebb", async ({ dir }) => console.log(dir));
     if (process.argv.includes("wait")) await Bun.sleep(60_000);`;
   for (const signal of [null, "SIGTERM"] as const) {
     const child = Bun.spawn([process.execPath, "-e", script, ...(signal ? ["wait"] : [])], { stdout: "pipe" });

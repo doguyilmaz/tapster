@@ -95,7 +95,8 @@ with a slash. Globs and parent paths are rejected. `ignorePaths` takes priority 
 Use a regular file up to 16 KiB. Changing the rules alone can affect changes waiting since the last tag.
 
 When upgrading, regenerate the workflow with `tapster add --auto push` (or `tapster add --auto` for daily checks)
-and commit it with the rules. The setup page and MCP need a full clone with the latest commit to apply them.
+and commit it with the rules. The setup page and MCP read the rules and the history from GitHub, so
+their suggestions follow the same rules without a clone.
 
 The skipped paths are `docs/`, `doc/`, `.github/`, `.agents/` and `.claude/`, plus root README, CHANGELOG,
 CONTRIBUTING, CODE_OF_CONDUCT and LICENSE files. Unknown paths, dependencies, build files and assets count as code.

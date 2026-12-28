@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { useGhWrite } from "../src/cli/gh";
+import { checkoutRoot } from "../src/fetch";
 import { GitHub } from "../src/github";
 import { withNote } from "../src/draftnote";
 import type { AddView, DiffView, FollowView, InspectView, ProjectStatus, ReachView, StatusView } from "../src/web/contract";
@@ -10,7 +11,7 @@ import { type HubCheck, reachFromCheck } from "../src/web/api/reach";
 import { reachNote, readReachNote } from "../src/reachnote";
 import { adaptGoreleaser, adaptReleaseWorkflow, bunWorkflow } from "../src/cli/add";
 import { AUTO_FILE, autoWorkflow } from "../src/cli/auto";
-import { listAims, sampleHome } from "../scripts/demo";
+import { listAims, originOf, pushTo, sampleHome } from "../scripts/demo";
 import pins from "../templates/pins.json";
 import { FakeHub } from "./helpers/fakehub";
 import { type Call, webApp } from "./helpers/web";
@@ -64,20 +65,42 @@ test("status counts commits once, keeps the count for large ranges and never mar
   } finally { fake.fetch = fetch; }
 });
 
-test("status avoids a message-only suggestion when project rules need a full clone", async () => {
+test("path rules decide the suggestion from the branch history on GitHub, which is read once and not kept", async () => {
   const repo = fake.get("octo/aims")!;
   const path = ".github/tapster-release.json";
-  const before = repo.head;
+  const saved = { head: repo.head, tags: repo.tags };
   const fetch = fake.fetch;
+  const root = checkoutRoot(home);
+  let compared = 0;
+  fake.fetch = async (input, init) => {
+    if (String(input).includes("/repos/octo/aims/compare/")) {
+      compared++;
+      return Response.json({ status: "ahead", ahead_by: 1, total_commits: 1, commits: [{ commit: { message: "feat: new page" } }] });
+    }
+    return fetch(input, init);
+  };
   try {
-    repo.head = "6".repeat(40);
-    repo.files!.set(path, '{"ignorePaths":["site/"]}');
-    fake.fetch = async (input, init) => String(input).includes("/repos/octo/aims/compare/")
-      ? Response.json({ status: "ahead", ahead_by: 1, total_commits: 1, commits: [{ commit: { message: "feat: new page" } }] })
-      : fetch(input, init);
-    expect((await aims()).release).toMatchObject({ changes: { commits: 1 }, suggest: null, decision: expect.stringContaining("full clone") });
+    repo.tags = new Map([["v0.2.1", repo.head!]]);
+    const rules = '{"ignorePaths":["site/"]}';
+    pushTo(fake, home, "octo/aims", { [path]: rules }, "chore: ignore the site");
+    pushTo(fake, home, "octo/aims", { "site/index.html": "new" }, "feat: new page");
+    repo.files!.set(path, rules);
+    expect((await aims()).release).toMatchObject({ changes: { commits: 2 }, suggest: null, decision: expect.stringContaining("No changes remain") });
+    pushTo(fake, home, "octo/aims", { "bin.ts": "new" }, "feat: a flag");
+    expect((await aims()).release).toMatchObject({ changes: { commits: 3 }, suggest: { kind: "minor" } });
+    expect(compared).toBe(0);
+    const origin = originOf(home, "octo/aims");
+    renameSync(origin, `${origin}-away`);
+    try {
+      expect((await aims()).release).toMatchObject({ changes: { commits: 3 }, suggest: { kind: "minor" } });
+      repo.head = "6".repeat(40);
+      expect((await aims()).release).toMatchObject({ changes: { commits: 1 }, suggest: null, decision: expect.stringContaining("could not be read") });
+    } finally {
+      renameSync(`${origin}-away`, origin);
+    }
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
   } finally {
-    repo.head = before;
+    Object.assign(repo, saved);
     repo.files!.delete(path);
     fake.fetch = fetch;
   }
@@ -101,38 +124,12 @@ test("release comparison starts while the pinned workflow is still loading", asy
   };
   const result = aims();
   try {
-    await Bun.sleep(0);
+    for (let i = 0; i < 200 && !compared; i++) await Bun.sleep(5);
     expect(waiting).toBe(true);
     expect(compared).toBe(true);
   } finally {
     release();
     await result.finally(() => { fake.fetch = fetch; });
-  }
-});
-
-test("status starts GitHub reads but waits for the active clone scan before estimating a release", async () => {
-  const fetch = fake.fetch;
-  let finish!: (paths: { repo: string; path: string }[]) => void;
-  app.s.scans.set(HUB, new Promise((resolve) => { finish = resolve; }));
-  let compared = false;
-  let started = false;
-  fake.fetch = async (input, init) => {
-    if (String(input).includes("/repos/octo/aims/commits/HEAD")) started = true;
-    if (String(input).includes("/repos/octo/aims/compare/")) compared = true;
-    return fetch(input, init);
-  };
-  try {
-    const result = aims();
-    await Bun.sleep(0);
-    expect(started).toBe(true);
-    expect(compared).toBe(false);
-    finish([]);
-    await result;
-    expect(compared).toBe(true);
-  } finally {
-    finish([]);
-    app.s.scans.delete(HUB);
-    fake.fetch = fetch;
   }
 });
 

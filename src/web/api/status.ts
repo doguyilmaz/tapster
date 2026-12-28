@@ -1,11 +1,12 @@
 import { RELEASE_CONFIG } from "../../auto/analysis";
-import { analyzeClones } from "../../auto/local";
+import { type History, analyzeHistory } from "../../auto/remote";
 import { releaseFailure } from "./failure";
 import { parse } from "yaml";
 import { z } from "zod";
 import { noteIn } from "../../draftnote";
 import { GitHubError, TapsterError } from "../../errors";
 import { type GitHub, type Release as GitHubRelease, type Repo, early, limited } from "../../github";
+import type { Source } from "../../fetch";
 import { readHubFile } from "../../hubcommit";
 import { type PackageConfig, parseHub, siblings, waitingSiblings } from "../../config";
 import { protectionProblems } from "../../rulesets";
@@ -105,7 +106,7 @@ export function setupProblems(o: { kind: string; branch: string; workflowName: s
 type Shared = {
   gh: GitHub;
   hub: string;
-  scans: Session["scans"];
+  source: Source;
   memo: Map<string, unknown>;
   hubText: Promise<string | null>;
   pulls: Promise<Pull[]>;
@@ -126,7 +127,17 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
   const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
-  return { gh, hub, scans: s.scans, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+  return { gh, hub, source: s.deps, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+}
+
+// A range between two commits never changes, so the page fetches it once.
+async function historyOf(sh: Shared, repo: string, sha: string, highest: string, base: string): Promise<History> {
+  const key = `history ${repo.toLowerCase()} ${sha} ${highest} ${base}`;
+  const kept = (sh.memo.get(key) as Promise<History> | undefined) ?? analyzeHistory(sh.gh, repo, sha, highest, base, "auto", sh.source);
+  sh.memo.set(key, kept);
+  const history = await kept.catch((): History => ({ unavailable: "The branch history could not be read." }));
+  if ("unavailable" in history) sh.memo.delete(key);
+  return history;
 }
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
@@ -225,22 +236,16 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const comparisonP = early(atHeadP.then(async (atHead) => {
     let changes: ProjectStatus["release"]["changes"] = null;
     if (!tip || !highest || atHead) return { changes, suggest: null };
-    const clones = await sh.scans.get(sh.hub) ?? [];
-    const paths = clones.filter((c) => c.repo.toLowerCase() === e.repo.toLowerCase()).map((c) => c.path);
     const ref = refs.find((r) => r.name === highest);
-    if (paths.length && ref) {
-      const base = await tagCommit(gh, e.repo, ref).catch(() => null);
-      if (base) {
-        const local = await analyzeClones(paths, tip.sha, highest, base, "auto");
-        if ("decision" in local && local.decision) {
-          const { kind, reason } = local.decision;
-          return { changes: local.commits ? { since: highest, commits: local.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason };
-        }
-      }
+    const base = ref ? await tagCommit(gh, e.repo, ref).catch(() => null) : null;
+    const history = base ? await historyOf(sh, e.repo, tip.sha, highest, base) : null;
+    if (history && "decision" in history) {
+      const { kind, reason } = history.decision;
+      return { changes: history.commits ? { since: highest, commits: history.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason };
     }
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
     if (messages?.length && (await read(RELEASE_CONFIG).catch(() => undefined)) !== null) {
-      return { changes, suggest: null, decision: "Check the release path rules and sync a full clone to get a version suggestion." };
+      return { changes, suggest: null, decision: history?.unavailable ?? "The highest tag could not be read." };
     }
     return { changes, estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
   }));

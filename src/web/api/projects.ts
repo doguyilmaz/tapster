@@ -47,10 +47,7 @@ async function scan(c: Ctx): Promise<ScanView> {
   const extra = body.extra.map((p) => resolve(p)).filter((p) => isAbsolute(p) && insideHome(p, c.s.deps.home) && existsSync(p));
   const roots = [...new Set([...extra, ...defaultRoots(c.s.deps.home, c.s.deps.cwd)])].filter((p) => existsSync(p));
   const listing = hubEntries(gh, hub).catch(() => []);
-  // Publish the promise before yielding so a slower scan cannot overwrite a newer one.
-  const scan = scanFolders(roots);
-  c.s.scans.set(hub, scan.then(({ found }) => found.map(({ repo, path }) => ({ repo, path })), () => []));
-  const { found, truncated } = await scan;
+  const { found, truncated } = await scanFolders(roots);
   const entries = await listing;
   const entry = (repo: string) => entries.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
   const mine = found.filter((f) => f.owner.toLowerCase() === login.toLowerCase() && f.repo.toLowerCase() !== hub.toLowerCase());

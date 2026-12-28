@@ -1,9 +1,10 @@
-import { analyzeClones } from "../auto/local";
+import { analyzeHistory } from "../auto/remote";
 import { AUTO_FILE, autoMode } from "../cli/auto";
-import { currentRepo, hubEnv } from "../cli/gh";
+import { hubEnv } from "../cli/gh";
 import { tagCommit, tagRefs } from "../cli/hubpr";
 import { parseHub, waitingSiblings } from "../config";
 import { noteIn } from "../draftnote";
+import type { Source } from "../fetch";
 import type { GitHub } from "../github";
 import { readHubFile } from "../hubcommit";
 import type { BumpKind } from "../release";
@@ -11,22 +12,11 @@ import { lastFailure } from "./hubrun";
 import { compareSemver, parseTag, TAG } from "../semver";
 import { sparkleSecret } from "../sparkle-key";
 import { headOf } from "../web/api/status";
-import { defaultRoots, scanClones } from "../web/scan";
 
 type Bump = BumpKind | "auto";
-type Local = { home: string; cwd: string };
 const hash = /^[0-9a-f]{40,64}$/;
 
-// Use GitHub's objects even when the local clone is on an unrelated branch.
-// Never fetch from a clone's remote, read working files or accept arbitrary paths.
-async function inspect(local: Local, repo: string, sha: string, highest: string | null, base: string | null, bump: Bump) {
-  const here = await currentRepo(local.cwd).catch(() => "");
-  const clones = here.toLowerCase() === repo.toLowerCase() ? [local.cwd]
-    : scanClones(defaultRoots(local.home, local.cwd)).found.filter((f) => f.repo.toLowerCase() === repo.toLowerCase()).map((f) => f.path);
-  return analyzeClones(clones, sha, highest, base, bump);
-}
-
-export async function releasePreview(gh: GitHub, hub: string, repo: string, local: Local, bump?: Bump) {
+export async function releasePreview(gh: GitHub, hub: string, repo: string, source: Source, bump?: Bump) {
   const text = await readHubFile(gh, hub, "tapster.yml", "main");
   const parsed = text ? parseHub(text, hub.split("/")[0]!) : null;
   const all = parsed?.config.packages ?? [];
@@ -76,7 +66,7 @@ export async function releasePreview(gh: GitHub, hub: string, repo: string, loca
   if (top && (!base || !hash.test(base) || parseTag(top.name)!.pre !== null)) {
     return { ...result, highest, tag: null, unavailable: "The highest tag must resolve to a stable release commit." };
   }
-  const analysis = await inspect(local, repo, sha, highest, base, bump);
+  const analysis = await analyzeHistory(gh, repo, sha, highest, base, bump, source);
   if ("unavailable" in analysis) return { ...result, highest, tag: null, ...analysis };
   const { decision, commits, paths } = analysis;
   return { ...result, highest, bump, commits, paths, ...decision };
