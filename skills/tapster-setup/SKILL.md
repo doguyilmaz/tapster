@@ -108,6 +108,9 @@ Review the generated changes and merge the hub entry before activation.
 
 ## After setup
 
+- Keep the signing App installed on the projects and never on the hub. In its installation choose
+  **Only select repositories** and leave the hub unticked. **All repositories** includes the hub and stops every
+  hub run. The doorbell App is the opposite: it is installed on the hub only. Only the user changes installations.
 - Run `bunx @doguyilmaz/tapster doctor` in the hub clone or use the MCP `doctor` tool.
 - For automatic releases select `--auto` for daily checks or `--auto push` for default-branch pushes. Verify the
   project packaging and the hub pin first. If the project already creates tags itself, check `--auto-tag` and keep

@@ -65,6 +65,9 @@ and the first failure with the relevant run link. Keep project fixes separate fr
 2. **The hub's runs.** MCP `hub_runs`. Without MCP: `gh run list --repo <hub> --workflow tapster.yml`. If the schedule is late,
    check for an active run and obtain authorization before using `run_hub`. A failed
    run's summary table names each item and its fix.
+   `lastFailure` in `hub_runs` holds the reasons of the latest finished run. A reason with `stopsEveryProject` blocks
+   all projects: drafts stay pending with no hub note while the runs keep failing on schedule. Fix that first. Never
+   rebuild, retag or delete a draft for it. After the fix the next run publishes the waiting drafts.
 3. **The hub's health.** MCP `hub_status` shows the open health issue; `doctor` lists every failing setting with its
    fix.
 
@@ -93,6 +96,11 @@ and the first failure with the relevant run link. Keep project fixes separate fr
 
 ## Common reasons
 
+- "the App is installed on the hub": every hub run stops before it publishes anything. It usually happens when the
+  App is given access to all repositories or the hub is ticked by mistake. Ask the user to open
+  https://github.com/settings/installations, choose **Only select repositories** and remove the hub. The App belongs
+  on the projects only because a stolen App key could otherwise change what the hub signs. Do not change the
+  installation yourself. Then wait for the next run or start one with `run_hub` when authorized.
 - "This package is no longer listed": check the original setup output and any pending hub PR before
   assuming removal. If the entry was never proposed, use the `tapster-setup` skill to resolve the first
   validation error before refreshing the project. A placeholder `sparkle.public_key` can cause this
