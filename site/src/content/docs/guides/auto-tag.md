@@ -25,7 +25,7 @@ The new `.github/workflows/tapster-auto.yml` checks the default branch daily at 
 closed. GitHub may delay scheduled runs. You can also run **tapster auto** from GitHub Actions to check sooner.
 
 For a check on pushes to the default branch, use `tapster add --auto push`. The setup page offers the same choices under
-Projects → **Release settings** beside the project’s badges → **Release mode**. A local clone is required; add its folder in Projects if the button is disabled. Choosing automatic mode authorizes releases from the default branch
+Projects → **Release settings** beside the project’s badges → **Release mode**. The change goes to the project as a pull request. Choosing automatic mode authorizes releases from the default branch
 without a separate approval for each version. Existing environment approval requirements are kept and still apply.
 
 The build workflow stays separate and starts from a version tag. Auto mode requires it to explicitly accept `v*`

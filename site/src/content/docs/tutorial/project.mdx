@@ -1,6 +1,6 @@
 ---
 title: "Add a project"
-description: "Pick a project cloned on your computer; tapster prepares its release workflow, protects it and proposes it to the hub."
+description: "Pick a project; tapster prepares its release workflow, protects it and proposes it to the hub."
 sidebar:
   order: 4
   label: "4. Add a project"
@@ -24,8 +24,11 @@ In tapster setup, open **Projects**.
 tapster looks for clones in the folder you started it from, its parent and the usual places such as `~/Developer`,
 `~/Projects` and `~/code`. It reads each clone's `.git/config` and checks which build files exist. Nothing leaves your
 computer. If a project lives elsewhere, type its folder and click **Look there too**. If several clones point at the
-same repository, the list shows one: the clone on the default branch or else the one you changed last. Its sheet names
-the others, so you can pick another.
+same repository, the list shows it once.
+
+tapster uses the clones only to find your projects. Everything after that works on the default branch as GitHub has it,
+so it does not matter which branch your clone is on, how far behind it is or what you have not committed. tapster never
+changes your clone.
 
 It recognizes three kinds of projects:
 
@@ -39,9 +42,6 @@ Click **Add** next to the project.
 
 <Image src={project} alt="The project sheet shows the kind, branch and protection of the project, its options and what tapster will do." />
 
-If the clone already has local changes in release files, review them in the project sheet and click **Commit locally**.
-Setup refreshes after the commit. The normal Push step shows the local commits it will send.
-
 The sheet shows what tapster found and what it will do. The options:
 
 - **The workflow that runs GoReleaser**, when a Go project has more than one.
@@ -50,32 +50,26 @@ The sheet shows what tapster found and what it will do. The options:
 - **Keep Dependabot's pull requests**, preselected when the project uses Dependabot. See [Dependabot](/guides/dependabot/).
 - **Replace the existing release workflow**, when a Bun project or app already has one tapster does not recognize.
 
-Click **Add to you/homebrew-tap**. tapster then:
+Click **Review the changes** to see the diff. Nothing changes until you click **Add to you/homebrew-tap**. tapster then:
 
-- edits the release workflow so it opens a draft, attests the archives and rings the hub;
+- opens a pull request on the project that makes the release workflow open a draft, attest the archives and ring the hub;
 - protects the project: only you can create, move or delete its branches and tags. A stolen App key cannot tag code for
   your hub to sign. Your own pushes show "Bypassed rule violations", which is your admin right at work;
 - opens a pull request on the hub with the project's entry for `tapster.yml`.
 
-Next to the button, **Add, commit, push and merge in one go** does the next section's first two steps too. It is off
-by default and your browser remembers the choice. With it on, the button adds the project, commits only tapster's files,
-pushes them and merges the hub entry. The sheet shows each step as it runs. If one fails, tapster stops there, shows
-why and leaves the rest to the steps below. **Check the changes first** shows the diff before anything happens.
-tapster refuses to do it in one go when the clone is not on the default branch, has changes of its own in the files
-tapster edits or has commits that are not on GitHub yet. It also refuses when the clone has no copy of the default
-branch from GitHub, because then it cannot tell what a push would send. It stops after adding when the hub's pull
-request could not be opened.
+**Add and merge in one go** does the next section's first two steps too. It is off by default and your browser remembers
+the choice. The sheet shows each step as it runs. If one fails, tapster stops there, shows why and leaves the rest to the
+steps below.
 
-## 2. Commit, merge and install
+## 2. Merge and install
 
-<Image src={added} alt="After adding, the sheet shows tapster's changes to .goreleaser.yaml and the release workflow as a diff." />
+<Image src={added} alt="After adding, the sheet offers to merge the release files and shows where the project stands." />
 
 <Steps>
 
-1. Review the diff, then click **Commit these files** and **Push**. tapster commits only the files it changed, with your
-   own git setup, so your hooks and commit signing apply. If git needs a password, the page gives you the command to run
-   in a terminal. If the clone already has these files as committed, the sheet says **No changes** instead. When a push
-   would also send commits that are not tapster's, the sheet lists them next to **Push**.
+1. Under **Release files**, click **Merge the release files**. If the pull request is still the one the sheet showed,
+   tapster merges it with your GitHub sign-in and deletes its branch. If a check or a review holds it back, use
+   **Review on GitHub** and merge it there. Pull your clone afterwards.
 2. Under **Hub entry**, check the entry the sheet shows and click **Merge the hub entry**. tapster merges the pull
    request with your GitHub sign-in. First it checks that the pull request still changes only `tapster.yml`, that it
    adds just this entry to the one on main and that it still ends at the commit the sheet showed. It also waits while
@@ -99,7 +93,7 @@ Click a project under **In the hub** (or under **Your projects** in Setup) to se
 GitHub and shows as done or as the next step:
 
 - **Release workflow**: the files on the default branch open drafts, attest the archives and leave signing to the hub.
-  If your clone has these changes but GitHub does not yet, the sheet offers to commit and push them.
+  While a setup pull request is open, the sheet offers to merge it.
 - **Protection**: tapster's rulesets protect the repository.
 - **Hub entry**: merged or waiting in a pull request, with the entry and **Merge the hub entry**.
 - **The hub's App**: what the hub's last check said about it, with the time of that check. **Check again** starts a hub
@@ -109,7 +103,7 @@ GitHub and shows as done or as the next step:
 
 **Update the project** appears only when something is missing that adding fixes. Adding again keeps the entry the hub
 already has. If GoReleaser's Homebrew section is gone because an earlier run removed it, tapster reads the description,
-homepage, license and completions from the clone's git history.
+homepage, license and completions from the project's git history.
 
 :::note
 A project whose archive names tapster cannot predict yet, for example GoReleaser with its own name template, gets no

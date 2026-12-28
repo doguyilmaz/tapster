@@ -140,7 +140,7 @@ does not meet Homebrew's requirements.
 
 When the app has no public key yet, `tapster add` offers to make its Sparkle key on the spot as in step 1. It puts
 the public key in the entry. If tapster still lacks the bundle id or the public key, the entry holds a placeholder and is
-printed instead of proposed. Fill it in and add it to the hub's `tapster.yml` yourself. Then follow [Commit, merge and install](/tutorial/project/#2-commit-merge-and-install).
+printed instead of proposed. Fill it in and add it to the hub's `tapster.yml` yourself. Then follow [Merge and install](/tutorial/project/#2-merge-and-install).
 
 **For an app that already ships with a key**, `tapster add` checks whether the hub holds that key. If it does not and
 your login keychain has the key, tapster offers to store it right away. The hub publishes nothing for the app until the

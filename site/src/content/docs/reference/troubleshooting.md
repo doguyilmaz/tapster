@@ -23,10 +23,12 @@ most. Start with [`tapster doctor`](/reference/commands/#tapster-doctor) in your
 | `this link was already used` | Someone opened the same link twice, so tapster ended every session. Open the fresh link the terminal printed. |
 | `Allow gh to change workflows` | Run the command the page shows, `gh auth refresh -s workflow`. The page continues by itself. |
 | `main changed in ways only you may change it` | Someone else pushed to the hub. Review those commits on GitHub and revert what you did not make, then write the hub files again. |
-| `git could not push without asking for a password or passphrase` | Push from a terminal in the project's folder; the page shows the command. |
+| `tapster could not fetch <repo> from GitHub` | Check the internet connection and that `gh auth status` shows access to the repository, then try again. |
+| `an earlier setup pull request of this project is still open` | Merge or close the pull request the page links to, then add or update the project again. |
+| `<repo> already has a branch tapster-setup with other commits` | tapster does not overwrite commits it did not make. Delete or rename the branch on GitHub, then try again. |
+| `GitHub did not merge the pull request` | It waits for a check or a review or conflicts with the default branch. Open the pull request to see why. |
 | `The latest commit on main says [skip ci]` | GitHub starts no push workflow for that commit, so a tag on it may never start the release workflow. Push a commit without the marker. Or tag the commit before it with the command the sheet shows. |
 | `the pull request does more than change this entry in main's tapster.yml` | The update's pull request changes other lines or `main` changed since tapster opened it. Review it on GitHub. Or close it, delete its branch and propose the update again. |
-| `... is outside your home folder` | tapster reads clones inside your home folder only. Move the clone or link it into your home folder. |
 
 ## The doorbell and the Linux key
 
