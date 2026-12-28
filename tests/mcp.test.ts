@@ -225,9 +225,9 @@ test("a refused draft blocks planning and the explanation includes the hub's rea
 test("a run that stops the whole hub explains a waiting draft and names the fix", async () => {
   const hub = fake.get("octo/homebrew-tap")!;
   const saved = hub.runs;
-  const run = (id: number, message: string, conclusion = "failure") => ({
+  const run = (id: number, message: string, conclusion = "failure", job = "check") => ({
     id, event: "schedule", status: "completed", conclusion, created_at: `2026-10-21T00:0${id}:00Z`, html_url: `https://github.com/octo/homebrew-tap/actions/runs/${id}`,
-    jobs: [{ id: id * 10, name: "check", status: "completed", conclusion, completed_at: null, html_url: "", annotations: [{ annotation_level: "failure", title: "", message }, { annotation_level: "warning", title: "", message: "tapster: not this" }] }],
+    jobs: [{ id: id * 10, name: job, status: "completed", conclusion, completed_at: null, html_url: "", annotations: [{ annotation_level: "failure", title: "", message: "tapster: some items failed; see the summary" }, { annotation_level: "failure", title: "", message }, { annotation_level: "warning", title: "", message: "tapster: not this" }] }],
   });
   const reason = installationProblems(["octo/Homebrew-Tap", "octo/ebb"], "octo/homebrew-tap", ["octo/ebb"]).fatal!;
   const blockers = async (tool = "explain_blocker") => JSON.stringify((await call(tool, { repo: "octo/ebb" })).result.structuredContent!.blockers);
@@ -238,7 +238,7 @@ test("a run that stops the whole hub explains a waiting draft and names the fix"
     expect(lastFailure.failures).toEqual([{ reason, stopsEveryProject: true, fix: expect.stringContaining("https://github.com/settings/installations") }]);
     expect(await blockers()).toContain(`stopped before publishing any project: ${reason}.`);
     expect(await blockers("plan_release")).not.toContain(reason);
-    hub.runs = [run(2, "ebb v1.1.0: checksums.txt lists a file")];
+    hub.runs = [run(2, "ebb v1.1.0: checksums.txt lists a file", "failure", "sign")];
     expect(((await call("hub_runs")).result.structuredContent as { lastFailure: { failures: unknown[] } }).lastFailure.failures).toEqual([{ reason: "ebb v1.1.0: checksums.txt lists a file", stopsEveryProject: false }]);
     expect(await blockers()).not.toContain("latest hub run");
     hub.runs = [run(3, "", "success"), run(2, `tapster: ${reason}`)];
