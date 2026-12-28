@@ -16,13 +16,14 @@ import { convertManifest, permissionLines } from "../../cli/appflow";
 import { doctorChecks, hubRulesetCheck, policyCheck } from "../../cli/doctor";
 import { installLink } from "../../cli/hubpr";
 import { appInstallation, appManifest, storeApp } from "../../cli/hubapp";
-import { FLOW, PIN, hubFiles, patchCertificateEnv, pinState, sparkleLabels, starterFiles } from "../../cli/hubfiles";
+import { FLOW, PIN, hubFiles, patchCertificateEnv, pinState, sparkleLabels, sparklePin, starterFiles } from "../../cli/hubfiles";
 import { certificateLabel, keyPins, storeSparkleSecret } from "../../cli/init";
 import { deleteEnvSecret, hubEnv } from "../../cli/gh";
-import { decodeSparkleKey } from "../../sparkle-key";
+import { type Store, sparkleAccount } from "../../cli/keystore";
+import { decodeSparkleKey, sparkleSecret } from "../../sparkle-key";
 import { protectHub } from "../../cli/init";
 import { everyFromFlow } from "../../cli/schedule";
-import type { AccountView, AppStart, CertificateView, FilePlan, FilesView, HealthView, HubCode, HubChoice, HubView, InstallView, OtherWorkflow, StoredCertificate } from "../contract";
+import type { AccountView, AppStart, CertificateView, FilePlan, FilesView, HealthView, HubCode, HubChoice, HubView, InstallView, OtherWorkflow, SparkleView, StoredCertificate } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { checkHub, checkedMain, hubFrom, keyOperation, lockedEnvironment, me, or404, writeMain } from "./access";
 import { bellCallback, doorbellView } from "./doorbell";
@@ -275,7 +276,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
     extras: {
       doorbell: doorbellView(s, hub, v, { owner: repo.owner.id, hub: repo.id }),
       linux,
-      sparkle: (parsed ? sparkleLabels(parsed.config) : []).map((label) => ({ label, stored: names(secrets).includes(`SPARKLE_KEY_${label.toUpperCase()}`) })),
+      sparkle: parsed ? await sparkleViews(parsed.config, names(secrets), s.deps.store()) : [],
       certificates: parsed ? certificateViews(parsed.config, names(secrets), v, flow) : [],
     },
   };
@@ -534,6 +535,14 @@ async function createHub(c: Ctx) {
 }
 
 const sparkleBody = z.object({ hub: z.string(), label: z.string().regex(/^[a-z0-9]{1,40}$/), account: z.string().regex(/^[A-Za-z0-9 ._@-]{1,64}$/) }).strict();
+
+async function sparkleViews(config: HubConfig, secrets: string[], store: Store | null): Promise<SparkleView[]> {
+  return Promise.all(sparkleLabels(config).map(async (label) => {
+    const stored = secrets.includes(sparkleSecret(label));
+    const pin = stored ? null : sparklePin(config, label);
+    return { label, stored, account: pin ? await sparkleAccount(store, label, pin) : null };
+  }));
+}
 
 async function sparkleConfig(gh: GitHub, hub: string, label: string): Promise<HubConfig> {
   const text = await readHubFile(gh, hub, "tapster.yml", "main");

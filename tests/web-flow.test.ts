@@ -5,13 +5,14 @@ import { parseHub } from "../src/config";
 import { run } from "../src/run";
 import { useGhWrite } from "../src/cli/gh";
 import { FLOW, patchCertificateEnv } from "../src/cli/hubfiles";
-import { newSparkleKey } from "../src/cli/keystore";
+import { newSparkleKey, sparkleRef } from "../src/cli/keystore";
 import { storeSparkleSecret } from "../src/cli/init";
 import { GitHub } from "../src/github";
 import { certificateViews } from "../src/web/api/hub";
 import type { AddView, FilesView, HubView, InspectView, ScanView } from "../src/web/contract";
 import { sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
+import { memoryStore } from "./helpers/memstore";
 import { type Call, webApp } from "./helpers/web";
 
 const fake = new FakeHub("octo");
@@ -24,7 +25,9 @@ beforeAll(async () => {
   fake.repo("homebrew-tap", { files: new Map([["README.md", "# mine\n"], [".github/workflows/tests.yml", "jobs:\n  t:\n    steps:\n      - uses: Homebrew/actions/setup-homebrew@master\n"]]) });
   home = await sampleHome(fake);
   useGhWrite(fake.ghWrite);
-  ({ call, handle } = webApp(fake, home, { keychain: async (account) => (account === "ed25519" ? sparkle.seed : null) }));
+  const store = memoryStore();
+  await store.save({ ...sparkleRef("ed25519"), comment: `Public key (SUPublicEDKey value) for this key is: ${sparkle.publicKey}` }, sparkle.seed);
+  ({ call, handle } = webApp(fake, home, { store: () => store, keychain: async (account) => (account === "ed25519" ? sparkle.seed : null) }));
 });
 
 afterAll(() => {
@@ -252,6 +255,7 @@ test("a Sparkle key goes to the hub only after the user pasted the very key the 
   const hub = fake.get("octo/homebrew-tap")!;
   const app = `  - { name: pix, repo: octo/pix, kind: app, app: Pix.app, bundle_id: com.octo.Pix, assets: { darwin-arm64: "Pix-{version}.app.tar.gz" }, dmg: { name: "Pix-{version}.dmg" }, sparkle: { key: pix, public_key: "${sparkle.publicKey}" } }\n`;
   hub.files!.set("tapster.yml", `version: 1\ntap: octo/tap\npackages:\n${app}`);
+  expect((await hubView()).extras.sparkle).toEqual([{ label: "pix", stored: false, account: "ed25519" }]);
   const ask = { hub: "octo/homebrew-tap", label: "pix", account: "ed25519" };
   expect((await call("POST", "/api/hub/sparkle/read", { ...ask, label: "other" })).status).toBe(400);
   expect((await call("POST", "/api/hub/sparkle/read", { ...ask, account: "missing" })).status).toBe(400);
@@ -262,6 +266,7 @@ test("a Sparkle key goes to the hub only after the user pasted the very key the 
   expect(hub.env!.secrets.has("SPARKLE_KEY_PIX")).toBe(false);
   expect((await call("POST", "/api/hub/sparkle/store", { hub: "octo/homebrew-tap", label: "pix", pasted: ` ${sparkle.seed}\n` })).data).toEqual({ stored: true, workflow: "committed" });
   expect(hub.env!.secrets.has("SPARKLE_KEY_PIX")).toBe(true);
+  expect((await hubView()).extras.sparkle).toEqual([{ label: "pix", stored: true, account: null }]);
   expect(hub.files!.get(".github/workflows/tapster.yml")).toContain('SPARKLE_KEY_PIX: "${{ secrets.SPARKLE_KEY_PIX }}"');
   expect((await call("POST", "/api/hub/sparkle/store", { hub: "octo/homebrew-tap", label: "pix", pasted: sparkle.seed })).status).toBe(400);
 });

@@ -99,8 +99,9 @@ export function stops(h: HubView, choice: MacChoice | null, now = Date.now(), pr
   });
 }
 
-// The Optional extras line in the route. A certificate that a package names is no longer optional: without it that
-// package fails to sign, so a missing one, one the hub workflow does not pass or one that expires soon needs attention.
+// The Optional extras line in the route. A certificate or Sparkle key that a package names is no longer optional: the
+// hub cannot publish the package without it. A certificate the workflow does not pass or that expires soon needs
+// attention too.
 export function extrasState(h: HubView, now = Date.now()): { attention: boolean; status: string } {
   const open = h.extras.certificates.flatMap((c) => {
     if (!c.stored) return [`Certificate ${c.label}: not stored yet`];
@@ -108,8 +109,11 @@ export function extrasState(h: HubView, now = Date.now()): { attention: boolean;
     if (!c.wired) return [`Certificate ${c.label}: not in the hub workflow`];
     return c.expires && expiresSoon(c.expires, now) ? [`Certificate ${c.label}: renew it soon`] : [];
   });
-  if (open.length === 0) return { attention: false, status: "Doorbell, apt and dnf, Sparkle, certificates" };
-  return { attention: true, status: open.length === 1 ? open[0]! : `${open.length} certificates need you` };
+  const keys = h.extras.sparkle.filter((s) => !s.stored).map((s) => `Sparkle key ${s.label}: not stored yet`);
+  const all = [...keys, ...open];
+  if (all.length === 0) return { attention: false, status: "Doorbell, apt and dnf, Sparkle, certificates" };
+  const what = open.length === 0 ? "Sparkle keys" : keys.length === 0 ? "certificates" : "keys and certificates";
+  return { attention: true, status: all.length === 1 ? all[0]! : `${all.length} ${what} need you` };
 }
 
 export const firstOpen = (list: Stop[]): StopId => (list.find((s) => s.state === "now" || s.state === "attention") ?? list[list.length - 1]!).id;

@@ -28,7 +28,7 @@ export type HubView = {
   packages: { name: string; repo: string; kind: string; macos?: boolean; certificate?: string | null }[];
   invalid: { name: string; reason: string }[];
   issue: { url: string; number: number; updated: string; body: string } | null;
-  extras: { doorbell: DoorbellView; linux: LinuxView; sparkle: { label: string; stored: boolean }[]; certificates: CertificateView[] };
+  extras: { doorbell: DoorbellView; linux: LinuxView; sparkle: SparkleView[]; certificates: CertificateView[] };
 };
 
 // A certificate that packages name with certificate: <label>. stored: its .p12, password and team are in the hub.
@@ -58,6 +58,8 @@ export type DoorbellDone = { origin: string; rung: string[]; missed: string[] };
 
 export type LinuxTool = { name: string; repo: string; kind: "go" | "bun"; archives: string[]; on: boolean };
 
+// account: where this computer's keychain holds the key tapster.yml pins, when the hub lacks it.
+export type SparkleView = { label: string; stored: boolean; account: string | null };
 export type LinuxView = { wanted: boolean; stored: boolean; previous?: boolean; gpg: boolean; keystore: "keychain" | "keyring" | null; maintainer: string | null; tools: LinuxTool[]; left: { name: string; why: string }[] };
 
 export type LinuxChange = { before: string; after: string };

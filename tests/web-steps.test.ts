@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import type { CertificateView, HubView } from "../src/web/contract";
+import type { CertificateView, HubView, SparkleView } from "../src/web/contract";
 import { extrasState, installStep, landing, linuxWrite, stops, toolState } from "../src/web/steps";
 
-const hub = (o: { apple?: Partial<HubView["apple"]>; files?: Partial<HubView["files"]>; certificates?: CertificateView[] } = {}): HubView => ({
+const hub = (o: { apple?: Partial<HubView["apple"]>; files?: Partial<HubView["files"]>; certificates?: CertificateView[]; sparkle?: SparkleView[] } = {}): HubView => ({
   name: "octo/homebrew-tap",
   url: "u",
   private: false,
@@ -14,7 +14,7 @@ const hub = (o: { apple?: Partial<HubView["apple"]>; files?: Partial<HubView["fi
   packages: [],
   invalid: [],
   issue: null,
-  extras: { doorbell: { on: false, origin: null, app: null, install: null, key: false, cloudflare: null, accounts: null, tokenPage: "" }, linux: { wanted: false, stored: false, gpg: false, keystore: null, maintainer: null, tools: [], left: [] }, sparkle: [], certificates: o.certificates ?? [] },
+  extras: { doorbell: { on: false, origin: null, app: null, install: null, key: false, cloudflare: null, accounts: null, tokenPage: "" }, linux: { wanted: false, stored: false, gpg: false, keystore: null, maintainer: null, tools: [], left: [] }, sparkle: o.sparkle ?? [], certificates: o.certificates ?? [] },
 });
 
 const status = (h: HubView, id: string) => stops(h, null).find((s) => s.id === id)!.status;
@@ -86,6 +86,15 @@ test("Optional extras needs attention while a certificate a package names is mis
   expect(extrasState(hub({ certificates: [cert("acme", { expires: "2099-01-20" })] }), now).status).toBe("Certificate acme: renew it soon");
   expect(extrasState(hub({ certificates: [cert("acme", { wired: false, expires: "2099-01-20" })] }), now)).toEqual({ attention: true, status: "Certificate acme: not in the hub workflow" });
   expect(extrasState(hub({ certificates: [cert("acme", { notary: "needed" }), cert("beta", { stored: false })] }), now)).toEqual({ attention: true, status: "2 certificates need you" });
+});
+
+test("Optional extras needs attention while the hub lacks a Sparkle key an app names", () => {
+  const key = (label: string, stored = false): SparkleView => ({ label, stored, account: null });
+  expect(extrasState(hub({ sparkle: [key("pix", true)] })).attention).toBe(false);
+  expect(extrasState(hub({ sparkle: [key("pix"), key("ebb", true)] }))).toEqual({ attention: true, status: "Sparkle key pix: not stored yet" });
+  expect(extrasState(hub({ sparkle: [key("pix"), key("ebb")] })).status).toBe("2 Sparkle keys need you");
+  const missing: CertificateView = { label: "acme", packages: ["pix"], stored: false, team: null, expires: null, notary: null, wired: true };
+  expect(extrasState(hub({ sparkle: [key("pix")], certificates: [missing] })).status).toBe("2 keys and certificates need you");
 });
 
 test("each tool's switch reads as text, including what a write changes", () => {

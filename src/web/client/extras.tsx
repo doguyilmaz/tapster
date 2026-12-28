@@ -512,8 +512,8 @@ function Linux({ h }: { h: HubView }) {
   );
 }
 
-function SparkleKey({ h, label }: { h: HubView; label: string }) {
-  const [account, setAccount] = useState("ed25519");
+function SparkleKey({ h, label, found }: { h: HubView; label: string; found: string | null }) {
+  const [account, setAccount] = useState(found ?? "ed25519");
   const [read, setRead] = useState<{ publicKey: string; users: string[]; key: string } | null>(null);
   const [shown, setShown] = useState(false);
   const [busy, problem, run] = useAction();
@@ -772,7 +772,7 @@ export function Extras({ h }: { h: HubView }) {
                 {h.extras.sparkle.map((s) => <option key={s.label} value={s.label}>{s.label} · {s.stored ? "Stored" : "Missing"}</option>)}
               </select>
             </div>
-            <SparkleKey key={`${h.name}:${keyLabel}`} h={h} label={keyLabel!} />
+            <SparkleKey key={`${h.name}:${keyLabel}`} h={h} label={keyLabel!} found={h.extras.sparkle.find((s) => s.label === keyLabel)?.account ?? null} />
           </>}
           <NewSparkleKey key={h.name} h={h} />
           <a href={`${GUIDE}sparkle/`} target="_blank" rel="noopener noreferrer" class="small">Read the Sparkle guide</a>
