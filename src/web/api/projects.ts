@@ -43,7 +43,7 @@ function adds(apps: AppAt[], repo: string, entries: HubEntry[]): string | null {
 async function list(c: Ctx): Promise<RepositoriesView> {
   const { gh, hub, login } = await hubFrom(c, c.url.searchParams.get("hub"));
   const entries = await hubEntries(gh, hub).catch(() => []);
-  const { repos, truncated } = await repositories(gh, login, new Set(entries.map((e) => e.repo.toLowerCase())), c.s.deps);
+  const { repos, truncated, unread } = await repositories(gh, login, new Set(entries.map((e) => e.repo.toLowerCase())), c.s.deps);
   return {
     projects: repos.filter((r) => r.repo.toLowerCase() !== hub.toLowerCase()).map(({ apps = [], ...r }) => {
       const entry = entries.find((e) => e.repo.toLowerCase() === r.repo.toLowerCase());
@@ -51,6 +51,7 @@ async function list(c: Ctx): Promise<RepositoriesView> {
       return { ...r, inHub: !more && entry?.state === "merged", proposed: more ? null : (entry?.pr ?? null), ...(more ? { adds: more } : {}) };
     }),
     truncated,
+    unread,
   };
 }
 

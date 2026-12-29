@@ -85,7 +85,7 @@ export type OwnProject = {
   adds?: string | null;
 };
 
-export type RepositoriesView = { projects: OwnProject[]; truncated: boolean };
+export type RepositoriesView = { projects: OwnProject[]; truncated: boolean; unread: number };
 
 export type InspectView = {
   policy?: "on" | "off" | "dependabot";

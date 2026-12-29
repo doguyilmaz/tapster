@@ -138,6 +138,7 @@ export function chooseHub(name: string | null, load = true): void {
     dropView();
   }
   loading = null;
+  owning = null;
   hubRequest++;
   ownedRequest++;
   hubLoading.value = false;

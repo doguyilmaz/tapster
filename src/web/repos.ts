@@ -30,10 +30,12 @@ type Page = { viewer: { repositories: { pageInfo: { hasNextPage: boolean; endCur
 type Listed = { id: string; nameWithOwner: string; pushedAt: string | null };
 type Root = { id?: string; root?: { entries?: { name: string; type: string }[] } | null; manifest?: { text?: string | null } | null };
 
-async function query<T>(gh: GitHub, text: string, variables: object): Promise<T> {
-  const res = await gh.json<{ data?: T | null }>("POST", "/graphql", { query: text, variables });
+type Answer<T> = { data: T; errors?: { path?: (string | number)[] }[] };
+
+async function query<T>(gh: GitHub, text: string, variables: object): Promise<Answer<T>> {
+  const res = await gh.json<Partial<Answer<T>>>("POST", "/graphql", { query: text, variables });
   if (!res.data) throw new TapsterError("GitHub did not list your repositories", "Check that gh auth status shows your account, then refresh.");
-  return res.data;
+  return { data: res.data, errors: res.errors };
 }
 
 async function each<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
@@ -44,7 +46,7 @@ async function each<T>(items: T[], work: (item: T) => Promise<void>): Promise<vo
 }
 
 // Mac apps are recognized by files deeper in the project, so this fetches only those files.
-const APP_FILES = ["Info.plist", "Makefile", "Package.swift", "project.yml", "tapster.project.yml", "*.xcodeproj/project.pbxproj"];
+const APP_FILES = ["Info.plist", "Makefile", "Package.swift", "project.yml", "tapster.project.yml", "**/*.xcodeproj/project.pbxproj"];
 
 async function look(gh: GitHub, repo: string, source: Source): Promise<{ kind: ProjectKind | null; why: string | null; apps: AppAt[] }> {
   const dir = cacheDir(source.home);
@@ -81,6 +83,8 @@ function save(home: string, login: string, repos: Record<string, Found>): void {
     const next = join(dir, "projects.json");
     writeFileSync(next, JSON.stringify({ version: TAPSTER.version, login, repos }), { mode: 0o600 });
     renameSync(next, cacheFile(home));
+  } catch {
+    // Without a saved list the next look asks GitHub again.
   } finally {
     removeTemp(dir);
   }
@@ -88,12 +92,12 @@ function save(home: string, login: string, repos: Record<string, Found>): void {
 
 // The account's own repositories and what tapster can publish from them. A repository is looked at again only after a
 // push. inHub: the repositories the hub lists, which are also searched for apps it does not list yet.
-export async function repositories(gh: GitHub, login: string, inHub: Set<string>, source: Source): Promise<{ repos: Repository[]; truncated: boolean }> {
+export async function repositories(gh: GitHub, login: string, inHub: Set<string>, source: Source): Promise<{ repos: Repository[]; truncated: boolean; unread: number }> {
   const listed: Listed[] = [];
   let after: string | null = null;
   let more = true;
   for (let page = 0; more && page < PAGES; page++) {
-    const { pageInfo, nodes }: Page["viewer"]["repositories"] = (await query<Page>(gh, LIST, { after })).viewer.repositories;
+    const { pageInfo, nodes }: Page["viewer"]["repositories"] = (await query<Page>(gh, LIST, { after })).data.viewer.repositories;
     listed.push(...nodes.filter((n) => n !== null));
     after = pageInfo.endCursor;
     more = pageInfo.hasNextPage;
@@ -110,7 +114,11 @@ export async function repositories(gh: GitHub, login: string, inHub: Set<string>
   const apps = new Set<string>();
   const batches = Array.from({ length: Math.ceil(stale.length / BATCH) }, (_, i) => stale.slice(i * BATCH, (i + 1) * BATCH));
   await each(batches, async (batch) => {
-    const roots = await query<{ nodes: (Root | null)[] }>(gh, ROOTS, { ids: batch.map((r) => r.id) }).then((d) => d.nodes, () => []);
+    // GitHub can answer in part: an error names the place of the repository whose files are missing from the answer.
+    const roots = await query<{ nodes: (Root | null)[] }>(gh, ROOTS, { ids: batch.map((r) => r.id) }).then(
+      ({ data, errors = [] }) => (errors.some((e) => typeof e.path?.[1] !== "number") ? [] : data.nodes.map((n, i) => (errors.some((e) => e.path![1] === i) ? null : n))),
+      () => [],
+    );
     for (const r of batch) {
       const root = roots.find((n) => n?.id === r.id);
       if (!root) {
@@ -133,6 +141,8 @@ export async function repositories(gh: GitHub, login: string, inHub: Set<string>
       if (apps.has(name)) failed.set(name, "tapster could not fetch it; refresh to try again");
     }
   });
+  // What the last look found stays until the repository can be read again; its older push date keeps it due.
+  for (const name of failed.keys()) if (known[name]) next[name] = known[name];
   if (JSON.stringify(next) !== JSON.stringify(known)) save(source.home, login, next);
   return {
     repos: listed.map(({ nameWithOwner: repo }) => {
@@ -140,5 +150,6 @@ export async function repositories(gh: GitHub, login: string, inHub: Set<string>
       return f ? { repo, kind: f.kind, why: f.why, ...(f.apps ? { apps: f.apps } : {}) } : { repo, kind: null, why: failed.get(repo) ?? null };
     }),
     truncated: more,
+    unread: failed.size,
   };
 }

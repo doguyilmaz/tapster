@@ -106,6 +106,7 @@ export function Projects() {
       />}
       {showAdd && view && !statusError.value && listed && (
         <>
+            {view.unread > 0 && <p role="status">GitHub did not show {view.unread} {view.unread === 1 ? "repository" : "repositories"}. Refresh to try again.</p>}
             <section class="stack tight" aria-labelledby="ready">
               <h2 id="ready" class="section-title">
                 Ready to add ({ready.length})
@@ -116,7 +117,7 @@ export function Projects() {
                     <Row key={p.repo} p={p} onOpen={openOwn} />
                   ))}
                 </div>
-              ) : (
+              ) : view.unread === 0 && (
                 <p class="muted">
                   {projects.length ? "Every repository tapster can publish is in the hub already." : "You have no repositories of your own on GitHub yet."}
                 </p>
