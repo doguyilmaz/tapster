@@ -774,7 +774,7 @@ export function Extras({ h }: { h: HubView }) {
             </div>
             <SparkleKey key={`${h.name}:${keyLabel}`} h={h} label={keyLabel!} found={h.extras.sparkle.find((s) => s.label === keyLabel)?.account ?? null} />
           </>}
-          <NewSparkleKey key={h.name} h={h} />
+          <NewSparkleKey key={h.name} h={h} onAdded={setSparkleLabel} />
           <a href={`${GUIDE}sparkle/`} target="_blank" rel="noopener noreferrer" class="small">Read the Sparkle guide</a>
         </section>
       </Tool>

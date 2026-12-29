@@ -1,11 +1,13 @@
 import { parse } from "yaml";
 import { z } from "zod";
-import { NAME, parseHub } from "../../config";
+import { NAME, isApp, parseHub } from "../../config";
 import { GitHubError, TapsterError } from "../../errors";
 import type { GitHub } from "../../github";
 import { readHubFile } from "../../hubcommit";
-import { changedEntry, entryText, entryWithCertificate, withEntryText } from "../../hubentry";
+import { changedEntry, entryText, entryWithCertificate, withAdditions, withEntryText } from "../../hubentry";
 import { addedEntry, proposeUpdate } from "../../cli/hubpr";
+import { keyPins } from "../../cli/init";
+import { sparklePublicKey } from "../../cli/keystore";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { writeMain } from "./access";
 import { checkHub, me } from "./hub";
@@ -177,10 +179,35 @@ async function certificatePreview(c: Ctx): Promise<{ before: string; entry: stri
   return { before, entry };
 }
 
+// A preview of the entry with the Sparkle key this computer's keychain holds under label. entry is null while the
+// keychain has no such key, so the page creates one first.
+async function sparklePreview(c: Ctx): Promise<{ before: string; entry: string | null; publicKey: string | null }> {
+  const body = await readJson(c.req, z.object({ hub: entryBody.hub, name: entryBody.name, repo: entryBody.repo, label: z.string().regex(/^[a-z0-9]{1,40}$/) }).strict());
+  const { gh, login } = await me(c.s);
+  const hub = checkHub(body.hub, login);
+  c.s.memo.delete(`hub-text:${hub}`);
+  const text = await mainText(c.s, gh, hub);
+  const before = listedAs(text, body.name, body.repo);
+  const { config } = parseHub(text, login);
+  const pkg = config.packages.find((p) => p.name === body.name);
+  if (pkg?.sparkle) throw new TapsterError(`${body.name} already uses the Sparkle key ${pkg.sparkle.key}`, "To rotate it, set sparkle.next_key and sparkle.next_public_key under Configuration.");
+  if (!pkg || !(isApp(pkg) || pkg.app?.disk_images)) throw new TapsterError(`${body.name} is not a Mac app the hub packs in a disk image`, "Choose a Mac app.");
+  const store = c.s.deps.store();
+  if (!store) throw new TapsterError("this computer has no keychain tapster can use", "Use macOS or Linux with secret-tool installed.");
+  const publicKey = await sparklePublicKey(store, body.label);
+  if (publicKey === null) return { before, entry: null, publicKey };
+  keyPins(config, body.label, publicKey);
+  const entry = withAdditions(before, { sparkle: { key: body.label, public_key: publicKey } });
+  if (entry === null) throw new TapsterError(`tapster cannot add the key to the entry of ${body.name}`, "Add the sparkle section under Configuration.");
+  withEntryText(text, body.name, entry, login);
+  return { before, entry, publicKey };
+}
+
 export const entryRoutes: Routes = {
   "POST /api/projects/merge": (c) => land(c, "add"),
   "POST /api/projects/entry/merge": (c) => land(c, "update"),
   "POST /api/projects/entry/check": check,
   "POST /api/projects/entry/propose": propose,
   "POST /api/projects/entry/certificate": certificatePreview,
+  "POST /api/projects/entry/sparkle": sparklePreview,
 };

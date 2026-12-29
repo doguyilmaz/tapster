@@ -5,6 +5,7 @@ import { post } from "./api";
 import { confirm } from "./confirm";
 import { hub, hubName, problemOf, say, statusOf } from "./state";
 import { CertificateSettings } from "./certificates";
+import { SparkleSettings } from "./keys";
 import { Busy, DiffBlock, Icon, Note, Out, Problem, ofProject } from "./ui";
 
 type Opened = { pr: string; head: string; entry: string };
@@ -210,6 +211,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
       )}
       <Problem problem={problem} />
       {!editing && !p && h && certificateProject && <CertificateSettings key={`${h.name}:${s.name}:${certificateProject.certificate ?? "default"}`} h={h} project={certificateProject} onDone={() => void refresh()} />}
+      {!editing && !p && h && certificateProject && <SparkleSettings h={h} project={certificateProject} />}
     </section>
   );
 }

@@ -270,7 +270,7 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
       update: impact(code?.changed ?? null),
       every: flow ? everyFromFlow(flow) : null,
     },
-    packages: (parsed?.config.packages ?? []).map((p) => ({ name: p.name, repo: p.repo, kind: isApp(p) ? "app" : p.kind, macos: macosCode(p), certificate: p.certificate ?? null })),
+    packages: (parsed?.config.packages ?? []).map((p) => ({ name: p.name, repo: p.repo, kind: isApp(p) ? "app" : p.kind, macos: macosCode(p), certificate: p.certificate ?? null, ...(isApp(p) || p.app?.disk_images ? { sparkle: p.sparkle?.key ?? null } : {}) })),
     invalid: (parsed?.invalid ?? []).map((i) => ({ name: i.name, reason: i.reason })),
     issue: issue ? { url: issue.html_url, number: issue.number, updated: issue.updated_at, body: issue.body ?? "" } : null,
     extras: {

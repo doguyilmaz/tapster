@@ -1,7 +1,9 @@
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync } from "node:fs";
 import { TapsterError } from "../errors";
+import { register } from "../mask";
 import { runPath } from "../run";
+import { decodeSparkleKey } from "../sparkle-key";
 
 export type KeyRef = { service: string; account: string; label: string; comment?: string };
 
@@ -137,6 +139,18 @@ export async function sparkleAccount(store: Store | null, label: string, publicK
     if ((await store!.comment(sparkleRef(account)))?.includes(publicKey)) return account;
   }
   return null;
+}
+
+// The public half of the Sparkle key kept under account. Null when the keychain has no such key.
+export async function sparklePublicKey(store: Store, account: string): Promise<string | null> {
+  const ref = sparkleRef(account);
+  if (!(await store.exists(ref))) return null;
+  const noted = /[A-Za-z0-9+/]{43}=/.exec((await store.comment(ref)) ?? "")?.[0];
+  if (noted) return noted;
+  const text = await store.read(ref);
+  if (text === null) throw new TapsterError(`tapster could not read the Sparkle key ${account} from your keychain`, "Choose Allow when macOS asks, then try again.");
+  register(text.trim());
+  return decodeSparkleKey(text).publicKey;
 }
 
 export async function previousKey(store: Store, ref: KeyRef): Promise<string | null> {

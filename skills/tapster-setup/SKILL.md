@@ -69,8 +69,9 @@ entry includes `sparkle` before proceeding.
   `sparkle.public_key`. A missing value or literal `<SUPublicEDKey>` blocks setup. Reuse the signing key
   for an existing app. Check the keychain account and hub label before creating anything.
 - With authorization, create a new Sparkle key under **Optional extras → Sparkle keys** or run
-  `tapster init --sparkle <label> --new` in the hub clone. Only the public half goes in the project and
-  entry. Verify an encrypted backup outside Git with `tapster sparkle verify <file>`. Keep an offline copy
+  `tapster init --sparkle <label> --new` in the hub clone. In the panel, choose the app: tapster also adds the
+  key to its entry and uses a key the keychain already has under that label. Only the public half goes in the
+  project and entry. Verify an encrypted backup outside Git with `tapster sparkle verify <file>`. Keep an offline copy
   and save the recovery code separately. Local key creation and hub storage are separate steps.
 - The panel's **Read or store a key** list comes from merged hub entries. Select the label and enter
   the actual Keychain account, which may differ from the one filled in. For an existing key the CLI

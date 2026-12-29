@@ -25,7 +25,8 @@ export type HubView = {
   app: { id: string | null; slug: string | null; key: boolean; held: boolean; install: string | null };
   apple: { needed: boolean | null; certificate: { team: string; expires: string } | null; certificateStored: boolean; notary: boolean };
   files: { config: boolean; state: boolean; readme: boolean; workflow: "missing" | "current" | "older" | "newer" | "other"; pinned: string | null; update: "needed" | "optional" | null; every: number | null };
-  packages: { name: string; repo: string; kind: string; macos?: boolean; certificate?: string | null }[];
+  // sparkle: the label of the app's Sparkle key, null for a Mac app without one and absent for other packages.
+  packages: { name: string; repo: string; kind: string; macos?: boolean; certificate?: string | null; sparkle?: string | null }[];
   invalid: { name: string; reason: string }[];
   issue: { url: string; number: number; updated: string; body: string } | null;
   extras: { doorbell: DoorbellView; linux: LinuxView; sparkle: SparkleView[]; certificates: CertificateView[] };
