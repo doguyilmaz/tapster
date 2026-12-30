@@ -131,6 +131,7 @@ export async function configOf(gh: GitHub, o: ConfigInput): Promise<ConfigView |
   }
   const found = await deriveUpdate(entry, remoteSources(gh, o)).catch((e) => (e instanceof GitHubError ? { entry: null, from: [], manual: [] } : Promise.reject(e)));
   const view: ConfigView = { entry, update: found.entry, from: found.from, manual: found.manual, pending: null };
-  if ("identityChange" in found) view.identityChange = found.identityChange;
+  const identityChange = found.entry === null ? undefined : (("identityChange" in found && found.identityChange) || signingChange(entry, found.entry));
+  if (identityChange) view.identityChange = identityChange;
   return view;
 }

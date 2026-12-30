@@ -30,6 +30,12 @@ function RowState({ project: s, summary }: Row) {
   return <span class="row-state">{summary.title}</span>;
 }
 
+// The state text already names a configuration update; the mark covers what a released project would hide.
+function RowUpdate({ project, summary }: Row) {
+  const update = projectUpdates(project).find((u) => u.id === "workflow" || (u.id === "config" && summary.focus !== "config"));
+  return update ? <span class="row-update" title={`${update.label}: ${update.detail}`}><Icon name="refresh" label={update.label} /></span> : null;
+}
+
 function PackageName({ name }: { name: string }) {
   const split = Math.max(0, name.length - 8);
   return <span class="name" title={name}><span>{name.slice(0, split)}</span>{name.slice(split)}</span>;
@@ -42,7 +48,7 @@ function ProjectRows({ rows, onPick, current, settings }: { rows: Row[]; onPick:
         <li class="project-item" key={s.name}>
           <button type="button" class="select-project" aria-current={current === s ? "true" : undefined} onClick={() => onPick(s)}>
             <span class={`signal ${summary.group}`} aria-hidden="true" />
-            <PackageName name={s.name} />
+            <span class="row-name"><PackageName name={s.name} /><RowUpdate project={s} summary={summary} /></span>
             <RowState project={s} summary={summary} />
           </button>
           {settings && <button type="button" class="btn quiet" aria-label={`Release settings for ${projectTitle(s)}`} title="Release settings" onClick={() => settings(s)}><Icon name="sliders" /></button>}
@@ -143,7 +149,7 @@ function ProjectDetail({ item, onOpen }: { item: Row; onOpen: Open }) {
                 <button class="text-link" type="button" onClick={() => onOpen(s, "config")}>{u.label} <Icon name="right" /></button>
               </Entry>)}
               {updates.filter((u) => u.id === "workflow").map((u) => <Entry key={u.id} icon="git" label="Automatic releases">
-                <button class="text-link" type="button" title={u.detail} onClick={() => onOpen(s, "settings")}>{u.label} <Icon name="right" /></button>
+                <span class="project-change-dot" /><span title={u.detail}>{u.label}</span>
               </Entry>)}
               {s.shares?.length ? <Entry icon="package" label="Shares tags with">{s.shares.join(", ")}</Entry> : null}
             </dl>

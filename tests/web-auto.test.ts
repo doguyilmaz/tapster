@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { AUTO_FILE, autoMode } from "../src/cli/auto";
+import { AUTO_FILE, autoMode, autoWorkflow } from "../src/cli/auto";
+import { otherWorkflows } from "../src/web/api/hub";
 import type { AddView, DiffView } from "../src/web/contract";
 import { listAims, pushTo, sampleHome } from "../scripts/demo";
 import { FakeHub } from "./helpers/fakehub";
@@ -50,4 +51,28 @@ test("the browser enables and disables automatic releases and detects the change
     expect((await call("POST", "/api/projects/inspect", project)).data).toMatchObject({ auto, setup: null });
   }
   expect(fake.get("octo/aims")!.keys).toHaveLength(1);
+});
+
+test("one request brings an old workflow to the hub's shared one and keeps its mode, branch and path filter", async () => {
+  const project = { hub: HUB, repo: "octo/aims" };
+  const hub = fake.get("homebrew-tap") ?? fake.get(HUB)!;
+  const repo = fake.get("octo/aims")!;
+  const old = autoWorkflow("push", "main", { pin: { sha: "a".repeat(40), tag: "v1.0.0" } }).replace("(v2)", "(v1)").replace(/paths-ignore: \[.*\]/, 'paths: ["src/**"]');
+  hub.files!.set(AUTO_FILE, "shared");
+  pushTo(fake, home, "octo/aims", { [AUTO_FILE]: old });
+  expect((await call("POST", "/api/projects/workflow", project)).data).toEqual({ updated: true });
+  const now = repo.files!.get(AUTO_FILE)!;
+  expect(now).toBe(autoWorkflow("push", "main", { hub: HUB }, old));
+  expect(now).toContain('paths: ["src/**"]');
+  expect(repo.pulls.at(-1)).toMatchObject({ title: "Update automatic releases" });
+  expect((await call("POST", "/api/projects/workflow", project)).data).toEqual({ updated: false });
+  pushTo(fake, home, "octo/aims", { [AUTO_FILE]: autoWorkflow("off", "main", { hub: HUB }) });
+  expect((await call("POST", "/api/projects/workflow", project)).data.error).toMatchObject({ reason: "octo/aims has no automatic releases on main" });
+});
+
+test("tapster's own actions are allowed in the hub only when pinned", () => {
+  const flow = (uses: string) => ({ "auto.yml": `jobs:\n  a:\n    steps:\n      - uses: ${uses}\n` });
+  expect(otherWorkflows(flow(`doguyilmaz/tapster/auto@${"a".repeat(40)}`))).toEqual([]);
+  expect(otherWorkflows(flow("doguyilmaz/tapster/auto@main"))).toHaveLength(1);
+  expect(otherWorkflows(flow(`doguyilmaz/tapster-other@${"a".repeat(40)}`))).toHaveLength(1);
 });

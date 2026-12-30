@@ -4,7 +4,7 @@ import { z } from "zod";
 import { TapsterError } from "../../errors";
 import { protectionProblems } from "../../rulesets";
 import { readGit } from "../../clone";
-import { type AppAt, addOptions, addProject, addTarget, appStem, prepare, projectName, targetAmong } from "../../cli/add";
+import { type AppAt, addOptions, addProject, addTarget, appStem, autoFor, prepare, projectName, targetAmong } from "../../cli/add";
 import { type HubEntry, binName, hubEntries, hubFacts } from "../../cli/hubpr";
 import type { AddView, DiffView, InspectView, RepositoriesView, SetupPull } from "../contract";
 import { digest } from "../git";
@@ -14,7 +14,7 @@ import { type Ctx, type Routes, readJson } from "../server";
 import { mergeSetupPull, openSetupPull, setupPull } from "../setuppull";
 import { checkHub, hubFrom, me } from "./access";
 import { setupProblems } from "./status";
-import { AUTO_FILE, autoMode } from "../../cli/auto";
+import { AUTO_FILE, autoMode, autoSource, autoWorkflow } from "../../cli/auto";
 
 // The project as GitHub has it: no clone on this computer is read or changed here.
 function ownRepo(repo: string, login: string): string {
@@ -162,7 +162,7 @@ async function preview(c: Ctx): Promise<DiffView> {
     const writes = new Map<string, string>();
     const target = entries.some((p) => p.repo.toLowerCase() === repo.toLowerCase()) ? addTarget(dir, repo, entries) : null;
     const certificate = target?.sibling ? undefined : entries.find((p) => p.repo.toLowerCase() === repo.toLowerCase())?.certificate;
-    await prepare(dir, repo, target?.name ?? projectName(repo), optionsOf(body.options), facts.apple || Boolean(certificate), async (rel, content) => void writes.set(rel, content), project.default_branch, target?.sibling ?? null);
+    await prepare(dir, repo, target?.name ?? projectName(repo), optionsOf(body.options), facts.apple || Boolean(certificate), async (rel, content) => void writes.set(rel, content), await autoFor(gh, hub, optionsOf(body.options), project.default_branch, c.s.deps.pin), target?.sibling ?? null);
     return fileChanges(dir, writes);
   });
 }
@@ -185,7 +185,7 @@ async function add(c: Ctx): Promise<AddView> {
       if (body.snapshot && changes.snapshot !== body.snapshot) throw new TapsterError("The project changed on GitHub since this page showed the changes", "Review the changes again.");
       const files = changes.files.filter((f) => f.change !== "same").map((f) => ({ path: f.path, content: f.after }));
       if (files.length) setup = await openSetupPull(gh, repo, hub, project.default_branch, head, files);
-    });
+    }, c.s.deps.pin);
     return { lines, pr: added.pr, head: added.head, entry: added.entry, installUrl: added.installUrl, setup };
   });
 }
@@ -197,10 +197,31 @@ async function mergeSetup(c: Ctx): Promise<{ merged: true }> {
   return { merged: true };
 }
 
+// Brings tapster-auto.yml to its current form in one step. The project keeps its mode and path filters. Only this
+// file changes.
+async function updateWorkflow(c: Ctx): Promise<{ updated: boolean }> {
+  const body = await readJson(c.req, z.object(hubBody).strict());
+  const { gh, login } = await me(c.s);
+  const hub = checkHub(body.hub, login);
+  const repo = ownRepo(body.repo, login);
+  const from = await autoSource(gh, hub, c.s.deps.pin);
+  return c.s.checkouts.use(gh, repo, async ({ dir, head, project }) => {
+    const before = await committed(dir, AUTO_FILE);
+    const mode = autoMode(before);
+    if (mode !== "daily" && mode !== "push") throw new TapsterError(`${repo} has no automatic releases on ${project.default_branch}`, "Refresh the project, then check its release settings.");
+    const content = autoWorkflow(mode, project.default_branch, from, before);
+    if (content === before) return { updated: false };
+    const pull = await openSetupPull(gh, repo, hub, project.default_branch, head, [{ path: AUTO_FILE, content }], "Update automatic releases");
+    await mergeSetupPull(gh, repo, { number: pull.number, sha: pull.head });
+    return { updated: true };
+  });
+}
+
 export const projectRoutes: Routes = {
   "GET /api/projects": list,
   "POST /api/projects/inspect": inspect,
   "POST /api/projects/add": add,
   "POST /api/projects/preview": preview,
   "POST /api/projects/setup/merge": mergeSetup,
+  "POST /api/projects/workflow": updateWorkflow,
 };

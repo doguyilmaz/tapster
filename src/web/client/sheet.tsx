@@ -145,7 +145,7 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
   const [strict, setStrict] = useState(false);
   const [force, setForce] = useState(false);
   const [certificate, setCertificate] = useState<string | null>(null);
-  const [oneGo, setOneGo] = useState(recall(ONE_GO) === "1");
+  const [oneGo, setOneGo] = useState(recall(ONE_GO) !== "0");
   const [preview, setPreview] = useState<DiffView | null>(null);
   const previewId = useRef(0);
   const [busy, setBusy] = useState<"add" | "preview" | null>(null);
@@ -161,6 +161,8 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
   // A second package needs its files added to the existing workflow by hand first, so it is not added in one go.
   const offered = !info.proposed && !info.inHub && (!status || status.entry.state === "missing") && shares.length === 0;
   const inOneGo = offered && oneGo;
+  // A project in the hub has shown its diff already, so one click applies it.
+  const merges = info.inHub;
   useLayoutEffect(() => { previewId.current++; setPreview(null); }, [workflow, autoTag, auto, dependabot, strict, force, certificate]);
   const act = async (what: "add" | "preview", f: () => Promise<void>) => {
     setBusy(what);
@@ -183,13 +185,23 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
     if (dependabot && !(await confirm("Allow writers on Dependabot branches?", <p>Anyone with write access to {info.repo}, including the hub App, could run workflows on dependabot/** branches. This changes GitHub rules even if the next step fails.</p>, "Allow exception"))) return;
     if (inOneGo) return onOneGo(options);
     return act("add", async () => {
-      onAdded(await post<AddView>("/api/projects/add", { hub: hubName, repo: info.repo, snapshot: preview!.snapshot, options }));
+      const added = await post<AddView>("/api/projects/add", { hub: hubName, repo: info.repo, snapshot: preview!.snapshot, options });
+      let stopped: ProblemView | null = null;
+      if (merges && added.setup) {
+        try {
+          await post("/api/projects/setup/merge", { repo: info.repo, number: added.setup.number, sha: added.setup.head });
+        } catch (e) {
+          stopped = problemOf(e);
+        }
+      }
+      onAdded(added);
+      if (stopped) onFailed(stopped);
       void loadHub();
     });
   };
   const toggle = (on: boolean) => {
     setOneGo(on);
-    remember(ONE_GO, on ? "1" : null);
+    remember(ONE_GO, on ? null : "0");
   };
   return (
     <>
@@ -276,7 +288,7 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
         <ul class="checks">
           <li>
             <Icon name="right" />
-            <span>{shares.length > 0 && info.releaseFlow !== "missing" ? "Keeps the release workflow as it is and lists the steps it needs for the app: build it signed ad hoc, pack it, add its checksum, attest it and ring the hub once every file is on the draft." : info.kind === "go" ? `Edits .goreleaser.yaml and .github/workflows/${workflow}: drafts instead of releases, an attestation step and the step that rings the hub.` : "Writes .github/workflows/release.yml: build, attest, open a draft and ring the hub."}{inOneGo ? "" : " A pull request brings the files to the project."}</span>
+            <span>{shares.length > 0 && info.releaseFlow !== "missing" ? "Keeps the release workflow as it is and lists the steps it needs for the app: build it signed ad hoc, pack it, add its checksum, attest it and ring the hub once every file is on the draft." : info.kind === "go" ? `Edits .goreleaser.yaml and .github/workflows/${workflow}: drafts instead of releases, an attestation step and the step that rings the hub.` : "Writes .github/workflows/release.yml: build, attest, open a draft and ring the hub."}{inOneGo ? "" : merges ? " tapster merges them through a pull request." : " A pull request brings the files to the project."}</span>
           </li>
           <li>
             <Icon name="right" />
@@ -308,7 +320,7 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
       </div>
       {offered && (
         <Switch checked={oneGo} onChange={toggle} title="Add and merge in one go">
-          Off by default. This browser remembers your choice. Review the changes first if you want to see them before anything happens.
+          Turn it off to approve each merge yourself. This browser remembers your choice. Review the changes first if you want to see them before anything happens.
         </Switch>
       )}
       {preview && (preview.files.some((f) => f.change !== "same") ? <Diff view={preview} /> : <span class="row muted"><Icon name="check" /> The release files need no change.</span>)}
@@ -316,7 +328,7 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
       <div class="row">
         {(preview || inOneGo) && (
           <Busy busy={busy === "add"} class="btn primary" onClick={add} disabled={noWorkflow || badCertificate || busy !== null}>
-            {inOneGo ? "Add and merge" : status ? "Update the project" : `Add to ${hubName}`}
+            {inOneGo ? "Add and merge" : merges ? "Update and merge" : status ? "Update the project" : `Add to ${hubName}`}
           </Busy>
         )}
         {!preview && (

@@ -46,10 +46,10 @@ assert.equal((await app.call("POST", "/api/hub/files", { ...files, approval })).
 listAims(fake);
 fake.installation = { id: 9, repos: ["octo/aims"] };
 const aims = fake.get("octo/aims")!;
-aims.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
+aims.files!.set(AUTO_FILE, autoWorkflow("daily", "main", { hub: HUB }));
 aims.keys.push({ title: "tapster tags", read_only: false });
 aims.env = { policies: ["main"], custom: true, vars: new Map(), secrets: new Set(["TAPSTER_TAG_KEY"]) };
-pushTo(fake, home, "octo/aims", { [AUTO_FILE]: autoWorkflow("daily", "main") });
+pushTo(fake, home, "octo/aims", { [AUTO_FILE]: autoWorkflow("daily", "main", { hub: HUB }) });
 const linuxOnly = join(home, "Developer", "linuxonly");
 cpSync(join(home, "Developer", "ebb"), linuxOnly, { recursive: true });
 await run("git", ["-C", linuxOnly, "remote", "set-url", "origin", "git@github.com:octo/linuxonly.git"]);
@@ -197,15 +197,31 @@ try {
     await page.waitFor("document.querySelector('#auto-release')");
     await choose("#auto-release", mode);
     await page.clickText("Review the changes", ".sheet button");
-    await page.clickText("Update the project", ".sheet button");
-    await page.waitFor("[...document.querySelectorAll('.sheet button')].some(b => b.textContent.includes('Merge the release files'))");
-    assert.equal(autoMode(aims.branches.get("tapster-setup")!.get(AUTO_FILE)!), mode);
-    await page.clickText("Merge the release files", ".sheet button"); await confirm("Merge");
-    await page.waitFor("!document.querySelector('#release-files')");
+    await page.clickText("Update and merge", ".sheet button");
+    await page.waitFor("document.querySelector('.sheet').textContent.includes('tapster prepared octo/aims')");
+    assert(await page.eval("!document.querySelector('#release-files')"), "a reviewed update leaves no pull request to merge");
     assert.equal(autoMode(aims.files!.get(AUTO_FILE)!), mode);
     await close();
   }
-  check("direct release settings save push, manual and daily modes");
+  check("release settings save push, manual and daily modes in one step");
+  const old = autoWorkflow("push", "main", { pin: { sha: "a".repeat(40), tag: "v1.0.0" } }).replace("(v2)", "(v1)");
+  pushTo(fake, home, "octo/aims", { [AUTO_FILE]: old }, "ci: automatic releases");
+  aims.files!.set(AUTO_FILE, old);
+  await page.size(1280, 900);
+  await page.clickText("Refresh", "main button");
+  await page.waitFor("document.querySelector('.project-item .row-update')");
+  await page.shot(join(out, "workflow-update.png"));
+  await page.clickText("Update", ".banner.updates button");
+  await page.waitFor("document.querySelector('.confirm')");
+  await page.shot(join(out, "workflow-update-confirm.png"));
+  await confirm("Update");
+  await page.waitFor("!document.querySelector('.banner.updates') && !document.querySelector('.row-update')");
+  assert.equal(aims.files!.get(AUTO_FILE), autoWorkflow("push", "main", { hub: HUB }));
+  await page.shot(join(out, "workflow-updated.png"));
+  check("a released project shows its workflow update in the list and one approval applies it");
+  pushTo(fake, home, "octo/aims", { [AUTO_FILE]: autoWorkflow("daily", "main", { hub: HUB }) }, "ci: daily releases");
+  aims.files!.set(AUTO_FILE, autoWorkflow("daily", "main", { hub: HUB }));
+  await page.size(320, 900);
   const settled = { head: aims.head, tags: new Map(aims.tags), runs: aims.runs.slice() };
   pushTo(fake, home, "octo/aims", { "docs/base.md": "base" }, "docs: base");
   aims.tags.set("v0.2.1", aims.head!);
@@ -345,6 +361,7 @@ try {
     assert(await page.eval("document.querySelector('.sheet').scrollWidth <= document.querySelector('.sheet').clientWidth"), `new project form overflow at ${width}`);
     await page.shot(join(out, `add-certificate-${width}.png`));
   }
+  await page.clickText("Add and merge in one go", ".sheet label");
   await page.clickText("Review the changes", ".sheet button");
   await page.clickText(`Add to ${HUB}`, ".sheet button");
   await has("tapster prepared octo/hafifpix");

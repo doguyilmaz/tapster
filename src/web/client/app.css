@@ -379,6 +379,9 @@ details.more[open] summary { margin-bottom: 0.5rem; }
 .select-project[aria-current] { background: light-dark(#e1e8f8, #293d60); color: light-dark(#183269, #e1eaff); }
 .select-project .name { display: flex; min-width: 0; white-space: nowrap; font-size: 0.91rem; font-weight: 630; letter-spacing: -0.02em; }
 .select-project .name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-name { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+.row-update { display: inline-flex; flex: none; color: light-dark(#b4560b, #ffac65); }
+.row-update svg { width: 14px; height: 14px; }
 .row-tag { font: 0.76rem var(--mono); color: var(--muted); max-width: 6.5rem; overflow-wrap: anywhere; }
 .row-state { grid-column: 2 / -1; font-size: 0.8rem; color: var(--muted); }
 .signal, .project-change-dot { display: block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
@@ -586,6 +589,7 @@ body:has(.sheet, .confirm) { overflow: hidden; }
 .confirm-actions { justify-content: flex-end; }
 /* banners */
 .banner { margin-bottom: 1.25rem; }
+.updates { justify-content: space-between; }
 .banner .row { margin-top: 0.35rem; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }

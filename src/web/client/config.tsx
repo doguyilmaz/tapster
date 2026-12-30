@@ -116,18 +116,23 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
       await refresh();
     }
   };
-  const propose = () =>
+  const approve = () =>
+    confirm(
+      c.identityChange ? "Approve the new signing identity and merge?" : `Merge the update of ${s.name} into the hub?`,
+      <>
+        {c.identityChange && <p><strong>{c.identityChange}</strong></p>}
+        <p>tapster merges the change to the entry of {s.name} into the hub's main. The hub publishes from main on its next run.</p>
+      </>,
+      c.identityChange ? "Approve identity and merge" : "Merge",
+    );
+  const land = (opened: () => Promise<{ head: string | null; entry: string | null }>) =>
     act(async () => {
-      await post("/api/projects/entry/propose", { ...target(s), entry: c.update, before: c.entry });
-      say("ok", `Proposed the update of ${s.name}.`);
-    });
-  const merge = async () =>
-    (!c.identityChange || await confirm("Approve the new signing identity?", <p>{c.identityChange}</p>, "Approve identity")) &&
-    (await confirm(`Merge the update of ${s.name} into the hub?`, <p>tapster merges the change to the entry of {s.name} into the hub's main. The hub publishes from main on its next run.</p>, "Merge")) &&
-    act(async () => {
-      await post("/api/projects/entry/merge", { ...target(s), entry: c.pending!.entry, before: c.entry, approveIdentity: !!c.identityChange, sha: c.pending!.head });
+      const { head, entry } = await opened();
+      await post("/api/projects/entry/merge", { ...target(s), entry, before: c.entry, approveIdentity: !!c.identityChange, sha: head });
       say("ok", `Merged the update of ${s.name}.`);
     });
+  const propose = async () => (await approve()) && land(() => post<Opened>("/api/projects/entry/propose", { ...target(s), entry: c.update, before: c.entry }));
+  const merge = async () => (await approve()) && land(async () => c.pending!);
   const p = c.pending;
   const h = hub.value;
   const certificateProject = h?.packages.find((p) => p.name === s.name && p.repo === s.repo && p.macos);
@@ -189,13 +194,13 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
       )}
       {!editing && !p && c.update && (
         <Note tone="info" title="Review the proposed configuration">
-          <span>tapster read this from {c.from.join("; ")}. Check the changes below before opening a pull request.</span>
+          <span>tapster read this from {c.from.join("; ")}. Check the changes below before you merge them.</span>
           {c.identityChange && <strong>{c.identityChange}</strong>}
           <DiffBlock before={c.entry} after={c.update} label={`The update tapster proposes for ${s.name}`} />
           <div class="row">
             <Busy busy={busy} holds={ofProject(s, (p) => p.config)} class="btn primary small" onClick={propose}>
               {!busy && <Icon name="pr" />}
-              Propose the update
+              Merge the update
             </Busy>
           </div>
         </Note>
