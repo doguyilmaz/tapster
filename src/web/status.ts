@@ -141,7 +141,7 @@ export function pendingAuto(s: ProjectStatus): { tag: string; kind: BumpKind; ap
   if (s.unreadable || s.paused || !s.setup.ok || r.unavailable || r.unverified || (r.auto !== "daily" && r.auto !== "push")) return null;
   if (!r.head || r.head.skip || r.estimate || r.draft || r.atHead || awaitingDraft(r)) return null;
   const approve = !r.suggest && (r.decision?.startsWith("Breaking changes need") ?? false);
-  const kind = approve ? "major" : r.suggest?.kind;
+  const kind = approve ? "major" : r.suggest?.kind ?? (r.highest || r.decision ? null : "patch");
   return kind ? { tag: bumps(r.highest)[kind], kind, approve } : null;
 }
 
@@ -167,7 +167,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
     if (r.changes && r.changes.commits > 0) return step("open", automatic ? (pending ? pending.approve ? `Approve ${pending.tag}` : `${pending.tag} is waiting` : `New commits on ${s.defaultBranch}`) : releaseLabel);
     if (r.latest?.byHub) return step("done", `Published ${r.latest.tag}`);
     if (r.atHead) return step("done", `Nothing new since ${r.atHead}`);
-    return step("open", releaseLabel);
+    return step("open", pending ? `${pending.tag} is waiting` : releaseLabel);
   })();
   const steps: ProjectStep[] = [
     { id: "setup", state: s.setup.ok ? "done" : "open", label: "Set up the release workflow" },

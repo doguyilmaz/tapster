@@ -324,7 +324,8 @@ test("project actions follow setup, access and automatic tagging", () => {
   expect(projectSummary(aims({ setup: { ok: false, problems: ["Workflow missing"], triggers: [] } }))).toMatchObject({ focus: "setup", detail: "Workflow missing" });
   expect(projectSummary(aims({ app: reach(null) }))).toMatchObject({ group: "next", focus: "app" });
   expect(projectSummary(aims({ app: reach(false) }))).toMatchObject({ group: "attention", focus: "app" });
-  expect(projectSummary(aims({ release: { ...aims().release, autoTag: true, auto: "daily" } })).action).toBe("Review automation");
+  expect(projectSummary(aims({ release: { ...aims().release, autoTag: true, auto: "daily" } }))).toMatchObject({ title: "v0.1.0 is waiting", action: "Review release" });
+  expect(projectSummary(aims({ release: { ...aims().release, autoTag: true, auto: null } })).action).toBe("Review automation");
   expect(projectSummary(aims()).action).toBe("Review release");
 });
 

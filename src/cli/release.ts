@@ -4,7 +4,7 @@ import type { GitHub } from "../github";
 import { readStatus, startAuto, tagRelease } from "../web/api/status";
 import type { ProjectStatus } from "../web/contract";
 import { type Deps, newSession } from "../web/server";
-import { BUMPS, bumps, canRelease, pendingAuto } from "../web/status";
+import { BUMPS, awaitingDraft, bumps, canRelease, pendingAuto } from "../web/status";
 import { groups, projectSummary } from "../web/summary";
 import { findHub } from "./findhub";
 import { currentRepo } from "./gh";
@@ -22,19 +22,25 @@ export function parsed<const T extends NonNullable<Parameters<typeof parseArgs>[
   }
 }
 
+const breaking = (s: ProjectStatus) => Boolean(s.release.estimate) && s.release.suggest?.kind === "major";
+const approval = (tag: string) => new TapsterError(`${tag} needs your approval`, "A commit marks a breaking change. Run tapster release major to approve it.");
+
 // What tapster release does for a project: start its automatic workflow or tag the latest commit.
 export function releasePlan(s: ProjectStatus, asked: Bump | null): { tag: string; why: string; auto: { bump?: Bump } | null } {
   const summary = projectSummary(s);
   const pending = pendingAuto(s);
   const next = bumps(s.release.highest);
   if (pending) {
-    if (pending.approve && asked !== "major") throw new TapsterError(`${pending.tag} needs your approval`, "A commit marks a breaking change. Run tapster release major to approve it.");
+    if (pending.approve && asked !== "major") throw approval(pending.tag);
     if (asked && BUMPS.indexOf(asked) < BUMPS.indexOf(pending.kind)) throw new TapsterError(`tapster auto releases ${pending.tag} at least`, `The commits ask for a ${pending.kind} version. Leave out ${asked} or pick a bigger one.`);
     const kind = asked ?? pending.kind;
     return { tag: next[kind], why: pending.approve ? "This approves the breaking change." : s.release.suggest?.reason ?? "", auto: kind === pending.kind && !pending.approve ? {} : { bump: kind } };
   }
   const gate = canRelease(s);
   if (!gate.ok) throw new TapsterError(s.release.atHead ? `nothing new to release since ${s.release.atHead}` : `${s.name} cannot be released now: ${summary.title}`, s.release.autoTag ? summary.detail : gate.why ?? summary.detail);
+  const building = awaitingDraft(s.release);
+  if (building && !asked) throw new TapsterError(`${building} is tagged and has no draft yet`, "Run tapster status to follow it. If its build never started, name the next version: tapster release patch, minor or major.");
+  if (breaking(s) && !asked) throw approval(next.major);
   const kind = asked ?? s.release.suggest?.kind ?? (s.release.highest ? null : "patch");
   if (!kind) throw new TapsterError("tapster has no version to suggest", `${s.release.decision ?? "Choose the size of the change yourself."} Run tapster release patch, minor or major.`);
   return { tag: next[kind], why: asked ? "" : s.release.suggest?.reason ?? "", auto: null };
@@ -88,7 +94,8 @@ export const statusHelp = `tapster status: show every project and its next versi
 const nextVersion = (s: ProjectStatus): { tag: string; how: "automatic" | "approval" | "suggested" } | null => {
   const pending = pendingAuto(s);
   if (pending) return { tag: pending.tag, how: pending.approve ? "approval" : "automatic" };
-  return canRelease(s).ok && s.release.suggest ? { tag: bumps(s.release.highest)[s.release.suggest.kind], how: "suggested" } : null;
+  if (!canRelease(s).ok || !s.release.suggest || awaitingDraft(s.release)) return null;
+  return { tag: bumps(s.release.highest)[s.release.suggest.kind], how: breaking(s) ? "approval" : "suggested" };
 };
 
 export async function statusCommand(args: string[], deps: ReleaseDeps): Promise<void> {

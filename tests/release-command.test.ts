@@ -98,6 +98,26 @@ test("a manual project without a suggestion needs a choice", () => {
   expect(releasePlan(waiting({ ...manual, latest: null, highest: null, changes: null }), null)).toMatchObject({ tag: "v0.1.0", auto: null });
 });
 
+test("a breaking change of a manual project waits for tapster release major", () => {
+  const major = { auto: null, autoTag: false, estimate: true, suggest: { kind: "major", reason: "feat!: drop a flag" } } as const;
+  expect(() => releasePlan(waiting(major), null)).toThrow("v2.0.0 needs your approval");
+  expect(releasePlan(waiting(major), "major")).toMatchObject({ tag: "v2.0.0", auto: null });
+  expect(releasePlan(waiting(major), "minor")).toMatchObject({ tag: "v1.3.0", auto: null });
+});
+
+test("a tag without its draft holds the next one until a version is named", () => {
+  const tagged = { auto: null, autoTag: false, estimate: true, highest: "v1.2.4", changes: { since: "v1.2.4", commits: 1 }, suggest: { kind: "patch", reason: "fix: crash" } } as const;
+  expect(() => releasePlan(waiting(tagged), null)).toThrow("v1.2.4 is tagged and has no draft yet");
+  expect(releasePlan(waiting(tagged), "patch")).toMatchObject({ tag: "v1.2.5", auto: null });
+});
+
+test("the first version of an automatic project comes from its workflow", () => {
+  const first = { latest: null, highest: null, next: "v0.1.0", changes: null, suggest: null };
+  expect(releasePlan(waiting(first), null)).toEqual({ tag: "v0.1.0", why: "", auto: {} });
+  expect(releasePlan(waiting(first), "major")).toMatchObject({ tag: "v1.0.0", auto: { bump: "major" } });
+  expect(() => releasePlan(waiting({ ...first, head: { ...waiting().release.head!, skip: "[skip ci]" } }), null)).toThrow("cannot be released now");
+});
+
 test("releasing an automatic project starts tapster auto and tags nothing itself", async () => {
   repo().tags = new Map([["v0.2.1", repo().head!]]);
   repo().files!.set(AUTO_FILE, autoWorkflow("push", "main"));
