@@ -24,8 +24,14 @@ test("a newer tapster release is a concern with the way to move the hub to it", 
     reason: "tapster v1.2.0 is out; this hub runs v1.1.0",
     fix: "Update the hub workflow with bunx @doguyilmaz/tapster setup (Hub files) or with tapster init --workflow in a clone of the hub.",
   });
-  expect(asked).toEqual(["GET /repos/doguyilmaz/tapster/releases/latest"]);
+  expect(asked).toEqual(["GET /repos/doguyilmaz/tapster/releases/latest", `GET /repos/doguyilmaz/tapster/compare/${"f".repeat(40)}...v1.2.0`]);
   expect(await tapsterUpdate(latest({ tag_name: "v1.2.0" }).gh, released("1.2.0-rc.1"))).not.toBeNull();
+});
+
+test("a newer tapster that leaves the hub's own code alone is no concern", async () => {
+  const release = (files: string[]) => latest({ tag_name: "v1.2.0", status: "ahead", files: files.map((filename) => ({ filename })) }).gh;
+  expect(await tapsterUpdate(release(["src/web/client/status.tsx", "README.md"]), released("1.1.0"))).toBeNull();
+  expect(await tapsterUpdate(release(["README.md", "dist/index.js"]), released("1.1.0"))).not.toBeNull();
 });
 
 test("the same or an older release, a build from a checkout and a failed lookup are no concern", async () => {

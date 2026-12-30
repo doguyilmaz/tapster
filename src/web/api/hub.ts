@@ -6,6 +6,7 @@ import { type HubConfig, isApp, macosCode, parseHub } from "../../config";
 import { GitHubError, TapsterError } from "../../errors";
 import { foreignWrites } from "../../foreign";
 import { GitHub } from "../../github";
+import { hubChanges } from "../../hubcode";
 import { readHubFile } from "../../hubcommit";
 import { register } from "../../mask";
 import { appJwt, installationRepos } from "../../token";
@@ -446,29 +447,14 @@ async function notary(c: Ctx) {
 
 const filesQuery = z.object({ hub: z.string(), every: z.number().int().nullable(), remove: z.array(z.string()).max(20), readme: z.boolean() }).strict();
 
-// Code that runs in the hub: the bundled Action, its metadata and the hub's workflow template.
-const HUB_CODE = /^(dist\/|action\.yml$|templates\/hub\/)/;
-export const hubCodeFiles = (files: string[]) => files.filter((f) => HUB_CODE.test(f));
-
 function impact(changed: string[] | null): HubView["files"]["update"] {
   return changed ? (changed.length ? "needed" : "optional") : null;
-}
-
-async function hubChanges(gh: GitHub, pinned: RegExpExecArray, target: string): Promise<string[] | null> {
-  try {
-    const cmp = await gh.json<{ status: string; files?: { filename: string }[] }>("GET", `/repos/doguyilmaz/tapster/compare/${pinned[1]}...${target}`);
-    if (cmp.status !== "ahead" || !Array.isArray(cmp.files)) return null;
-    const files = cmp.files.map((f) => f.filename);
-    return files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files);
-  } catch {
-    return null;
-  }
 }
 
 async function hubCode(gh: GitHub, flow: string | null, target: string | null): Promise<HubCode | null> {
   const pinned = flow ? PIN.exec(flow) : null;
   if (!pinned || !target || pinned[1] === target) return null;
-  const changed = await hubChanges(gh, pinned, target);
+  const changed = await hubChanges(gh, pinned[1]!, target);
   if (!changed) return null;
   return { from: pinned[2]!, to: `v${TAPSTER.version}`, changed, compare: `https://github.com/doguyilmaz/tapster/compare/${pinned[1]!.slice(0, 12)}...${target.slice(0, 12)}` };
 }
@@ -657,7 +643,7 @@ export const hubRoutes: Routes = {
     const { gh, hub } = await hubFrom(c, c.url.searchParams.get("hub"));
     const flow = await readHubFile(gh, hub, FLOW, "main");
     const pinned = flow ? PIN.exec(flow) : null;
-    return { update: pinned ? impact(await hubChanges(gh, pinned, `v${version}`)) : null };
+    return { update: pinned ? impact(await hubChanges(gh, pinned[1]!, `v${version}`)) : null };
   },
   "POST /api/hub/protect": protect,
   "POST /api/hub/app": appStart,

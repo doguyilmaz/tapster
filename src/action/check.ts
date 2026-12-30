@@ -192,6 +192,8 @@ export async function tapsterUpdate(gh: GitHub, running: { version: string; sha:
   if (!next || compareSemver(next, current) <= 0) return null;
   return {
     reason: `tapster ${latest!.tag_name} is out; this hub runs v${running.version}`,
+  // A release that leaves the hub's own code alone asks nothing of the owner.
+  if ((await hubChanges(gh, running.sha!, latest!.tag_name))?.length === 0) return null;
     fix: "Update the hub workflow with bunx @doguyilmaz/tapster setup (Hub files) or with tapster init --workflow in a clone of the hub.",
   };
 }
