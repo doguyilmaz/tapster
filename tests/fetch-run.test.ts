@@ -8,6 +8,7 @@ import { fetchMode } from "../src/action/fetch";
 import { sha256 } from "../src/checksums";
 import { parseConfig } from "../src/config";
 import { resetMaskForTests } from "../src/mask";
+import { resetReportForTests } from "../src/report";
 import { loadManifest } from "../src/workdir";
 
 const NAMES = ["linux_amd64", "linux_arm64", "a", "b", "c", "d"].map((x) => `aims_1.0.0_${x}.tar.gz`);
@@ -46,6 +47,7 @@ afterEach(() => {
   KEYS.forEach((k, i) => { if (env[i] === undefined) delete process.env[k]; else process.env[k] = env[i]; });
   rmSync(temp, { recursive: true, force: true });
   resetMaskForTests();
+  resetReportForTests();
 });
 
 async function run(broken: string | null): Promise<void> {
