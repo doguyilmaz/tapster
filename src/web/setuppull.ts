@@ -1,5 +1,6 @@
 import { GitHubError, TapsterError } from "../errors";
 import type { GitHub } from "../github";
+import { readHubFile } from "../hubcommit";
 import type { SetupPull } from "./contract";
 
 const BRANCH = "tapster-setup";
@@ -15,6 +16,12 @@ const pullsFrom = async (gh: GitHub, repo: string, state: "open" | "closed") =>
 export async function setupPull(gh: GitHub, repo: string, base: string): Promise<SetupPull | null> {
   const p = (await pullsFrom(gh, repo, "open")).find((x) => x.base.ref === base);
   return p ? { url: p.html_url, number: p.number, head: p.head.sha } : null;
+}
+
+// Whether a pull request changes this one file and to exactly this content.
+export async function onlyChanges(gh: GitHub, repo: string, pull: SetupPull, file: { path: string; content: string }): Promise<boolean> {
+  const changed = await gh.json<{ filename: string }[]>("GET", `/repos/${repo}/pulls/${pull.number}/files?per_page=2`);
+  return changed.length === 1 && changed[0]!.filename === file.path && (await readHubFile(gh, repo, file.path, pull.head)) === file.content;
 }
 
 export async function openSetupPull(gh: GitHub, repo: string, hub: string, base: string, head: string, files: { path: string; content: string }[], title = SETUP_MESSAGE): Promise<SetupPull> {

@@ -10,7 +10,7 @@ export async function hubChanges(gh: GitHub, from: string, to: string): Promise<
     const cmp = await gh.json<{ status: string; files?: { filename: string }[] }>("GET", `/repos/doguyilmaz/tapster/compare/${from}...${to}`);
     if (cmp.status !== "ahead" || !Array.isArray(cmp.files)) return null;
     const files = cmp.files.map((f) => f.filename);
-    return files.length >= 300 ? ["dist/index.js"] : hubCodeFiles(files);
+    return files.length >= 300 ? ["dist/index.js", "dist/auto-release.js"] : hubCodeFiles(files);
   } catch {
     return null;
   }

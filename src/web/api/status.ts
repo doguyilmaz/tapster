@@ -20,7 +20,7 @@ import { configOf, fileAt } from "./config";
 import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
-import { AUTO_FILE, type AutoSource, autoMode, autoOutdated, takesBump } from "../../cli/auto";
+import { AUTO_FILE, type AutoSource, autoMode, autoOutdated, copyBehind, currentSource, takesBump } from "../../cli/auto";
 import { type BumpKind, MAX_RELEASE_COMMITS } from "../../release";
 
 const HOMEBREW_KEYS = ["notarize", "homebrew_casks", "brews", "scoops"];
@@ -115,7 +115,7 @@ type Shared = {
   ownerId: Promise<number>;
   checks: Promise<HubChecks>;
   packages: Promise<PackageConfig[]>;
-  // What current automatic workflows run; autoOutdated ignores the pinned commit.
+  // What current automatic workflows run.
   auto: Promise<AutoSource>;
   failed: Promise<unknown>;
 };
@@ -129,7 +129,7 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
   const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
-  const auto = early(gh.getRepo(hub).then((r) => (r.private ? { pin: { sha: "", tag: "" } } : { hub })));
+  const auto = early(currentSource(gh, hub, s.deps.pin));
   return { gh, hub, source: s.deps, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, auto, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
 }
 
@@ -277,7 +277,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   }
   const [goreleaser, workflow, keys, secrets, proposed, autoText] = await reads;
   const auto = autoMode(autoText);
-  const autoFrom = await sh.auto;
+  const behindP = early(sh.auto.then((from) => autoText && (auto === "daily" || auto === "push") ? autoOutdated(autoText, auto, branch, from) || copyBehind(gh, autoText, from) : false));
   const configP = early(
     e.state === "merged"
       ? Promise.all([sh.hubText, sh.facts]).then(([hubText, facts]) =>
@@ -288,7 +288,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       : Promise.resolve(null),
   );
   const buildP = early(!drafts.length && highest && refs.some((r) => r.name === highest) && !releases.some((r) => r.tag_name === highest) ? failedBuild(gh, e.repo, e.workflow, highest) : Promise.resolve(null));
-  const [build, head, atHead, comparison, config, problems, state, facts, ownerId, checks, packages] = await Promise.all([buildP, headP, atHeadP, comparisonP, configP, problemsP, sh.state, sh.facts, sh.ownerId, sh.checks, sh.packages]);
+  const [build, head, atHead, comparison, config, problems, state, facts, ownerId, checks, packages, behind] = await Promise.all([buildP, headP, atHeadP, comparisonP, configP, problemsP, sh.state, sh.facts, sh.ownerId, sh.checks, sh.packages, behindP]);
   const pkg = packages.find((p) => p.name === e.name && p.repo.toLowerCase() === e.repo.toLowerCase());
   const waiting = draft && pkg ? waitingSiblings(pkg, packages, draft.tag_name.slice(1), draft.assets.map((a) => a.name)) : [];
   const published = state.packages[e.name] ?? [];
@@ -318,7 +318,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       next: nextTag(highest),
       autoTag: auto === "daily" || auto === "push" || (auto !== "off" && keys.some((k) => k.title === "tapster tags")),
       auto,
-      ...(autoText && (auto === "daily" || auto === "push") && autoOutdated(autoText, auto, branch, autoFrom) ? { autoOutdated: true } : {}),
+      ...(behind ? { autoOutdated: true } : {}),
       atHead,
       ...(comparison.decision ? { decision: comparison.decision } : {}),
       ...(comparison.nothing ? { nothing: true } : {}),

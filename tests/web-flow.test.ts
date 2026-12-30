@@ -140,6 +140,13 @@ test("hub files are previewed, then written in one commit that removes the old w
   expect(files.has(".github/workflows/tests.yml")).toBe(false);
   expect(files.get(".github/workflows/tapster.yml")).toContain('cron: "7-59/15 * * * *"');
   expect((await hubView()).files.workflow).toBe("current");
+  const shared = files.get(".github/workflows/tapster-auto.yml")!;
+  files.delete(".github/workflows/tapster-auto.yml");
+  expect((await hubView()).files).toMatchObject({ workflow: "older", update: "needed" });
+  fake.get("octo/homebrew-tap")!.private = true;
+  expect((await hubView()).files.workflow).toBe("current");
+  fake.get("octo/homebrew-tap")!.private = false;
+  files.set(".github/workflows/tapster-auto.yml", shared);
 });
 
 const ownProjects = async () => ((await call("GET", "/api/projects?hub=octo/homebrew-tap")).data as unknown as RepositoriesView).projects;

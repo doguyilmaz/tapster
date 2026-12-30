@@ -3,6 +3,7 @@ import template from "../../templates/hub/tapster-auto.yml" with { type: "text" 
 import pins from "../../templates/pins.json";
 import { TapsterError } from "../errors";
 import type { GitHub } from "../github";
+import { hubChanges } from "../hubcode";
 import { readHubFile } from "../hubcommit";
 import { TAPSTER } from "../version";
 
@@ -23,12 +24,17 @@ export const autoJobs = (pin: Pin): string =>
     .replaceAll("__TAPSTER_SHA__", pin.sha)
     .replaceAll("__TAPSTER_TAG__", pin.tag);
 
-// GitHub lets a project call a workflow of another repository only when that repository is public.
-export async function autoSource(gh: GitHub, hub: string, pin: string | null): Promise<AutoSource> {
+// GitHub lets a project call a workflow of another repository only when that repository is public. The commit of a copy
+// stays empty when this tapster does not know its own.
+export async function currentSource(gh: GitHub, hub: string, pin: string | null): Promise<AutoSource> {
   const [repo, shared] = await Promise.all([gh.getRepo(hub), readHubFile(gh, hub, AUTO_FILE, "main")]);
   if (!repo.private && shared !== null) return { hub };
-  const sha = pin ?? TAPSTER.sha;
-  if (sha) return { pin: { sha, tag: pin ? "main" : `v${TAPSTER.version}` } };
+  return { pin: { sha: pin ?? TAPSTER.sha ?? "", tag: pin ? "main" : `v${TAPSTER.version}` } };
+}
+
+export async function autoSource(gh: GitHub, hub: string, pin: string | null): Promise<AutoSource> {
+  const from = await currentSource(gh, hub, pin);
+  if ("hub" in from || from.pin.sha) return from;
   throw new TapsterError("this tapster was built from a checkout, so it does not know which tapster the project should run", "Update the hub files first or use a released tapster.");
 }
 
@@ -42,10 +48,17 @@ export function autoMode(text: string | null): AutoMode | null {
 
 // Pinned action versions may move on their own, so they do not count as a difference.
 export function autoOutdated(text: string, mode: AutoMode, branch: string, from: AutoSource): boolean {
-  const plain = (s: string) => s.replace(/(uses: [^@\s]+)@\S+.*/g, "$1").trimEnd();
+  const plain = (s: string) => s.replace(/(uses: [^@\s]+)@.*/g, "$1").trimEnd();
   try {
     return plain(text) !== plain(autoWorkflow(mode, branch, from, text));
   } catch { return false; }
+}
+
+// Whether the tapster that a project's copy pins plans releases with other code than the current one.
+export async function copyBehind(gh: GitHub, text: string, from: AutoSource): Promise<boolean> {
+  const pinned = /doguyilmaz\/tapster\/auto@([0-9a-f]{40})/.exec(text)?.[1];
+  if ("hub" in from || !from.pin.sha || !pinned || pinned === from.pin.sha) return false;
+  return (await hubChanges(gh, pinned, from.pin.sha))?.some((f) => /^(auto\/|dist\/auto-release\.js$)/.test(f)) ?? false;
 }
 
 // Whether the workflow lets a manual run ask for a minimum version bump.
@@ -80,6 +93,11 @@ function pushFilter(existing: string | null): string {
   return `    ${key}: [${patterns.map((p) => JSON.stringify(p)).join(", ")}]\n`;
 }
 
+function dailyCron(existing: string | null): string {
+  const cron = existing ? parseDocument(existing).getIn(["on", "schedule", 0, "cron"]) : null;
+  return typeof cron === "string" && /^[\d*,/-]+( [\dA-Za-z*,/-]+){4}$/.test(cron) ? cron : "23 3 * * *";
+}
+
 export function autoWorkflow(mode: AutoMode, branch: string, from: AutoSource, existing: string | null = null): string {
   if (!branch || /[\r\n\0]/.test(branch) || branch.includes("${{")) throw new TapsterError("the default branch is missing or invalid", "Check the repository's default branch on GitHub.");
   if (mode === "off") return `${MARKER}\nname: tapster auto\non:\n  workflow_dispatch:\npermissions: {}\njobs:\n  disabled:\n    if: false\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo "Automatic releases are disabled."\n`;
@@ -93,7 +111,7 @@ export function autoWorkflow(mode: AutoMode, branch: string, from: AutoSource, e
   return `${MARKER}
 name: tapster auto
 on:
-${mode === "daily" ? '  schedule:\n    - cron: "23 3 * * *"\n' : `  push:\n    branches: [${JSON.stringify(branch)}]\n${pushFilter(existing)}`}  workflow_dispatch:
+${mode === "daily" ? `  schedule:\n    - cron: "${dailyCron(existing)}"\n` : `  push:\n    branches: [${JSON.stringify(branch)}]\n${pushFilter(existing)}`}  workflow_dispatch:
     inputs:
       bump:
         description: Minimum version bump for this run

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { addOptions, prepare, setupAutoTag } from "../src/cli/add";
-import { AUTO_FILE, autoJobs, autoMode, autoOutdated, autoSource, autoWorkflow, takesBump, checkAutoReleaseWorkflow } from "../src/cli/auto";
+import { AUTO_FILE, autoJobs, autoMode, autoOutdated, autoSource, autoWorkflow, copyBehind, takesBump, checkAutoReleaseWorkflow } from "../src/cli/auto";
 import { GitHubError } from "../src/errors";
 import type { GitHub } from "../src/github";
 
@@ -69,6 +69,30 @@ test("a project calls the hub only when the hub is public and has the shared wor
   expect(await autoSource(gh(true, true), "o/homebrew-tap", pin)).toEqual({ pin: { sha: pin, tag: "main" } });
   expect(await autoSource(gh(false, false), "o/homebrew-tap", pin)).toEqual({ pin: { sha: pin, tag: "main" } });
   await expect(autoSource(gh(false, false), "o/homebrew-tap", null)).rejects.toThrow("built from a checkout");
+});
+
+test("a copy of the jobs is current until its text or the planner it pins changes", async () => {
+  const text = autoWorkflow("daily", "main", copy);
+  expect(autoOutdated(text, "daily", "main", { pin: { sha: "", tag: "" } })).toBe(false);
+  expect(autoOutdated(text, "daily", "main", hub)).toBe(true);
+  let asked = 0;
+  const gh = (...files: string[]) => ({ json: async () => { asked++; return { status: "ahead", files: files.map((filename) => ({ filename })) }; } }) as unknown as GitHub;
+  const now = { pin: { sha: "b".repeat(40), tag: "v10.0.0" } };
+  expect(await copyBehind(gh("dist/auto-release.js"), text, now)).toBe(true);
+  expect(await copyBehind(gh("dist/index.js", "templates/hub/tapster.yml"), text, now)).toBe(false);
+  expect(asked).toBe(2);
+  for (const from of [copy, hub, { pin: { sha: "", tag: "" } }]) expect(await copyBehind(gh("auto/action.yml"), text, from)).toBe(false);
+  expect(asked).toBe(2);
+});
+
+test("an update keeps the time a project chose for its daily check", () => {
+  const at = (cron: string) => autoWorkflow("daily", "main", hub).replace("23 3 * * *", cron);
+  for (const cron of ["5 14 * * 1-5", "*/30 9,18 * * MON"]) {
+    expect(autoWorkflow("daily", "main", hub, at(cron))).toBe(at(cron));
+    expect(autoOutdated(at(cron), "daily", "main", hub)).toBe(false);
+  }
+  expect(autoWorkflow("daily", "main", hub, at("whenever"))).toBe(autoWorkflow("daily", "main", hub));
+  expect(autoWorkflow("daily", "main", hub, autoWorkflow("push", "main", hub))).toBe(autoWorkflow("daily", "main", hub));
 });
 
 test("disabled automation has no key, schedule, push trigger or runnable job", () => {

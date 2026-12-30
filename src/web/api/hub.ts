@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { basename } from "node:path";
 import { parse } from "yaml";
 import { digest } from "../git";
 import { z } from "zod";
@@ -249,6 +250,8 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
   const pinned = flow ? PIN.exec(flow) : null;
   const workflow = pinState(flow, TAPSTER, s.deps.pin);
   const code = await codeP;
+  // The projects of a public hub call its shared release workflow, so a hub without that file needs its files again.
+  const incomplete = workflow === "current" && !repo.private && !(basename(AUTO_FILE) in flows) && (await read(AUTO_FILE)) === null;
   const issue = issues.find((i) => i.title === ISSUE_TITLE && i.user?.login === "github-actions[bot]");
   return {
     name: hub,
@@ -267,9 +270,9 @@ export async function hubView(s: Session, gh: GitHub, hub: string): Promise<HubV
       config: config !== null,
       state: state !== null,
       readme: readme !== null,
-      workflow,
+      workflow: incomplete ? "older" : workflow,
       pinned: pinned ? `${pinned[2]} (${pinned[1]!.slice(0, 7)})` : null,
-      update: impact(code?.changed ?? null),
+      update: incomplete ? "needed" : impact(code?.changed ?? null),
       every: flow ? everyFromFlow(flow) : null,
     },
     packages: (parsed?.config.packages ?? []).map((p) => ({ name: p.name, repo: p.repo, kind: isApp(p) ? "app" : p.kind, macos: macosCode(p), certificate: p.certificate ?? null, ...(isApp(p) || p.app?.disk_images ? { sparkle: p.sparkle?.key ?? null } : {}) })),

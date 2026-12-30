@@ -173,7 +173,6 @@ function Updates({ h }: { h: HubView }) {
   const apply = async (steps: UpdateStep[]) => {
     const show = () => (updating.value = { hub: h.name, steps: steps.map((s) => ({ ...s })) });
     for (const step of steps) {
-      if (step.state === "done") continue;
       Object.assign(step, { state: "wait", problem: null });
       show();
       try {
@@ -207,7 +206,10 @@ function Updates({ h }: { h: HubView }) {
       }
       for (const repo of repos) steps.push({ label: repo, state: "open", problem: null, run: () => post("/api/projects/workflow", { hub: h.name, repo }) });
       if (hubName.value !== h.name) return;
-      if (!steps.length) return void (await loadHub());
+      if (!steps.length) {
+        updating.value = null;
+        return void (await loadHub());
+      }
       const ok = await confirm(
         steps.length === 1 ? "Apply this update?" : `Apply these ${steps.length} updates?`,
         <>
@@ -227,7 +229,7 @@ function Updates({ h }: { h: HubView }) {
           {repos.length > 0 && <>
             <p>Replace <code>tapster-auto.yml</code> in {projects(repos.length)} through a pull request that tapster merges:</p>
             <ul class="log">{repos.map((r) => <li key={r}><code>{r}</code></li>)}</ul>
-            <p class="muted small">Release mode and path filters stay as they are. No release starts.</p>
+            <p class="muted small">Release mode, schedule and path filters stay as they are. Other hand edits are replaced. This change alone releases nothing.</p>
           </>}
         </>,
         steps.length === 1 ? "Update" : "Update all",
@@ -258,14 +260,14 @@ function Updates({ h }: { h: HubView }) {
           ))}
         </ol>
         {stopped && <div class="row">
-          <Busy busy={busy} class="btn secondary small" onClick={() => void run(() => apply(live.map((s) => ({ ...s }))))}>Try again</Busy>
+          <Busy busy={busy} class="btn secondary small" onClick={() => void update()}>Try again</Busy>
           <button type="button" class="btn quiet small" onClick={() => (updating.value = null)}>Dismiss</button>
         </div>}
       </section>
     );
   }
   const parts = [
-    ...(older ? [`GitHub workflow ${hubVersion(h)} → ${running}${h.files.update === "optional" ? " (optional)" : ""}`] : []),
+    ...(older ? [`GitHub workflow ${hubVersion(h) === running ? "files" : `${hubVersion(h)} → ${running}`}${h.files.update === "optional" ? " (optional)" : ""}`] : []),
     ...(repos.length ? [`Automatic releases in ${projects(repos.length)}`] : []),
   ];
   return (

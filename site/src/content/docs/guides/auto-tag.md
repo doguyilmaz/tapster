@@ -134,12 +134,15 @@ name. The two jobs and the pinned tapster version live in the hub, where only yo
 therefore updates every project. The project passes one secret to that workflow, its own tag key.
 
 GitHub lets a project call a workflow only from a public repository. With a private hub each project keeps a copy of
-the two jobs with its own pinned version.
+the two jobs with its own pinned version. The setup page tells you when a newer tapster plans releases differently.
+
+If a project limits which actions may run, allow `doguyilmaz/tapster/*` in its Actions settings.
 
 Projects set up with an earlier tapster still carry the whole script. The setup page marks them in the project list and
 offers one **Update all**. It commits the hub files first, then replaces `tapster-auto.yml` in each project
-through a pull request that it merges. Your release mode and path filters stay as they are and no release starts. From
-a terminal, run `tapster add --auto push` (or `tapster add --auto` for daily checks) and commit the file.
+through a pull request that it merges. Your release mode, schedule and path filters stay as they are. Other hand edits
+are replaced. The change itself releases nothing. From a terminal, run `tapster add --auto push` (or
+`tapster add --auto` for daily checks) and commit the file.
 
 To return to manual releases:
 

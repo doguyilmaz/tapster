@@ -70,6 +70,27 @@ test("one request brings an old workflow to the hub's shared one and keeps its m
   expect((await call("POST", "/api/projects/workflow", project)).data.error).toMatchObject({ reason: "octo/aims has no automatic releases on main" });
 });
 
+test("a retry merges the waiting pull request when it holds only the expected workflow", async () => {
+  const project = { hub: HUB, repo: "octo/aims" };
+  const repo = fake.get("octo/aims")!;
+  const wanted = autoWorkflow("push", "main", { hub: HUB });
+  pushTo(fake, home, "octo/aims", { [AUTO_FILE]: wanted.replace("permissions: {}\n", "") });
+  const wait = (files: Record<string, string>) => {
+    repo.bases.set("tapster-setup", new Map(repo.files));
+    repo.branches.set("tapster-setup", new Map([...repo.files!, ...Object.entries(files)]));
+    const pull = { number: 900 + repo.pulls.length, head: "tapster-setup", html_url: "https://github.com/octo/aims/pull/900", title: "Update automatic releases" };
+    repo.pulls.push(pull);
+    return pull;
+  };
+  const other = wait({ [AUTO_FILE]: wanted, "src/main.go": "package other\n" });
+  expect((await call("POST", "/api/projects/workflow", project)).data.error).toMatchObject({ reason: "an earlier setup pull request of this project is still open" });
+  Object.assign(other, { state: "closed" });
+  const count = wait({ [AUTO_FILE]: wanted }) && repo.pulls.length;
+  expect((await call("POST", "/api/projects/workflow", project)).data).toEqual({ updated: true });
+  expect(repo.pulls).toHaveLength(count);
+  expect(repo.files!.get(AUTO_FILE)).toBe(wanted);
+});
+
 test("tapster's own actions are allowed in the hub only when pinned", () => {
   const flow = (uses: string) => ({ "auto.yml": `jobs:\n  a:\n    steps:\n      - uses: ${uses}\n` });
   expect(otherWorkflows(flow(`doguyilmaz/tapster/auto@${"a".repeat(40)}`))).toEqual([]);
