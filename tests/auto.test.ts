@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { autoDecision, releaseFile, releaseSignal, suggestBump } from "../src/release";
+import { autoDecision, releaseChanges, releaseFile, releaseNotes, releaseSignal, suggestBump } from "../src/release";
 import { sinceTag } from "../src/web/api/status";
 import type { GitHub } from "../src/github";
 
@@ -123,4 +123,30 @@ test("partial or divergent commit lists never supply an incomplete version sugge
     const gh = { json: async () => response } as unknown as GitHub;
     await expect(sinceTag(gh, "o/tool", "v1.2.3", "a".repeat(40))).rejects.toThrow();
   }
+});
+
+test("release notes say what changed for users, most important first and each once", () => {
+  expect(releaseNotes([
+    "docs: explain the wick",
+    "fix(cli): start without a config file (#12)",
+    "Merge pull request #13 from octo/dim\n\nfeat: dim the light after sunset",
+    "feat: dim the light after sunset",
+    "Merge branch 'main' into dim",
+    "Read the wick setting",
+    "refactor!: remove the old flag",
+    "ci: run on Linux",
+  ])).toEqual([
+    { kind: "Breaking", text: "Remove the old flag" },
+    { kind: "New", text: "Dim the light after sunset" },
+    { kind: "Fix", text: "Start without a config file" },
+    { kind: "Change", text: "Read the wick setting" },
+  ]);
+  expect(releaseNotes([])).toEqual([]);
+});
+
+test("a commit whose files were changed back or are ignored is left out of a release", () => {
+  const changes = [change("fix: a", ["a.ts"]), change("fix: b", ["b.ts"]), change("feat: page", ["site/index.html"])];
+  const { relevant, remaining } = releaseChanges(changes, ["a.ts", "site/index.html"], { ignorePaths: ["site/"] });
+  expect(relevant.map((c) => c.message)).toEqual(["fix: a"]);
+  expect([...remaining]).toEqual(["a.ts"]);
 });

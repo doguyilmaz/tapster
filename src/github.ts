@@ -152,7 +152,7 @@ export class GitHub {
     return this.json<Asset>("PATCH", `/repos/${repo}/releases/assets/${id}`, { name });
   }
 
-  updateRelease(repo: string, id: number, tag: string, patch: { draft?: boolean; make_latest?: "true" | "false" }): Promise<Release> {
+  updateRelease(repo: string, id: number, tag: string, patch: { draft?: boolean; make_latest?: "true" | "false"; body?: string }): Promise<Release> {
     return this.json<Release>("PATCH", `/repos/${repo}/releases/${id}`, { ...patch, tag_name: tag });
   }
 }
