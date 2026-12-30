@@ -19,14 +19,16 @@ In a clone of your hub:
 ```sh
 git pull
 bunx @doguyilmaz/tapster@<version> init --workflow
-git diff
+git add .github/workflows
+git diff --staged
 ```
 
-`init --workflow` rewrites `.github/workflows/tapster.yml` for that version and pins it by commit. Read the diff, then
-commit and push it:
+`init --workflow` rewrites `.github/workflows/tapster.yml` for that version and pins it by commit. In a public hub it
+also writes `tapster-auto.yml`, which [automatic releases](/guides/auto-tag/#keep-the-workflow-current) run from. Read
+the diff, then commit and push it:
 
 ```sh
-git commit -am "Move the hub to tapster <version>"
+git commit -m "Move the hub to tapster <version>"
 git push
 ```
 

@@ -210,7 +210,7 @@ async function writeWorkflow(gh: GitHub, dir: string, labels: HubLabels, flag: s
   const flow = await workflowFiles(gh, async (path) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null), labels, flag, schedule);
   await mkdir(join(dir, ".github/workflows"), { recursive: true });
   for (const f of flow.files) await writeFile(join(dir, f.path), f.content);
-  console.log(`wrote ${FLOW} from the template, ${flow.change}; hand edits in it are replaced`);
+  console.log(`wrote ${flow.files.map((f) => f.path).join(" and ")} from the template, ${flow.change}; hand edits are replaced`);
   for (const n of flow.notes) console.log(n);
 }
 
