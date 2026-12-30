@@ -120,7 +120,7 @@ test("the first version of an automatic project comes from its workflow", () => 
 
 test("releasing an automatic project starts tapster auto and tags nothing itself", async () => {
   repo().tags = new Map([["v0.2.1", repo().head!]]);
-  repo().files!.set(AUTO_FILE, autoWorkflow("push", "main"));
+  repo().files!.set(AUTO_FILE, autoWorkflow("push", "main", { hub: HUB }));
   pushTo(fake, home, "octo/aims", { "bin.ts": "new" }, "feat: a flag");
   const json: string[] = [];
   await statusCommand(["--repo", "octo/aims", "--json"], { ...deps, say: (line) => void json.push(line) });

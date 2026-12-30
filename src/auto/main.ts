@@ -1,4 +1,4 @@
-// Bundled into each generated workflow. It reads Git objects and never imports or executes project code.
+// The action in auto/. It reads Git objects and never imports or executes project code.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -97,8 +97,8 @@ async function tag() {
 }
 
 try {
-  if (process.argv[2] === "plan") await plan();
-  else if (process.argv[2] === "tag") await tag();
+  if (process.env.INPUT_MODE === "plan") await plan();
+  else if (process.env.INPUT_MODE === "tag") await tag();
   else throw new AutoReleaseError("Choose plan or tag.");
 } catch (error) {
   // Child-process errors can include credentials or repository-controlled text. Never print their output or stack.

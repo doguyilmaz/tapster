@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { addOptions, prepare, setupAutoTag } from "../src/cli/add";
-import { AUTO_FILE, autoMode, autoOutdated, autoWorkflow, takesBump, checkAutoReleaseWorkflow } from "../src/cli/auto";
+import { AUTO_FILE, autoJobs, autoMode, autoOutdated, autoSource, autoWorkflow, takesBump, checkAutoReleaseWorkflow } from "../src/cli/auto";
 import { GitHubError } from "../src/errors";
 import type { GitHub } from "../src/github";
 
+const hub = { hub: "o/homebrew-tap" };
+const copy = { pin: { sha: "a".repeat(40), tag: "v9.9.9" } };
+const on = (branch: string) => ({ branch, from: hub });
 const base = mkdtempSync(join(tmpdir(), "tapster-auto-workflow-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -21,45 +24,61 @@ test("auto is opt-in, defaults to daily, includes the tag key and supports disab
   expect(() => addOptions(["--auto", "--workflow", "tapster-auto.yml"])).toThrow("different files");
 });
 
-test("generated workflows isolate the key, run on the default branch and pin every action", () => {
+test("a project's workflow only says when to run and calls the hub's shared jobs with the tag key alone", () => {
   for (const mode of ["daily", "push"] as const) {
-    const text = autoWorkflow(mode, "trunk");
+    const text = autoWorkflow(mode, "trunk", hub);
     const flow = parse(text);
     expect(autoMode(text)).toBe(mode);
+    expect(text.split("\n").length).toBeLessThan(35);
     expect(flow.permissions).toEqual({});
     expect(flow.concurrency).toEqual({ group: "tapster-auto", "cancel-in-progress": false });
-    expect(flow.jobs.plan.permissions).toEqual({ contents: "read" });
     expect(flow.on.workflow_dispatch.inputs.bump).toMatchObject({ type: "choice", default: "auto", options: ["auto", "patch", "minor", "major"] });
-    expect(JSON.stringify(flow.jobs.plan)).not.toContain("secrets.");
-    expect(flow.jobs.tag.environment).toBe("release");
-    expect(flow.jobs.tag.permissions).toEqual({ contents: "read" });
-    expect(flow.jobs.plan.if).toContain("github.event.repository.default_branch");
-    expect(flow.jobs.tag.if).toContain("github.event.repository.default_branch");
     expect(Object.keys(flow.on).sort()).toEqual([mode === "daily" ? "schedule" : "push", "workflow_dispatch"].sort());
+    expect(flow.jobs).toEqual({ release: { permissions: { contents: "read" }, uses: `o/homebrew-tap/${AUTO_FILE}@main`, secrets: { TAPSTER_TAG_KEY: "${{ secrets.TAPSTER_TAG_KEY }}" } } });
     if (mode === "push") {
       expect(flow.on.push.branches).toEqual(["trunk"]);
       expect(flow.on.push["paths-ignore"]).toEqual(expect.arrayContaining(["README.md", "docs/**", "doc/**", AUTO_FILE]));
       expect(flow.on.push["paths-ignore"]).not.toContain("site/**");
     }
-    for (const job of Object.values(flow.jobs) as { steps: { uses?: string; run?: string }[] }[]) {
-      for (const step of job.steps) if (step.uses) expect(step.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
-      const code = job.steps.find((s) => s.run)!.run!;
-      expect(code).not.toContain("bun install");
-      expect(code).not.toContain("npm install");
-      expect(code).toContain("node --input-type=module");
-      expect(code.trimEnd().endsWith("\nTAPSTER_AUTO")).toBe(true);
-    }
   }
 });
 
+test("the shared jobs isolate the key, run on the default branch and pin every action, in the hub or copied into a project", () => {
+  const shared = parse(autoJobs(copy.pin));
+  expect(shared.on).toEqual({ workflow_call: { secrets: { TAPSTER_TAG_KEY: { required: false } } } });
+  expect(shared.permissions).toEqual({});
+  expect(parse(autoWorkflow("daily", "main", copy)).jobs).toEqual(shared.jobs);
+  expect(shared.jobs.plan.permissions).toEqual({ contents: "read" });
+  expect(JSON.stringify(shared.jobs.plan)).not.toContain("secrets.");
+  expect(shared.jobs.tag.environment).toBe("release");
+  expect(shared.jobs.tag.permissions).toEqual({ contents: "read" });
+  for (const [mode, job] of Object.entries(shared.jobs) as [string, { if: string; steps: { uses: string; run?: string; with: Record<string, unknown> }[] }][]) {
+    expect(job.if).toContain("github.event.repository.default_branch");
+    expect(job.steps.every((s) => /^(actions\/checkout|doguyilmaz\/tapster\/auto)@[0-9a-f]{40}$/.test(s.uses) && !s.run)).toBe(true);
+    expect(job.steps.at(-1)!.with).toEqual({ mode });
+  }
+});
+
+test("a project calls the hub only when the hub is public and has the shared workflow", async () => {
+  const gh = (isPrivate: boolean, shared: boolean) => ({
+    getRepo: async () => ({ private: isPrivate }),
+    json: async () => { if (!shared) throw new GitHubError("Not found", "", 404); return { content: "" }; },
+  }) as unknown as GitHub;
+  const pin = "b".repeat(40);
+  expect(await autoSource(gh(false, true), "o/homebrew-tap", pin)).toEqual(hub);
+  expect(await autoSource(gh(true, true), "o/homebrew-tap", pin)).toEqual({ pin: { sha: pin, tag: "main" } });
+  expect(await autoSource(gh(false, false), "o/homebrew-tap", pin)).toEqual({ pin: { sha: pin, tag: "main" } });
+  await expect(autoSource(gh(false, false), "o/homebrew-tap", null)).rejects.toThrow("built from a checkout");
+});
+
 test("disabled automation has no key, schedule, push trigger or runnable job", () => {
-  const text = autoWorkflow("off", "main");
+  const text = autoWorkflow("off", "main", hub);
   expect(autoMode(text)).toBe("off");
   expect(parse(text).on).toEqual({ workflow_dispatch: null });
   expect(parse(text).jobs.disabled.if).toBe(false);
   expect(text).not.toContain("secrets.");
   expect(autoMode("name: custom\non: push\n")).toBeNull();
-  expect(() => autoWorkflow("push", "${{secrets.BAD}}" )).toThrow("invalid");
+  expect(() => autoWorkflow("push", "${{secrets.BAD}}", hub)).toThrow("invalid");
 });
 
 test("automatic tags require a build workflow with explicit version tag triggers", () => {
@@ -80,7 +99,7 @@ async function project(name: string) {
 test("refreshing push mode keeps project filters and still updates the branch and jobs", async () => {
   const dir = await project("filters");
   const opts = addOptions(["--auto", "push"]);
-  await prepare(dir, "o/tool", "tool", opts, true, undefined, "main");
+  await prepare(dir, "o/tool", "tool", opts, true, undefined, on("main"));
   const file = join(dir, AUTO_FILE);
   const base = readFileSync(file, "utf8").replace(/^    paths-ignore:.*\n/m, "");
   for (const filter of [
@@ -89,15 +108,15 @@ test("refreshing push mode keeps project filters and still updates the branch an
   ]) {
     const custom = base.replace("  workflow_dispatch:", `    ${filter}\n  workflow_dispatch:`);
     writeFileSync(file, custom.replace("name: tapster auto", "name: old"));
-    await prepare(dir, "o/tool", "tool", opts, true, undefined, "trunk");
+    await prepare(dir, "o/tool", "tool", opts, true, undefined, on("trunk"));
     const refreshed = readFileSync(file, "utf8");
     expect(parse(refreshed).on.push).toEqual({ ...parse(custom).on.push, branches: ["trunk"] });
     expect(parse(refreshed).name).toBe("tapster auto");
-    await prepare(dir, "o/tool", "tool", opts, true, undefined, "trunk");
+    await prepare(dir, "o/tool", "tool", opts, true, undefined, on("trunk"));
     expect(readFileSync(file, "utf8")).toBe(refreshed);
   }
   writeFileSync(file, base);
-  await prepare(dir, "o/tool", "tool", opts, true, undefined, "main");
+  await prepare(dir, "o/tool", "tool", opts, true, undefined, on("main"));
   expect(parse(readFileSync(file, "utf8")).on.push["paths-ignore"]).toContain("docs/**");
 });
 
@@ -105,9 +124,9 @@ test("invalid push filters stop setup before it overwrites the workflow", async 
   const dir = await project("bad-filters");
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   for (const filter of ["paths: [src/**]\n    paths-ignore: [docs/**]", "paths-ignore: [42]", "paths: []"]) {
-    const text = autoWorkflow("push", "main").replace(/^    paths-ignore:.*\n/m, "").replace("  workflow_dispatch:", `    ${filter}\n  workflow_dispatch:`);
+    const text = autoWorkflow("push", "main", hub).replace(/^    paths-ignore:.*\n/m, "").replace("  workflow_dispatch:", `    ${filter}\n  workflow_dispatch:`);
     writeFileSync(join(dir, AUTO_FILE), text);
-    await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto", "push"]), true, undefined, "main")).rejects.toThrow("filter");
+    await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto", "push"]), true, undefined, on("main"))).rejects.toThrow("filter");
     expect(readFileSync(join(dir, AUTO_FILE), "utf8")).toBe(text);
     expect(existsSync(join(dir, ".github/workflows/release.yml"))).toBe(false);
   }
@@ -115,13 +134,13 @@ test("invalid push filters stop setup before it overwrites the workflow", async 
 
 test("auto setup writes both workflows, a rerun preserves it and off disables it", async () => {
   const dir = await project("rerun");
-  const made = await prepare(dir, "o/tool", "tool", addOptions(["--auto"]), true, undefined, "trunk");
+  const made = await prepare(dir, "o/tool", "tool", addOptions(["--auto"]), true, undefined, on("trunk"));
   expect(made.files).toContain(AUTO_FILE);
   expect(autoMode(readFileSync(join(dir, AUTO_FILE), "utf8"))).toBe("daily");
   const before = readFileSync(join(dir, AUTO_FILE), "utf8");
   await prepare(dir, "o/tool", "tool", addOptions([]));
   expect(readFileSync(join(dir, AUTO_FILE), "utf8")).toBe(before);
-  await prepare(dir, "o/tool", "tool", addOptions(["--auto", "off"]), true, undefined, "trunk");
+  await prepare(dir, "o/tool", "tool", addOptions(["--auto", "off"]), true, undefined, on("trunk"));
   expect(autoMode(readFileSync(join(dir, AUTO_FILE), "utf8"))).toBe("off");
 });
 
@@ -129,7 +148,7 @@ test("unsafe existing auto workflows and missing branch information fail before 
   const dir = await project("custom");
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   writeFileSync(join(dir, AUTO_FILE), "mine\n");
-  await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto"]), true, undefined, "main")).rejects.toThrow("not tapster's");
+  await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto"]), true, undefined, on("main"))).rejects.toThrow("not tapster's");
   expect(existsSync(join(dir, ".github/workflows/release.yml"))).toBe(false);
   await expect(prepare(dir, "o/tool", "tool", addOptions(["--auto"]))).rejects.toThrow("default branch");
   expect(readFileSync(join(dir, AUTO_FILE), "utf8")).toBe("mine\n");
@@ -172,11 +191,15 @@ test("environment API failures never fall back to an unrestricted repository sec
 });
 
 test("a workflow counts as outdated for its code, not for newer pinned actions or its own path filter", () => {
-  const current = autoWorkflow("push", "main");
-  expect(autoOutdated(current, "push", "main")).toBe(false);
-  expect(autoOutdated(current.replace(/(actions\/checkout@)[0-9a-f]{40} # \S+/g, `$1${"b".repeat(40)} # v99.0.0`), "push", "main")).toBe(false);
-  expect(autoOutdated(current.replace(/paths-ignore: \[.*\]/, 'paths: ["src/**"]'), "push", "main")).toBe(false);
-  expect(autoOutdated(current.replace("timeout-minutes: 10", "timeout-minutes: 9"), "push", "main")).toBe(true);
+  const current = autoWorkflow("push", "main", hub);
+  const copied = autoWorkflow("push", "main", copy);
+  expect(autoOutdated(current, "push", "main", hub)).toBe(false);
+  expect(autoOutdated(current.replace(/paths-ignore: \[.*\]/, 'paths: ["src/**"]'), "push", "main", hub)).toBe(false);
+  expect(autoOutdated(copied, "push", "main", hub)).toBe(true);
+  expect(autoOutdated(copied, "push", "main", { pin: { sha: "c".repeat(40), tag: "v10.0.0" } })).toBe(false);
+  expect(autoOutdated(copied.replace("timeout-minutes: 10", "timeout-minutes: 9"), "push", "main", copy)).toBe(true);
+  expect(autoMode(current.replace("(v2)", "(v1)"))).toBe("push");
+  expect(autoOutdated(current.replace("(v2)", "(v1)"), "push", "main", hub)).toBe(true);
   expect(takesBump(current)).toBe(true);
   expect(takesBump(current.replace("      bump:", "      other:"))).toBe(false);
 });

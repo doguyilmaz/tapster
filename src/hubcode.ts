@@ -1,7 +1,7 @@
 import type { GitHub } from "./github";
 
-// Code that runs in the hub: the bundled Action, its metadata and the hub's workflow template.
-const HUB_CODE = /^(dist\/|action\.yml$|templates\/hub\/)/;
+// Code that runs in the hub: the bundled actions, their metadata and the hub's workflow template.
+const HUB_CODE = /^(dist\/|action\.yml$|auto\/|templates\/hub\/)/;
 export const hubCodeFiles = (files: string[]) => files.filter((f) => HUB_CODE.test(f));
 
 // The hub code that differs between two tapster revisions, or null when GitHub does not tell.

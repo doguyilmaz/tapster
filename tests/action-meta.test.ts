@@ -24,3 +24,10 @@ test("the action declares the health issue's inputs and outputs", () => {
   expect(meta.inputs.check!.default).toBe("");
   expect(Object.keys(meta.outputs)).toEqual(expect.arrayContaining(["findings", "report"]));
 });
+
+test("the automatic release action runs the bundled planner and takes only a mode", () => {
+  const meta = parse(readFileSync("auto/action.yml", "utf8")) as { inputs: Record<string, unknown>; outputs: Record<string, unknown>; runs: { using: string; main: string } };
+  expect(Object.keys(meta.inputs)).toEqual(["mode"]);
+  expect(Object.keys(meta.outputs).sort()).toEqual(["refs", "sha", "tag"]);
+  expect(meta.runs).toEqual({ using: "node24", main: "../dist/auto-release.js" });
+});

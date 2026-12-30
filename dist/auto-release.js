@@ -288,9 +288,9 @@ async function tag() {
   console.log(`Pushed ${tag}; the project's release workflow builds it next.`);
 }
 try {
-  if (process.argv[2] === "plan")
+  if (process.env.INPUT_MODE === "plan")
     await plan();
-  else if (process.argv[2] === "tag")
+  else if (process.env.INPUT_MODE === "tag")
     await tag();
   else
     throw new AutoReleaseError("Choose plan or tag.");

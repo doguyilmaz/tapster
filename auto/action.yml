@@ -1,0 +1,17 @@
+name: Tapster automatic releases
+description: Choose the next version of a project from its commits and push the version tag
+author: Dogu Yilmaz
+inputs:
+  mode:
+    description: plan reads the commits since the highest version tag, tag pushes the version plan chose
+    required: true
+outputs:
+  tag:
+    description: The version to release, empty when there is nothing to release (plan mode)
+  sha:
+    description: The commit the version belongs to (plan mode)
+  refs:
+    description: Digest of the tags plan saw; tag mode stops when they changed (plan mode)
+runs:
+  using: node24
+  main: ../dist/auto-release.js

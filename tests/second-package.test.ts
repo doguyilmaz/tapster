@@ -169,7 +169,7 @@ test("a second package's entry names the release workflow of the packages it sha
   const entries = [{ name: "aims", repo: "octo/aims", kind: "go" as const, workflow: "build.yml", protection: "on", description: null, state: "merged" as const, pr: null }];
   const target = addTarget(dir, "octo/aims", entries);
   expect(target).toMatchObject({ name: "aims-usage", existing: undefined, sibling: { workflow: "build.yml", others: ["aims"], app: { at: "macos/AimsUsage" } } });
-  const prepared = await prepare(dir, "octo/aims", target.name, addOptions([]), true, async () => {}, "main", target.sibling);
+  const prepared = await prepare(dir, "octo/aims", target.name, addOptions([]), true, async () => {}, undefined, target.sibling);
   expect(prepared.entry).toContain("\n    workflow: build.yml");
   expect(prepared.files).toEqual([".github/workflows/build.yml"]);
   expect(prepared.notes.join("\n")).toContain("wrote .github/workflows/build.yml");

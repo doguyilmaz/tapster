@@ -33,7 +33,7 @@ import { type HubEntry, YAML_OUT, appInstallUrl, autoTagSteps, goreleaserCask, h
 import { ask, askYes } from "./prompt";
 import { type SparkleGap, offerSparkleKey, sparkleKeyFor } from "./init";
 import { mustRead, readRegular, readSmall, writeInside } from "./paths";
-import { AUTO_FILE, autoMode, autoWorkflow, checkAutoReleaseWorkflow, type AutoMode } from "./auto";
+import { AUTO_FILE, autoMode, autoSource, autoWorkflow, checkAutoReleaseWorkflow, type AutoMode, type AutoSource } from "./auto";
 
 type Pins = typeof pinsJson;
 
@@ -496,20 +496,25 @@ async function prepareSibling(dir: string, repo: string, name: string, s: Siblin
   return { kind: "app", entry, reason: null, notes, goreleaser: null, files, appDir: join(dir, app.at), flow };
 }
 
-export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), branch?: string, sibling: Sibling | null = null, fill: Fill = asFound): Promise<Prepared> {
+export async function autoFor(gh: GitHub, hub: string, opts: AddOptions, branch: string, pin: string | null = null): Promise<{ branch: string; from: AutoSource } | undefined> {
+  if (!opts.auto) return undefined;
+  return { branch, from: opts.auto === "off" ? { hub } : await autoSource(gh, hub, pin) };
+}
+
+export async function prepare(dir: string, repo: string, name: string, opts: AddOptions, mac = true, write: Write = (rel, content) => writeInside(dir, rel, content), auto?: { branch: string; from: AutoSource }, sibling: Sibling | null = null, fill: Fill = asFound): Promise<Prepared> {
   const writes = new Map<string, string>();
   const record: Write = async (rel, content) => void writes.set(rel, content);
   const prepared = sibling ? await prepareSibling(dir, repo, name, sibling, mac || Boolean(opts.certificate), opts, record, fill) : await prepareRelease(dir, repo, name, opts, mac || Boolean(opts.certificate), record, fill);
   if (opts.auto) {
-    if (!branch) throw new TapsterError("the default branch is needed for automatic releases", "Read the repository's default branch from GitHub first.");
+    if (!auto) throw new TapsterError("the default branch is needed for automatic releases", "Read the repository's default branch from GitHub first.");
     const release = writes.get(`.github/workflows/${opts.workflow}`) ?? writes.get(".github/workflows/release.yml") ?? (sibling ? readSmall(join(dir, ".github/workflows", sibling.workflow)) : null);
     if (!release) throw new TapsterError("the release workflow could not be read", "Set up the release workflow first.");
     if (opts.auto !== "off") checkAutoReleaseWorkflow(release);
     const existing = readSmall(join(dir, AUTO_FILE));
     if (existsSync(join(dir, AUTO_FILE)) && !autoMode(existing)) throw new TapsterError(`${AUTO_FILE} already exists and is not tapster's`, "Move it aside before enabling automatic releases.");
-    writes.set(AUTO_FILE, autoWorkflow(opts.auto, branch, existing));
+    writes.set(AUTO_FILE, autoWorkflow(opts.auto, auto.branch, auto.from, existing));
     prepared.files.push(AUTO_FILE);
-    prepared.notes.push(opts.auto === "off" ? `- disabled automatic releases in ${AUTO_FILE}; commit and push this file to apply it. The existing tag key and rulesets are kept.` : `- wrote ${AUTO_FILE}; ${opts.auto === "daily" ? "checks daily at 03:23 UTC" : `checks pushes to ${branch} that match the workflow's path filters`} and can also be run manually. Only code changes or explicit Release trailers produce a version.`);
+    prepared.notes.push(opts.auto === "off" ? `- disabled automatic releases in ${AUTO_FILE}; commit and push this file to apply it. The existing tag key and rulesets are kept.` : `- wrote ${AUTO_FILE}; ${opts.auto === "daily" ? "checks daily at 03:23 UTC" : `checks pushes to ${auto.branch} that match the workflow's path filters`} and can also be run manually. Only code changes or explicit Release trailers produce a version.`);
   }
   for (const [rel, content] of writes) await write(rel, content);
   return prepared;
@@ -700,7 +705,7 @@ async function saveInside(dir: string, writes: Map<string, string>): Promise<voi
 
 export type Added = { pr: string | null; head: string | null; entry: string | null; installUrl: string; files: string[]; kind: Prepared["kind"]; sparkle: SparkleGap | null };
 
-export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, save: Save = (writes) => saveInside(dir, writes)): Promise<Added> {
+export async function addProject(gh: GitHub, dir: string, repo: string, hub: string, facts: { slug: string; apple: boolean }, opts: AddOptions, say: (line: string) => void, fill: Fill = asFound, save: Save = (writes) => saveInside(dir, writes), pin: string | null = null): Promise<Added> {
   const { slug } = facts;
   const entries = await hubEntries(gh, hub);
   const { name, existing, sibling } = addTarget(dir, repo, entries);
@@ -714,7 +719,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
   const apple = facts.apple || Boolean(opts.certificate || existing?.certificate);
   const project = await gh.getRepo(repo);
   const writes = new Map<string, string>();
-  const prepared = await prepare(dir, repo, name, opts, apple, async (path, text) => { writes.set(path, text); }, project.default_branch, sibling, existing ? asFound : fill);
+  const prepared = await prepare(dir, repo, name, opts, apple, async (path, text) => { writes.set(path, text); }, await autoFor(gh, hub, opts, project.default_branch, pin), sibling, existing ? asFound : fill);
   await save(writes);
   for (const n of prepared.notes) say(n);
   if (opts.autoTag) say(await setupAutoTag(gh, repo, project.default_branch));

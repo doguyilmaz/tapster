@@ -167,12 +167,14 @@ export type ProjectStatus = {
     next: string;
     autoTag: boolean;
     auto?: "daily" | "push" | "off" | null;
-    // tapster-auto.yml differs from what this tapster writes, apart from the pinned action versions.
+    // tapster-auto.yml still carries its own copy of the release code or differs from what this tapster writes.
     autoOutdated?: boolean;
     changes?: { since: string; commits: number } | null;
     atHead: string | null;
     decision?: string;
     estimate?: boolean;
+    // The commits since the highest tag change only documentation, automation or ignored paths.
+    nothing?: boolean;
     suggest: { kind: "patch" | "minor" | "major"; reason: string } | null;
     head: CommitView | null;
   };
@@ -197,7 +199,7 @@ export type ConfigView = {
 export type EntryCheck = { identityChange?: string; before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 6;
+export const STATUS_VIEW_VERSION = 7;
 
 export type StatusView = { projects: ProjectStatus[] };
 

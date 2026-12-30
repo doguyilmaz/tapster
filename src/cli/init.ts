@@ -22,7 +22,7 @@ import { findGpg, finishLinuxRotation, linuxKeyAllowed, makeLinuxKey } from "./l
 import { cleanPath, readInput } from "./paths";
 import { waitFor } from "./poll";
 import { cronFor, everyFromFlow } from "./schedule";
-import { FLOW, type HubLabels, PIN, type Schedule, hubFiles, hubLabels, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, sparklePin, workflowFile } from "./hubfiles";
+import { FLOW, type HubLabels, PIN, type Schedule, hubFiles, hubLabels, patchCertificateEnv, patchSparkleEnv, pinState, sparkleLabels, sparklePin, workflowFiles } from "./hubfiles";
 import { ask, askYes } from "./prompt";
 
 export function initSteps(have: { vars: string[]; secrets: string[] }, mac: boolean): string[] {
@@ -207,10 +207,9 @@ function hubConfig(dir: string, hub: string): HubConfig {
 }
 
 async function writeWorkflow(gh: GitHub, dir: string, labels: HubLabels, flag: string | null, schedule: Schedule): Promise<void> {
-  const before = existsSync(join(dir, FLOW)) ? readFileSync(join(dir, FLOW), "utf8") : null;
-  const flow = await workflowFile(gh, before, labels, flag, schedule);
+  const flow = await workflowFiles(gh, async (path) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null), labels, flag, schedule);
   await mkdir(join(dir, ".github/workflows"), { recursive: true });
-  await writeFile(join(dir, FLOW), flow.file.content);
+  for (const f of flow.files) await writeFile(join(dir, f.path), f.content);
   console.log(`wrote ${FLOW} from the template, ${flow.change}; hand edits in it are replaced`);
   for (const n of flow.notes) console.log(n);
 }

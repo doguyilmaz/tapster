@@ -141,7 +141,7 @@ test("project status distinguishes automatic releases from manual mode even when
   try {
     repo.keys.push({ title: "tapster tags", read_only: false });
     repo.head = "d".repeat(40);
-    repo.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
+    repo.files!.set(AUTO_FILE, autoWorkflow("daily", "main", { hub: HUB }));
     expect((await aims()).release).toMatchObject({ auto: "daily", autoTag: true });
     expect((await aims()).release.autoOutdated).toBeUndefined();
     const start = fake.calls.length;
@@ -149,7 +149,7 @@ test("project status distinguishes automatic releases from manual mode even when
     expect(fake.calls.slice(start)).not.toContain(`GET /repos/octo/aims/contents/${AUTO_FILE}`);
     expect(fake.calls.slice(start)).toContain("GET /repos/octo/aims/commits/HEAD");
     repo.head = "e".repeat(40);
-    repo.files!.set(AUTO_FILE, autoWorkflow("off", "main"));
+    repo.files!.set(AUTO_FILE, autoWorkflow("off", "main", { hub: HUB }));
     expect((await aims()).release).toMatchObject({ auto: "off", autoTag: false });
   } finally {
     repo.head = initial;
@@ -177,7 +177,7 @@ test("a waiting automatic release starts the project's workflow once, for the co
   const repo = fake.get("octo/aims")!;
   const before = repo.files!.get(AUTO_FILE);
   const saved = { head: repo.head, runs: repo.runs.slice(), tags: new Map(repo.tags), commit: { ...repo.commit } };
-  const at = (head: string, mode: "push" | "off") => { repo.head = head.repeat(40); repo.files!.set(AUTO_FILE, autoWorkflow(mode, "main")); };
+  const at = (head: string, mode: "push" | "off") => { repo.head = head.repeat(40); repo.files!.set(AUTO_FILE, autoWorkflow(mode, "main", { hub: HUB })); };
   const start = (sha = repo.head!) => call("POST", "/api/projects/auto-release", { hub: HUB, repo: "octo/aims", sha });
   const dispatch = "POST /repos/octo/aims/actions/workflows/tapster-auto.yml/dispatches";
   const from = fake.calls.length;
@@ -206,7 +206,7 @@ test("a waiting automatic release starts the project's workflow once, for the co
     expect(fake.sent.at(-1)).toEqual({ ref: "main", return_run_details: true, inputs: { bump: "minor" } });
     repo.runs = saved.runs.slice();
     repo.head = "3".repeat(40);
-    repo.files!.set(AUTO_FILE, autoWorkflow("push", "main").replace(/    inputs:\n(?: {6,}.*\n)+/, ""));
+    repo.files!.set(AUTO_FILE, autoWorkflow("push", "main", { hub: HUB }).replace(/    inputs:\n(?: {6,}.*\n)+/, ""));
     expect((await bump()).data.error).toMatchObject({ reason: "This project's automatic workflow cannot take a version choice yet" });
     expect((await aims()).release.autoOutdated).toBe(true);
   } finally {

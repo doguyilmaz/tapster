@@ -20,7 +20,7 @@ import { configOf, fileAt } from "./config";
 import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
-import { AUTO_FILE, autoMode, autoOutdated, takesBump } from "../../cli/auto";
+import { AUTO_FILE, type AutoSource, autoMode, autoOutdated, takesBump } from "../../cli/auto";
 import { type BumpKind, MAX_RELEASE_COMMITS } from "../../release";
 
 const HOMEBREW_KEYS = ["notarize", "homebrew_casks", "brews", "scoops"];
@@ -115,6 +115,8 @@ type Shared = {
   ownerId: Promise<number>;
   checks: Promise<HubChecks>;
   packages: Promise<PackageConfig[]>;
+  // What current automatic workflows run; autoOutdated ignores the pinned commit.
+  auto: Promise<AutoSource>;
   failed: Promise<unknown>;
 };
 
@@ -127,7 +129,8 @@ function shared(s: Session, gh: GitHub, hub: string, login: string): Shared {
   const ownerId = early(gh.json<{ id: number }>("GET", `/users/${login}`).then((o) => o.id));
   const checks = early(hubChecks(s, gh, hub));
   const packages = early(hubText.then((t) => (t ? parseHub(t, hub.split("/")[0]!).config.packages : []), () => []));
-  return { gh, hub, source: s.deps, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
+  const auto = early(gh.getRepo(hub).then((r) => (r.private ? { pin: { sha: "", tag: "" } } : { hub })));
+  return { gh, hub, source: s.deps, memo: s.memo, hubText, pulls, facts, state, ownerId, checks, packages, auto, failed: early(Promise.all([facts, state, ownerId, checks, hubText])) };
 }
 
 // A range between two commits never changes, so the page fetches it once.
@@ -246,8 +249,8 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     const base = ref ? await tagCommit(gh, e.repo, ref).catch(() => null) : null;
     const history = base ? await historyOf(sh, e.repo, tip.sha, highest, base) : null;
     if (history && "decision" in history) {
-      const { kind, reason } = history.decision;
-      return { changes: history.commits ? { since: highest, commits: history.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason };
+      const { kind, reason, blocked } = history.decision;
+      return { changes: history.commits ? { since: highest, commits: history.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason, nothing: !kind && !blocked };
     }
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
     if (messages?.length && (await read(RELEASE_CONFIG).catch(() => undefined)) !== null) {
@@ -274,6 +277,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   }
   const [goreleaser, workflow, keys, secrets, proposed, autoText] = await reads;
   const auto = autoMode(autoText);
+  const autoFrom = await sh.auto;
   const configP = early(
     e.state === "merged"
       ? Promise.all([sh.hubText, sh.facts]).then(([hubText, facts]) =>
@@ -314,9 +318,10 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       next: nextTag(highest),
       autoTag: auto === "daily" || auto === "push" || (auto !== "off" && keys.some((k) => k.title === "tapster tags")),
       auto,
-      ...(autoText && (auto === "daily" || auto === "push") && autoOutdated(autoText, auto, branch) ? { autoOutdated: true } : {}),
+      ...(autoText && (auto === "daily" || auto === "push") && autoOutdated(autoText, auto, branch, autoFrom) ? { autoOutdated: true } : {}),
       atHead,
       ...(comparison.decision ? { decision: comparison.decision } : {}),
+      ...(comparison.nothing ? { nothing: true } : {}),
       ...(comparison.estimate && comparison.suggest ? { estimate: true } : {}),
       suggest: comparison.suggest,
       changes: comparison.changes,
@@ -476,7 +481,7 @@ export async function startAuto(gh: GitHub, hub: string, body: { repo: string; s
   const text = await readHubFile(gh, entry.repo, AUTO_FILE, head.sha);
   const mode = autoMode(text);
   if (mode !== "daily" && mode !== "push") throw new TapsterError(`${entry.repo} has no automatic releases on ${branch}`, "Refresh the project, then choose a version yourself.");
-  if (body.bump && !takesBump(text!)) throw new TapsterError("This project's automatic workflow cannot take a version choice yet", "Update it in Release settings, merge the pull request, then release again.");
+  if (body.bump && !takesBump(text!)) throw new TapsterError("This project's automatic workflow cannot take a version choice yet", "Update the workflow with the Update button on this page, then release again.");
   const flow = `/repos/${entry.repo}/actions/workflows/${AUTO_FILE.split("/").at(-1)}`;
   const { workflow_runs } = await gh.json<{ workflow_runs: AutoRun[] }>("GET", `${flow}/runs?per_page=20`);
   const live = workflow_runs.find((r) => r.status !== "completed");

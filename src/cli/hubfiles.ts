@@ -7,6 +7,7 @@ import { TAPSTER } from "../version";
 import hubReadme from "../../templates/hub/README.md" with { type: "text" };
 import hubWorkflow from "../../templates/hub/tapster.yml" with { type: "text" };
 import pinsJson from "../../templates/pins.json";
+import { AUTO_FILE, autoJobs } from "./auto";
 import { cronFor, everyFromFlow } from "./schedule";
 
 type Pins = typeof pinsJson;
@@ -163,12 +164,16 @@ export function scheduleNotes(every: number, kept: number | null, schedule: Sche
   return notes;
 }
 
-export async function workflowFile(gh: GitHub, before: string | null, labels: HubLabels, flag: string | null, schedule: Schedule): Promise<{ file: HubFile; change: string; notes: string[] }> {
+// The hub's own workflow and, in a public hub, the one its projects call for automatic releases.
+export async function workflowFiles(gh: GitHub, read: Read, labels: HubLabels, flag: string | null, schedule: Schedule): Promise<{ files: HubFile[]; change: string; notes: string[] }> {
+  const before = await read(FLOW);
   const ref = await tapsterPin(gh, TAPSTER, flag);
   const kept = before === null ? null : everyFromFlow(before);
   const every = schedule.every ?? kept ?? (schedule.isPrivate ? 60 : 10);
   const content = fillWorkflow(hubWorkflow, pinsJson, ref, labels, every);
-  return { file: { path: FLOW, content, before }, change: pinChange(before, content), notes: scheduleNotes(every, kept, schedule) };
+  const files = [{ path: FLOW, content, before }];
+  if (!schedule.isPrivate) files.push({ path: AUTO_FILE, content: autoJobs(ref), before: await read(AUTO_FILE) });
+  return { files, change: pinChange(before, content), notes: scheduleNotes(every, kept, schedule) };
 }
 
 export function starterFiles(hub: string): HubFile[] {
@@ -193,7 +198,7 @@ export async function hubFiles(gh: GitHub, hub: string, read: Read, flag: string
   }
   const config = await read("tapster.yml");
   const labels = config === null ? { sparkle: [], certificates: [] } : hubLabels(parseHub(config, hub.split("/")[0]!).config);
-  const flow = await workflowFile(gh, await read(FLOW), labels, flag, schedule);
-  files.push(flow.file);
+  const flow = await workflowFiles(gh, read, labels, flag, schedule);
+  files.push(...flow.files);
   return { files, kept, change: flow.change, notes: flow.notes };
 }

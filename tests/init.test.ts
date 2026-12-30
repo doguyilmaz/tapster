@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { teamIdFromSubject } from "../src/cli/apple";
 import { appKeyFingerprint, certificateUsers, initAction, keyPins, offerSparkleKey } from "../src/cli/init";
 import { appManifest } from "../src/cli/hubapp";
+import { AUTO_FILE } from "../src/cli/auto";
 import { fillWorkflow, sparkleEnv, sparkleLabels } from "../src/cli/hubfiles";
 import { parseConfig } from "../src/config";
 import { generateKeyPairSync } from "node:crypto";
@@ -125,12 +126,14 @@ packages:
   - { name: broken, repo: o/b, binaries: [b], assets: { darwin-arm64: "b.zip" } }
 `;
   const empty = await hubFiles(gh, "o/homebrew-tap", async () => null, sha, { every: null, isPrivate: false });
-  expect(empty.files.map((f) => f.path)).toEqual(["tapster.yml", ".tapster/state.json", "README.md", FLOW]);
+  expect(empty.files.map((f) => f.path)).toEqual(["tapster.yml", ".tapster/state.json", "README.md", FLOW, AUTO_FILE]);
+  const closed = await hubFiles(gh, "o/homebrew-tap", async () => null, sha, { every: null, isPrivate: true });
+  expect(closed.files.map((f) => f.path)).not.toContain(AUTO_FILE);
   expect(empty.files[0]!.content).toBe("version: 1\ntap: o/tap\npackages: []\n");
   expect(empty.files[3]!.content).toContain('env: {}');
   const set = await hubFiles(gh, "o/homebrew-tap", async (p) => (p === "tapster.yml" ? config : p === "README.md" ? "# mine" : null), sha, { every: null, isPrivate: false });
   expect(set.kept).toEqual(["tapster.yml", "README.md"]);
-  expect(set.files.map((f) => f.path)).toEqual([".tapster/state.json", FLOW]);
+  expect(set.files.map((f) => f.path)).toEqual([".tapster/state.json", FLOW, AUTO_FILE]);
   expect(set.files[1]!.content).toContain('SPARKLE_KEY_SHARED: "${{ secrets.SPARKLE_KEY_SHARED }}"');
   expect(set.files[1]!.content).not.toContain("_ACME");
   const labeled = config.replace("sparkle: { key: shared", "certificate: acme, sparkle: { key: shared");

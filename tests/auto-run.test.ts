@@ -3,15 +3,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "yaml";
-import { autoWorkflow } from "../src/cli/auto";
 
 const base = mkdtempSync(join(tmpdir(), "tapster-auto-run-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const node = Bun.which("node")!;
 const dummy = "tapster-dummy-read-token-NEVER-LOG";
-const scripts = parse(autoWorkflow("daily", "main")).jobs;
-const code = (mode: "plan" | "tag") => (scripts[mode].steps.find((s: { run?: string }) => s.run).run as string).split("<<'TAPSTER_AUTO'\n")[1]!.replace(/\nTAPSTER_AUTO\s*$/, "");
+const script = join(import.meta.dir, "../dist/auto-release.js");
 const env = { PATH: process.env.PATH!, HOME: base, TMPDIR: base, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
 
 let serial = 0;
@@ -48,9 +45,9 @@ function fixture() {
     const outputFile = join(root, "output");
     writeFileSync(outputFile, "");
     writeFileSync(preload, `globalThis.fetch = async (url, options) => { if (!url.startsWith("https://api.github.com/repos/o/tool/releases?") || options.headers.Authorization !== ${JSON.stringify(`Bearer ${dummy}`)}) throw new Error("Unexpected request"); const pages = ${JSON.stringify(options.pages ?? null)}; const releases = pages ? pages[Number(new URL(url).searchParams.get("page")) - 1] ?? [] : ${JSON.stringify(options.releases ?? [])}; return new Response(JSON.stringify(releases), {status: ${options.apiStatus ?? 200}}); };`);
-    const result = spawnSync(node, ["--import", preload, "--input-type=module", "-", mode], {
-      cwd: repo, input: code(mode), encoding: "utf8", timeout: 20_000,
-      env: { ...env, GITHUB_OUTPUT: outputFile, GITHUB_EVENT_PATH: eventFile, GITHUB_EVENT_NAME: "schedule", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "o/tool", GH_TOKEN: dummy, ...(options.output ? { RELEASE_TAG: options.output.tag!, RELEASE_SHA: options.output.sha!, RELEASE_REFS: options.output.refs! } : {}), ...options.extra },
+    const result = spawnSync(node, ["--import", preload, script], {
+      cwd: repo, encoding: "utf8", timeout: 20_000,
+      env: { ...env, INPUT_MODE: mode, GITHUB_OUTPUT: outputFile, GITHUB_EVENT_PATH: eventFile, GITHUB_EVENT_NAME: "schedule", GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "o/tool", GH_TOKEN: dummy, ...(options.output ? { RELEASE_TAG: options.output.tag!, RELEASE_SHA: options.output.sha!, RELEASE_REFS: options.output.refs! } : {}), ...options.extra },
     });
     const output = Object.fromEntries(readFileSync(outputFile, "utf8").trim().split("\n").filter(Boolean).map((line) => line.split("=")));
     expect(`${result.stdout}${result.stderr}`).not.toContain(dummy);
@@ -59,7 +56,7 @@ function fixture() {
   return { git, commit, version, run, repo, root };
 }
 
-test("the exact generated Node script plans and pushes one tag on a local dummy remote", () => {
+test("the exact script of the action plans and pushes one tag on a local dummy remote", () => {
   const f = fixture();
   f.version("v1.2.3", true);
   const sha = f.commit("feat(cli): add export");

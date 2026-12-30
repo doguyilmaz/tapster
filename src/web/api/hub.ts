@@ -18,6 +18,7 @@ import { doctorChecks, hubRulesetCheck, policyCheck } from "../../cli/doctor";
 import { installLink } from "../../cli/hubpr";
 import { appInstallation, appManifest, storeApp } from "../../cli/hubapp";
 import { FLOW, PIN, hubFiles, patchCertificateEnv, pinState, sparkleLabels, sparklePin, starterFiles } from "../../cli/hubfiles";
+import { AUTO_FILE } from "../../cli/auto";
 import { certificateLabel, keyPins, storeSparkleSecret } from "../../cli/init";
 import { deleteEnvSecret, hubEnv } from "../../cli/gh";
 import { type Store, sparkleAccount } from "../../cli/keystore";
@@ -107,7 +108,7 @@ export function otherWorkflows(flows: Record<string, string>): OtherWorkflow[] {
       if (u.startsWith("./")) return false;
       const [name, ref] = u.split("@");
       const owner = (name ?? "").split("/")[0]!.toLowerCase();
-      const allowed = owner === "actions" || owner === "github" || (name ?? "").toLowerCase() === "doguyilmaz/tapster";
+      const allowed = owner === "actions" || owner === "github" || /^doguyilmaz\/tapster(\/|$)/i.test(name ?? "");
       return !allowed || !/^[0-9a-f]{40}$/.test(ref ?? "");
     });
     if (blocked.length) out.push({ file, actions: [...new Set(blocked)] });
@@ -465,7 +466,7 @@ export async function filePlan(pin: string | null, gh: GitHub, hub: string, ever
   const flow = await read(FLOW);
   const newer = pinState(flow, TAPSTER, pin) === "newer";
   const files: FilePlan[] = [];
-  for (const f of plan.files.filter((x) => !(newer && x.path === FLOW))) files.push({ path: f.path, content: f.content, before: f.before, change: f.before === null ? "create" : f.before === f.content ? "same" : "update" });
+  for (const f of plan.files.filter((x) => !(newer && (x.path === FLOW || x.path === AUTO_FILE)))) files.push({ path: f.path, content: f.content, before: f.before, change: f.before === null ? "create" : f.before === f.content ? "same" : "update" });
   const ours = starterFiles(hub).find((f) => f.path === "README.md")!;
   const current = plan.kept.includes("README.md") ? await read("README.md") : null;
   if (readme && current !== null && current !== ours.content) files.push({ path: "README.md", content: ours.content, before: current, change: "update" });
