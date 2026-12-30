@@ -16,7 +16,7 @@ For a Mac app, the project builds the app and signs it ad hoc. The hub does the 
 
 ## Give an app its key
 
-In **Setup → Optional extras → Sparkle keys**:
+In **Settings → Optional extras → Sparkle keys**:
 
 1. Under **Create a Sparkle key**, choose the app and click **Create and add to MyApp**. tapster saves the key in your
    login keychain and shows the change to the app's entry. It merges the change after you confirm it. If the keychain
@@ -25,10 +25,10 @@ In **Setup → Optional extras → Sparkle keys**:
 3. Click **Read it from my keychain**, paste the key into the form and click **Store in the hub**. New releases of the
    app wait for this step.
 
-**Projects → Configuration** links here while an app has no key or the hub does not hold it.
+The project's **Hub entry** links here while an app has no key or the hub does not hold it.
 
 To create a key for a rotation, choose **None, only create a key**. Then set `sparkle.next_key` and
-`sparkle.next_public_key` yourself under **Configuration**. **Read or store a key** lists the keys that entries name,
+`sparkle.next_public_key` yourself under **Hub entry**. **Read or store a key** lists the keys that entries name,
 including keys already stored in the hub.
 
 ## Apps bundled with a command

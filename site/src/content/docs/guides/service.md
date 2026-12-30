@@ -1,13 +1,13 @@
 ---
 title: "Keep setup running"
-description: "Run tapster setup as a service on your computer, so its page is always there and updates tapster with one click."
+description: "Run tapster setup as a service on your computer, so its page is always there and tapster keeps itself up to date."
 sidebar:
   order: 12
 ---
 
 `tapster` normally runs while you need it and stops after two hours without use. The tapster service keeps it
-running on your computer instead: it starts when you log in, its page is always one `tapster` away and it tells
-you when a new tapster is out. Your keys still go only to your own GitHub account and your own Cloudflare account.
+running on your computer instead: it starts when you log in, its page is always one `tapster` away and it installs
+new tapster releases by itself. Your keys still go only to your own GitHub account and your own Cloudflare account.
 
 ## Install it
 
@@ -61,9 +61,14 @@ it in. Use Chrome or Edge for the app.
 
 ## Update tapster
 
-The CLI and web panel update together. When the panel announces a new release, it shows the installed and target
-versions alongside the GitHub workflow version. Choose **Update this Mac only** (or **Update this computer only**)
-to leave GitHub alone. Confirm **Update CLI and panel** to start the local upgrade.
+The CLI and web panel update together and by themselves. The service looks for a new release every 30 minutes and
+installs it once nobody has used the page for 10 minutes. It waits while the page holds a key that is not stored yet.
+It never changes the hub or anything else on GitHub. To decide each time yourself, turn off **Update tapster by
+itself** under **Settings → This panel**.
+
+You can also update at once. The panel then shows the installed and target versions alongside the GitHub workflow
+version. Choose **Update this Mac only** (or **Update this computer only**) to leave GitHub alone. Confirm **Update
+CLI and panel** to start the local upgrade.
 
 Tapster takes these steps in order.
 
@@ -73,14 +78,15 @@ Tapster takes these steps in order.
 3. for Homebrew on macOS, checks that the new binary's signature is valid and comes from the Apple Team ID of the running one;
 4. restarts. The page waits for the new version and reloads where you were.
 
-If a check fails, the running version stays. The page shows the reason and the command to run yourself. If the new
+If a check fails, the running version stays. The page shows the reason and the command to run yourself. tapster does not
+try that release again by itself. If the new
 binary was already in place, tapster also turns the service off, so the unchecked binary does not start by itself. After
 you update by hand, `tapster service install` turns it on again.
 
 If you upgraded from a terminal, the page detects that a newer version is already installed and offers **Restart
-panel with …**. It checks the installed binary before restarting and keeps the page's pairing. `tapster upgrade` also
+the panel**. It checks the installed binary before restarting and keeps the page's pairing. `tapster upgrade` also
 restarts the service after the package manager finishes. Opening `tapster` from a newer installed version
-refreshes an older service before opening its page. The header shows the version serving the interface.
+refreshes an older service before opening its page. **Settings → This panel** shows the version serving the interface.
 
 You can also restart it yourself without reinstalling the service or changing its port:
 

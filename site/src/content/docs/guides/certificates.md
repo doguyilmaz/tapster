@@ -17,7 +17,7 @@ Several entries may share a label.
 In tapster setup, open **Optional extras → Certificates for single apps → Add a certificate**. Choose a project,
 select **Add an app-specific certificate** and enter its label. **Save certificate choice** shows the entry change
 before proposing and merging it. Its upload form then opens here. Existing projects also have this selector under
-**Projects → Configuration → macOS signing → Change certificate**; choose **Hub default** to switch back later.
+the project's **Hub entry → macOS signing → Change certificate**; choose **Hub default** to switch back later.
 Signing settings appear for projects that ship macOS code, including command line tools and tools bundled as an `.app`.
 Linux/Windows-only projects do not need a Developer ID certificate.
 
@@ -50,7 +50,7 @@ packages:
 `mytool` signs with the hub's certificate and `acmeapp` with the certificate `acme`. A certificate signs macOS code
 only, so the entry needs a `darwin-*` asset. `{team}` in the app's entitlements becomes the Team ID of its certificate.
 
-For a manual edit, click **Edit** under **Configuration** and then **Propose and merge**. In a clone of the hub,
+For a manual edit, click **Edit** under **Hub entry** and then **Propose and merge**. In a clone of the hub,
 edit `tapster.yml` and commit it with the workflow change of step 2.
 
 ## 2. Store the certificate

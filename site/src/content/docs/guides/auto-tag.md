@@ -24,9 +24,10 @@ Review, commit and push the generated files. Merge the project's hub entry and i
 The new `.github/workflows/tapster-auto.yml` checks the default branch daily at **03:23 UTC**, even when tapster is
 closed. GitHub may delay scheduled runs. You can also run **tapster auto** from GitHub Actions to check sooner.
 
-For a check on pushes to the default branch, use `tapster add --auto push`. The setup page offers the same choices under
-Projects → **Release settings** beside the project’s badges → **Release mode**. Review the changes and click **Update and merge**: tapster opens a pull request on the project and merges it. Choosing automatic mode authorizes releases from the default branch
-without a separate approval for each version. Existing environment approval requirements are kept and still apply.
+For a check on pushes to the default branch, use `tapster add --auto push`. In tapster setup, open the
+project, click **Change** beside **How it ships** and choose the **Release mode**. Review the changes and click **Update
+and merge**: tapster opens a pull request on the project and merges it. Choosing automatic mode authorizes releases from
+the default branch without a separate approval for each version. Existing environment approval requirements are kept and still apply.
 
 The build workflow stays separate and starts from a version tag. Auto mode requires it to explicitly accept `v*`
 or `v[0-9]+.[0-9]+.[0-9]+` tags and refuses additional branch or path filters on that push trigger.

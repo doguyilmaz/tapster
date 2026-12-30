@@ -14,13 +14,19 @@ import added from "../../../assets/setup/added.webp";
 
 <TutorialProgress step={4} />
 
-In tapster setup, open **Projects** and click **Add project**.
+In tapster setup, click **Add project**. It lists your own repositories that tapster can publish. The page opens here by
+itself while the hub has no projects.
 
-<Image src={projects} alt="The Projects page. A list of the hub's projects with their next step is on the left, with Add project above it. The selected project's release details and checks are on the right." />
+<Image src={projects} alt="The panel's Board. The strip at the top shows today's releases by the hour. Below it a box names what needs you and the hub's projects stand in groups by what happens to them next." />
 
-**Projects** lists every project in the hub's `tapster.yml` or waiting in a hub pull request, with its next step.
-Select one to see its release details and checks. **Add project** opens **Ready to add**, your own repositories that
-tapster can publish. It opens by itself while the hub has no projects.
+The first page of the panel shows every project in the hub's `tapster.yml` or waiting in a hub pull request, in three
+views. The panel remembers the one you used last:
+
+- **Board** groups the projects by what happens next: on the way, waiting for you, tonight or nothing new.
+- **Project** shows one project in full.
+- **Timeline** lists tonight's releases, then the published ones by day.
+
+What only you can move on stands in the box above every view. The box is gone when nothing is left.
 
 tapster reads the list from GitHub, so you need no clone of a project. Forks and archived repositories are left out. The
 first look at an account with many repositories takes a few seconds. After that tapster looks again only at the ones you
@@ -35,11 +41,11 @@ It recognizes three kinds of projects:
 
 ## 1. Choose the options
 
-Click **Add** next to the project.
+Click **Add** beside the project.
 
-<Image src={project} alt="The project sheet shows the kind, branch and protection of the project, its options and what tapster will do." />
+<Image src={project} alt="The add page shows the kind, branch and protection of the project, its options and what tapster will do." />
 
-The sheet shows what tapster found and what it will do. The options:
+The page shows what tapster found and what it will do. The options:
 
 - **The workflow that runs GoReleaser**, when a Go project has more than one.
 - **Let the release workflow push tags**, for workflows that tag by themselves. See
@@ -55,25 +61,25 @@ Click **Review the changes** to see the diff. Nothing changes until you click **
 - opens a pull request on the hub with the project's entry for `tapster.yml`.
 
 **Add and merge in one go** does the next section's first two steps too. It is on for a new project. Turn it off to
-approve each merge yourself; your browser remembers the choice. The sheet shows each step as it runs. If one fails, tapster stops there, shows why and leaves the rest to the
+approve each merge yourself; your browser remembers the choice. The page shows each step as it runs. If one fails, tapster stops there, shows why and leaves the rest to the
 steps below.
 
 ## 2. Merge and install
 
-<Image src={added} alt="After adding, the sheet offers to merge the release files and shows where the project stands." />
+<Image src={added} alt="After adding, the project's page offers to merge the release files and shows the way from commits to users." />
 
 <Steps>
 
-1. Under **Release files**, click **Merge the release files**. If the pull request is still the one the sheet showed,
+1. Under **Release files**, click **Merge the release files**. If the pull request is still the one the page showed,
    tapster merges it with your GitHub sign-in and deletes its branch. If a check or a review holds it back, use
    **Review on GitHub** and merge it there. Pull your clone afterwards.
-2. Under **Hub entry**, check the entry the sheet shows and click **Merge the hub entry**. tapster merges the pull
+2. Under **Hub entry**, check the entry the page shows and click **Merge the hub entry**. tapster merges the pull
    request with your GitHub sign-in. First it checks that the pull request still changes only `tapster.yml`, that it
-   adds just this entry to the one on main and that it still ends at the commit the sheet showed. It also waits while
+   adds just this entry to the one on main and that it still ends at the commit the page showed. It also waits while
    main holds a change you did not make, as the hub does. It then moves main only if main is still the commit it
-   checked. If anything landed on main in between, nothing is merged and the sheet names those commits. Then it closes
+   checked. If anything landed on main in between, nothing is merged and the page names those commits. Then it closes
    the pull request and deletes the branch. **Review on GitHub** opens the pull request there instead.
-3. Under **The hub's App**, click **Install the App** unless the App already reaches this project. GitHub preselects it;
+3. Under **Hub access**, click **Install the App** unless the App already reaches this project. GitHub preselects it;
    keep **Only select repositories**. With **All repositories** the App would also reach the hub, which holds your
    keys. The hub then refuses to run. This step stays on GitHub because GitHub does not let your sign-in add
    repositories to an App. GitHub shows an App's repositories only to the App itself, so when you come back to the page
@@ -81,22 +87,26 @@ steps below.
 
 </Steps>
 
-If the repository's GitHub description is one that Homebrew would reject, the sheet says so and the entry suggests a
+If the repository's GitHub description is one that Homebrew would reject, the page says so and the entry suggests a
 better one. Homebrew wants a short description that starts with a capital letter and has no full stop at the end.
 
 ## 3. Come back at any time
 
-Select a project under **Projects** and click **All project details** to see where it stands. Each fact comes from
-GitHub and shows as done or as the next step:
+Click a project in **Board** or **Timeline** to open it in **Project**. The top shows the next version, how far it is
+on its way and its release notes. **How it ships** says when it releases, what signs it and where it goes. Click
+**Change** there for its release settings. **Published** lists the latest releases. Under **Checks**, each fact comes
+from GitHub and opens when it needs something:
 
 - **Release workflow**: the files on the default branch open drafts, attest the archives and leave signing to the hub.
-  While a setup pull request is open, the sheet offers to merge it.
+  While a setup pull request is open, the page offers to merge it.
 - **Protection**: tapster's rulesets protect the repository.
 - **Hub entry**: merged or waiting in a pull request, with the entry and **Merge the hub entry**.
-- **The hub's App**: what the hub's last check said about it, with the time of that check. **Check again** starts a hub
+- **Hub access**: what the hub's last check said about it, with the time of that check. **Check again** starts a hub
   run that checks it; tapster starts one run at a time.
-- **Releases**: the latest release and whether the hub published it, a waiting draft with the hub's reason if it
-  refuses it and the next release. See [Ship the first release](/tutorial/release/).
+- **Publishing**: pause the project, remove it or change its protection. See [Manage projects](/guides/projects/).
+
+tapster shows the logo it finds in the project's repository, such as an app icon or `logo.svg`. Without one it shows
+the first letter of the name.
 
 **Update the project** appears only when something is missing that adding fixes. **Update and merge** then applies the
 changes you reviewed in one step. Adding again keeps the entry the hub already has. If GoReleaser's Homebrew section is gone because an earlier run removed it, tapster reads the description,
@@ -108,6 +118,6 @@ entry until its first draft exists. Add it again after that.
 :::
 
 :::note[Where your keys go]{icon="padlock"}
-The project holds no keys. If it still has old release secrets such as `MACOS_*` or `HOMEBREW_TAP_*`, the sheet lists
+The project holds no keys. If it still has old release secrets such as `MACOS_*` or `HOMEBREW_TAP_*`, the page lists
 their names. Once the hub has published a release of the project, it shows the `gh secret delete` command for each.
 :::

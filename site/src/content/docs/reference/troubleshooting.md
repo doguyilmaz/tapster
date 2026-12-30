@@ -107,7 +107,7 @@ These stop one project. The others still publish:
 
 The hub checks itself on every run. When something needs you, it opens this issue in the hub and lists each finding
 with its fix. It edits the issue when the findings change and closes it once all is well, so you never close it
-yourself. Fix the findings with `bunx @doguyilmaz/tapster setup` (under Health) or `tapster doctor` in a clone of the
+yourself. Fix the findings with `bunx @doguyilmaz/tapster setup` (under Settings, Hub health) or `tapster doctor` in a clone of the
 hub.
 
 If the hub's issues are turned off, the run's summary says so instead. Turn them on in the hub's settings to get the
@@ -125,7 +125,7 @@ and run the project's release workflow again.
 | `... does not match checksums.txt` | A file changed after `checksums.txt` was written. Build the release again. |
 | `... is attached but not listed in checksums.txt` | Every file in the draft must be in `checksums.txt`. |
 | `... has no valid build attestation from ...` | The file was not attested by the workflow the entry names. Check `workflow` in the entry and the attestation step of the project's release workflow. |
-| `... holds ..., a Mach-O file not listed in binaries` | List every macOS executable of the archive under `binaries`. When it sits inside an app, the project's Configuration in tapster setup offers the `app` block read from the app's Info.plist. |
+| `... holds ..., a Mach-O file not listed in binaries` | List every macOS executable of the archive under `binaries`. When it sits inside an app, the project's **Hub entry** in tapster setup offers the `app` block read from the app's Info.plist. |
 | `tag ... is not like v1.2.3` | Use tags such as `v1.2.3` or `v1.2.3-rc.1`. |
 | `a release for this tag is already published; delete the draft` | Delete the extra draft. |
 | `the app's version is ..., but the tag says ...` | Set `CFBundleShortVersionString` to the tag without the leading `v`. |

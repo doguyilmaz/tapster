@@ -25,7 +25,7 @@ commands and options without opening the page.
 | `--tapster <commit>` | Pins the hub workflow to a tapster commit, for a tapster built from a checkout. |
 
 The page runs on `127.0.0.1` only. The link it opens works once; press Enter in the terminal for a fresh one. It stops
-with Ctrl+C, with **Close** on the page or after two hours without use.
+with Ctrl+C, with the power button on the page or after two hours without use.
 
 When the [tapster service](/guides/service/) runs, `tapster` without `--port` or `--tapster` asks it for a link and
 opens its page instead. `tapster setup --service` is what the service itself runs: it opens no browser, prints no link,
@@ -86,7 +86,7 @@ as a new package beside the existing ones and keeps their release workflow, see
 | --- | --- |
 | `--hub owner/repo` | The hub that publishes this project. `add` asks once and remembers it in the clone's git config. |
 | `--workflow file.yml` | The workflow that runs GoReleaser, when it is not `release.yml`. |
-| `--certificate label` | Selects an app-specific Developer ID certificate for a new hub entry, including macOS builds without hub default credentials. Upload it after merging the entry. For existing projects, change the choice under Configuration in setup. |
+| `--certificate label` | Selects an app-specific Developer ID certificate for a new hub entry, including macOS builds without hub default credentials. Upload it after merging the entry. For existing projects, change the choice under **Hub entry** in setup. |
 | `--auto-tag` | Lets the project's release workflow push tags with a deploy key. See [Releases tagged by a workflow](/guides/auto-tag/). |
 | `--auto [daily\|push\|off]` | Picks versions and tags automatically. Daily at 03:23 UTC by default; `push` checks each default-branch push and `off` returns to manual releases. Includes the tag key when enabled. See [Automatic releases](/guides/auto-tag/). |
 | `--allow-dependabot` | Leaves branches named `dependabot/...` open so Dependabot can open pull requests. See [Dependabot](/guides/dependabot/). |

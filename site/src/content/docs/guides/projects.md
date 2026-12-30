@@ -3,7 +3,7 @@ title: Manage projects
 description: Pause publishing, remove a package or disconnect a repository without deleting releases.
 ---
 
-Open **Projects**, choose a package and expand **Manage publishing and protection**. Preview the affected packages and the changes to `tapster.yml` on the hub’s `main` branch. Cancel before opening a pull request to leave GitHub unchanged. You can also leave the pull request open and review it later.
+In tapster setup, click a package and open **Publishing** under **Checks**. Preview the affected packages and the changes to `tapster.yml` on the hub’s `main` branch. Cancel before opening a pull request to leave GitHub unchanged. You can also leave the pull request open and review it later.
 
 ## Choose the scope
 
@@ -14,7 +14,7 @@ Open **Projects**, choose a package and expand **Manage publishing and protectio
 
 ## Use the terminal
 
-The command takes a package name even for repository-wide changes. Run it without `--apply` to see the proposal. Add `--apply` to open a pull request. Review and merge it on GitHub or in Projects.
+The command takes a package name even for repository-wide changes. Run it without `--apply` to see the proposal. Add `--apply` to open a pull request. Review and merge it on GitHub or under **Publishing**.
 
 ```sh
 tapster pause example --hub octo/homebrew-tap --dry-run
@@ -36,7 +36,7 @@ To reconnect, use **Add project** or run `tapster add --hub octo/homebrew-tap` f
 
 ## Recover a draft
 
-Opening a project only checks release status. For a failed job, open its link and compare the bundle ID and helper paths under **Configuration**. Confirm the app’s identity before merging any correction. Use **Recheck existing draft** to ask the hub to check that draft again. Packages sharing a release are checked together. If the result is unknown, inspect the hub runs before retrying.
+Opening a project only checks release status. For a failed job, open its link and compare the bundle ID and helper paths under **Hub entry**. Confirm the app’s identity before merging any correction. Use **Recheck existing draft** to ask the hub to check that draft again. Packages sharing a release are checked together. If the result is unknown, inspect the hub runs before retrying.
 
 ## Custom Mac builds
 
