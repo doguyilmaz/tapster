@@ -548,6 +548,16 @@ export class FakeHub {
     }
     if (rest === "/actions/workflows/tapster.yml") return r.files?.has(".github/workflows/tapster.yml") ? json({ state: "active" }) : json({}, 404);
     if (rest.startsWith("/actions/workflows/tapster.yml/runs")) return json({ workflow_runs: r.runs.filter((x) => !x.head_branch && (x.listedAt ?? 0) <= Date.now()).map(({ listedAt: _, ...x }) => x) });
+    if (rest === "/actions/workflows/tapster-auto.yml/dispatches") {
+      const id = this.nextId++;
+      r.runs.unshift({ id, event: "workflow_dispatch", status: "queued", conclusion: null, created_at: new Date().toISOString(), html_url: `https://github.com/${full}/actions/runs/${id}`, head_branch: String(body.ref) });
+      return json({ workflow_run_id: id });
+    }
+    const oneRun = /^\/actions\/runs\/(\d+)$/.exec(rest);
+    if (oneRun) {
+      const run = r.runs.find((x) => x.id === Number(oneRun[1]));
+      return run ? json(run) : json({ message: "Not Found" }, 404);
+    }
     if (rest === "/actions/runs" || /^\/actions\/workflows\/[^/]+\/runs$/.test(rest)) return json({ workflow_runs: r.runs.filter((x) => x.head_branch !== undefined && (!q.get("branch") || x.head_branch === q.get("branch"))) });
     if (rest === "/actions/workflows/tapster.yml/dispatches") {
       r.dispatches++;

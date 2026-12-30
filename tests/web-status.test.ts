@@ -5,7 +5,7 @@ import { useGhWrite } from "../src/cli/gh";
 import { checkoutRoot } from "../src/fetch";
 import { GitHub } from "../src/github";
 import { withNote } from "../src/draftnote";
-import type { AddView, DiffView, FollowView, InspectView, ProjectStatus, ReachView, StatusView } from "../src/web/contract";
+import type { AddView, AutoRunView, DiffView, FollowView, InspectView, ProjectStatus, ReachView, StatusView } from "../src/web/contract";
 import { type SharedRelease, setupProblems } from "../src/web/api/status";
 import { type HubCheck, reachFromCheck } from "../src/web/api/reach";
 import { reachNote, readReachNote } from "../src/reachnote";
@@ -153,6 +153,39 @@ test("project status distinguishes automatic releases from manual mode even when
   } finally {
     repo.head = initial;
     repo.keys.splice(0, repo.keys.length, ...keys);
+    if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);
+  }
+});
+
+test("a waiting automatic release starts the project's workflow once, for the commit the page showed", async () => {
+  const repo = fake.get("octo/aims")!;
+  const before = repo.files!.get(AUTO_FILE);
+  const saved = { head: repo.head, runs: repo.runs.slice(), tags: new Map(repo.tags), commit: { ...repo.commit } };
+  const at = (head: string, mode: "push" | "off") => { repo.head = head.repeat(40); repo.files!.set(AUTO_FILE, autoWorkflow(mode, "main")); };
+  const start = (sha = repo.head!) => call("POST", "/api/projects/auto-release", { hub: HUB, repo: "octo/aims", sha });
+  const dispatch = "POST /repos/octo/aims/actions/workflows/tapster-auto.yml/dispatches";
+  const from = fake.calls.length;
+  const dispatched = () => fake.calls.slice(from).filter((x) => x === dispatch).length;
+  try {
+    at("1", "off");
+    expect((await start()).data.error).toMatchObject({ reason: "octo/aims has no automatic releases on main" });
+    at("2", "push");
+    expect((await start("f".repeat(40))).data.error).toMatchObject({ reason: "main moved since this page read it" });
+    repo.commit = { ...repo.commit, message: "Tidy [skip ci]" };
+    expect((await start()).data.error).toMatchObject({ reason: "the latest commit on main says [skip ci]" });
+    repo.commit = saved.commit;
+    expect(dispatched()).toBe(0);
+    const run = (await start()).data as unknown as AutoRunView;
+    expect(run).toMatchObject({ status: "queued", conclusion: null, url: `https://github.com/octo/aims/actions/runs/${run.id}` });
+    expect((await start()).data).toMatchObject({ id: run.id });
+    expect(dispatched()).toBe(1);
+    expect(repo.tags).toEqual(saved.tags);
+    Object.assign(repo.runs.find((r) => r.id === run.id)!, { status: "completed", conclusion: "success" });
+    const seen = (id: string) => call("GET", `/api/projects/auto-run?hub=${HUB}&repo=octo/aims&run=${id}`);
+    expect((await seen(String(run.id))).data).toMatchObject({ id: run.id, status: "completed", conclusion: "success" });
+    expect((await seen("1/../2")).status).toBe(400);
+  } finally {
+    Object.assign(repo, saved);
     if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);
   }
 });

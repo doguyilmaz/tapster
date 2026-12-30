@@ -210,6 +210,8 @@ export type FollowView = {
   hubRun: { status: string; conclusion: string | null; url: string } | null;
 };
 
+export type AutoRunView = { id: number; url: string; status: string; conclusion: string | null };
+
 export type HealthView = {
   checks: { name: string; ok: boolean; fix: string; note?: string }[];
   note: string | null;

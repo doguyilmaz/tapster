@@ -44,6 +44,13 @@ version calculation on later pushes, daily checks and manual runs.
 GitHub applies the filter before tapster can read a `Release:` trailer. For a filtered push with a deliberate
 release request, run **tapster auto** manually or wait for the next matching push.
 
+### Release what is waiting
+
+Commits made before you turned on push mode wait until the next matching push, because GitHub skips the push that
+only adds `tapster-auto.yml`. The setup page then shows the waiting version, such as **v0.1.7 is waiting**.
+**Release v0.1.7 now** starts **tapster auto** for you. The workflow checks the version again before it tags.
+The same button releases ahead of the daily check.
+
 ### How the version is chosen
 
 The workflow reads commits since the highest version tag and compares the two trees.

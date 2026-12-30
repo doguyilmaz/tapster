@@ -13,7 +13,7 @@ import { protectionProblems } from "../../rulesets";
 import { TAG, compareSemver, parseTag } from "../../semver";
 import type { State } from "../../state";
 import { type HubEntry, type TagRef, hubEntries, hubFacts, installLink, releaseSecrets, tagAt, tagCommit, tagRefs } from "../../cli/hubpr";
-import type { CommitView, FollowView, ProjectStatus, StatusView } from "../contract";
+import type { AutoRunView, CommitView, FollowView, ProjectStatus, StatusView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { changesRelease, highestTag, nextTag, skipFix, skipMarker, suggestBump, tagProblem } from "../status";
 import { configOf, fileAt } from "./config";
@@ -406,16 +406,21 @@ export async function hubProject(gh: GitHub, hub: string, repo: string, name?: s
   return entries.some((p) => p.paused) ? { ...entry, paused: true } : entry;
 }
 
-async function release(c: Ctx) {
-  const body = await readJson(c.req, releaseBody);
+// The project's latest commit, only while it is still the one the page showed.
+async function shownTip(c: Ctx, body: { hub: string; repo: string; sha: string }) {
   const { gh, login } = await me(c.s);
-  const hub = checkHub(body.hub, login);
-  const entry = await hubProject(gh, hub, body.repo);
+  const entry = await hubProject(gh, checkHub(body.hub, login), body.repo);
   if (entry.paused) throw new TapsterError("Publishing is paused", "Resume the project before tagging.");
   const branch = (await gh.getRepo(entry.repo)).default_branch;
   const head = await headOf(gh, entry.repo, branch);
   if (!head) throw new TapsterError(`GitHub did not show the latest commit on ${branch}`, "Try again in a moment.");
   if (head.sha !== body.sha) throw new TapsterError(`${branch} moved since this page read it`, `It now ends at ${head.sha.slice(0, 7)}, ${head.subject}. Check that commit, then click Release again.`);
+  return { gh, entry, branch, head };
+}
+
+async function release(c: Ctx) {
+  const body = await readJson(c.req, releaseBody);
+  const { gh, entry, branch, head } = await shownTip(c, body);
   const [refs, releases] = await Promise.all([tagRefs(gh, entry.repo), gh.listReleases(entry.repo)]).catch(() => {
     throw new TapsterError(`GitHub did not list the tags of ${entry.repo}`, "Try again in a moment. tapster releases only once it has checked the versions.");
   });
@@ -437,6 +442,34 @@ async function release(c: Ctx) {
     throw new TapsterError(`${body.tag} already exists on ${entry.repo}`, "Pick the next version and click Release again.");
   }
   return done;
+}
+
+type AutoRun = { id: number; html_url: string; status: string; conclusion: string | null };
+const autoRunView = (r: AutoRun): AutoRunView => ({ id: r.id, url: r.html_url, status: r.status, conclusion: r.conclusion });
+
+// Starts the project's own automatic release workflow, which picks the version and tags it. A run that has not finished
+// reads the branch tip too, so it is followed instead of starting another.
+async function autoRelease(c: Ctx): Promise<AutoRunView> {
+  const { gh, entry, branch, head } = await shownTip(c, await readJson(c.req, releaseBody.omit({ tag: true })));
+  if (head.skip) throw new TapsterError(`the latest commit on ${branch} says ${head.skip}`, skipFix(branch, head));
+  const mode = autoMode(await readHubFile(gh, entry.repo, AUTO_FILE, head.sha));
+  if (mode !== "daily" && mode !== "push") throw new TapsterError(`${entry.repo} has no automatic releases on ${branch}`, "Refresh the project, then choose a version yourself.");
+  const flow = `/repos/${entry.repo}/actions/workflows/${AUTO_FILE.split("/").at(-1)}`;
+  const { workflow_runs } = await gh.json<{ workflow_runs: AutoRun[] }>("GET", `${flow}/runs?per_page=20`);
+  const live = workflow_runs.find((r) => r.status !== "completed");
+  if (live) return autoRunView(live);
+  const started = await gh.json<{ workflow_run_id?: number } | null>("POST", `${flow}/dispatches`, { ref: branch, return_run_details: true });
+  const id = started?.workflow_run_id;
+  if (!id) throw new TapsterError("GitHub started tapster auto without naming its run", `Follow it under Actions on ${entry.repo}.`);
+  return { id, url: `https://github.com/${entry.repo}/actions/runs/${id}`, status: "queued", conclusion: null };
+}
+
+async function autoRun(c: Ctx): Promise<AutoRunView> {
+  const { gh, login } = await me(c.s);
+  const entry = await hubProject(gh, checkHub(c.url.searchParams.get("hub"), login), c.url.searchParams.get("repo") ?? "");
+  const id = c.url.searchParams.get("run") ?? "";
+  if (!/^\d{1,15}$/.test(id)) throw new TapsterError("This is not a workflow run", "Reload the page and try again.");
+  return autoRunView(await gh.json<AutoRun>("GET", `/repos/${entry.repo}/actions/runs/${id}`));
 }
 
 async function follow(c: Ctx): Promise<FollowView> {
@@ -514,6 +547,8 @@ export const statusRoutes: Routes = {
   ...reachRoutes,
   "GET /api/projects/status": status,
   "POST /api/projects/release": release,
+  "POST /api/projects/auto-release": autoRelease,
+  "GET /api/projects/auto-run": autoRun,
   "GET /api/projects/follow": follow,
   "POST /api/projects/publish": publish,
   "POST /api/projects/retry": retry,

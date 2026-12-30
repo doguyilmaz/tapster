@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HubView, ProjectStatus } from "../src/web/contract";
-import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
+import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, pendingAuto, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
 import { projectSummary } from "../src/web/summary";
 import { stops } from "../src/web/steps";
 
@@ -57,12 +57,35 @@ test("a published release cannot hide new commits, and the selected minor bump i
   expect(projectUpdates(s)).toMatchObject([{ id: "commits", label: "New commits", detail: expect.stringContaining("3 commits") }]);
   s.release.auto = "daily";
   s.release.autoTag = true;
+  expect(projectSteps(s).find((x) => x.id === "release")).toMatchObject({ state: "open", label: "v1.3.0 is waiting" });
+  expect(projectSummary(s)).toMatchObject({ title: "v1.3.0 is waiting", action: "Review release" });
+  s.release.suggest = null;
   expect(projectSteps(s).find((x) => x.id === "release")).toMatchObject({ state: "open", label: "New commits on main" });
+  s.release.suggest = { kind: "minor", reason: "feat" };
   s.release.draft = { tag: "v1.3.0", url: "d", note: null };
   expect(projectSteps(s).find((x) => x.id === "release")).toMatchObject({ state: "wait" });
   expect(projectUpdates(s)).toHaveLength(1);
   s.release.draft.note = "Missing asset";
   expect(projectSteps(s).find((x) => x.id === "release")).toMatchObject({ state: "attention" });
+});
+
+test("automatic mode names a waiting version only when it can still be tagged", () => {
+  const s = aims();
+  const release: ProjectStatus["release"] = { ...s.release, auto: "push", autoTag: true, latest: { tag: "v0.1.6", url: "u", byHub: true }, highest: "v0.1.6", next: "v0.1.7", changes: { since: "v0.1.6", commits: 2 }, suggest: { kind: "patch", reason: "code" } };
+  const waiting = (over: Partial<ProjectStatus["release"]> = {}, project: Partial<ProjectStatus> = {}) => pendingAuto(aims({ ...project, release: { ...release, ...over } }));
+  expect(waiting()).toBe("v0.1.7");
+  expect(waiting({ auto: "daily" })).toBe("v0.1.7");
+  expect(waiting({ auto: "off" })).toBeNull();
+  expect(waiting({ auto: null })).toBeNull();
+  expect(waiting({ suggest: null })).toBeNull();
+  expect(waiting({ estimate: true })).toBeNull();
+  expect(waiting({ draft: { tag: "v0.1.7", url: "d", note: null } })).toBeNull();
+  expect(waiting({ atHead: "v0.1.6" })).toBeNull();
+  expect(waiting({ latest: { tag: "v0.1.5", url: "u", byHub: true } })).toBeNull();
+  expect(waiting({ head: { ...s.release.head!, skip: "[skip ci]" } })).toBeNull();
+  expect(waiting({ unavailable: true })).toBeNull();
+  expect(waiting({}, { paused: true })).toBeNull();
+  expect(waiting({}, { setup: { ok: false, problems: ["x"], triggers: [] } })).toBeNull();
 });
 
 test("an unpublished tag awaits a draft while a published tag has nothing new", () => {

@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { FollowView, Problem as ProblemView, ProjectStatus, ReachView } from "../contract";
-import { type ProjectStep, type ProjectStepId, awaitingDraft, bumps, canRelease, followSteps, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
+import type { AutoRunView, FollowView, Problem as ProblemView, ProjectStatus, ReachView } from "../contract";
+import { type ProjectStep, type ProjectStepId, awaitingDraft, bumps, canRelease, followSteps, pendingAuto, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
 import { get, post } from "./api";
 import { confirm } from "./confirm";
 import { hub, hubName, problemOf, say, statusOf } from "./state";
@@ -344,6 +344,72 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
   );
 }
 
+function AutoRelease({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus: (s: ProjectStatus) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [run, setRun] = useState<AutoRunView | null>(null);
+  const [problem, setProblem] = useState<ProblemView | null>(null);
+  const hubAtStart = hubName.value;
+  const head = s.release.head!;
+  const live = run !== null && run.status !== "completed";
+  useEffect(() => {
+    if (!run || !live) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await get<AutoRunView>(`/api/projects/auto-run?${q(s)}&run=${run.id}`);
+        const fresh = next.status === "completed" ? await statusOf(s.repo, s.name) : null;
+        if (cancelled || hubName.value !== hubAtStart) return;
+        setRun(next);
+        if (fresh) onStatus(fresh);
+      } catch (e) {
+        if (cancelled) return;
+        setProblem(problemOf(e));
+        setRun(null);
+      }
+    }, 5000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [run]);
+  const start = async () => {
+    if (!(await confirm(`Release ${tag} of ${s.repo}?`, <p>tapster starts the project's tapster auto workflow on {s.defaultBranch}, which ends at {head.sha.slice(0, 7)}. The workflow checks the version again and tags it, then the hub signs and publishes it.</p>, `Release ${tag}`))) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      setRun(await post<AutoRunView>("/api/projects/auto-release", { hub: hubName.value, repo: s.repo, sha: head.sha }));
+    } catch (e) {
+      setProblem(problemOf(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const state = !run ? "" : run.status === "waiting" ? "tapster auto waits for an approval on GitHub." : live ? `tapster auto is checking ${s.defaultBranch}.` : run.conclusion === "success" ? "tapster auto finished without a new tag." : "tapster auto did not finish.";
+  return (
+    <div class="release stack tight">
+      <p>
+        <strong>{tag} is waiting.</strong>{" "}
+        <span class="muted">{s.release.auto === "daily" ? "The next daily check at 03:23 UTC releases it." : "The next push that matches the path filters releases it."} You can also release it now.</span>
+      </p>
+      {s.entry.state !== "merged" && <Note tone="info">The hub publishes it once you merge the hub entry.</Note>}
+      {s.app.reaches === false && <Note tone="warn">The hub cannot publish this release until its App reaches the project.</Note>}
+      <Problem problem={problem} />
+      <div class="row" aria-live="polite">
+        {!live && (
+          <Busy busy={busy} holds={ofProject(s, (p) => p.release)} class="btn primary" onClick={start}>
+            <Icon name="play" />
+            Release {tag} now
+          </Busy>
+        )}
+        {run && (
+          <>
+            {live && <Spinner label="Running" />}
+            <span>{state}</span>
+            <Out href={run.url}>Open the run</Out>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectStatus; onStatus: (s: ProjectStatus) => void }) {
   const decision = s.release.suggest ? null : s.release.decision;
   const preferred = s.release.suggest ? bumps(s.release.highest)[s.release.suggest.kind] : decision ? "" : s.release.next;
@@ -357,6 +423,8 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
   if (s.release.unavailable) return <Note tone="warn">GitHub did not return a complete release list. Refresh before creating a tag.</Note>;
   if (s.paused) return <p class="muted">Publishing is paused for this repository.</p>;
   if (inFlight) return <Follow key={`${inFlight}:${s.release.draft?.id}`} s={s} tag={inFlight} onStatus={onStatus} />;
+  const pending = pendingAuto(s);
+  if (pending) return <AutoRelease key={`${s.repo}:${s.release.head!.sha}`} s={s} tag={pending} onStatus={onStatus} />;
   const gate = canRelease(s);
   const parent = s.release.head?.skip ? releasableParent(s.release.head) : null;
   const before = parent ? tagCommand(s.repo, s.release.next, { sha: parent.sha }) : null;

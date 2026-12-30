@@ -123,12 +123,21 @@ export function awaitingDraft(r: ProjectStatus["release"]): string | null {
   return r.highest;
 }
 
+// The version automatic mode would pick for commits it has not released. Only a full read of the branch history names it.
+export function pendingAuto(s: ProjectStatus): string | null {
+  const r = s.release;
+  if (s.unreadable || s.paused || !s.setup.ok || r.unavailable || r.unverified || (r.auto !== "daily" && r.auto !== "push")) return null;
+  if (!r.suggest || r.estimate || r.draft || r.atHead || r.head?.skip || awaitingDraft(r)) return null;
+  return bumps(r.highest)[r.suggest.kind];
+}
+
 export function projectSteps(s: ProjectStatus): ProjectStep[] {
   if (s.unreadable) return [{ id: "setup", state: "attention", label: "GitHub did not show it" }];
   const r = s.release;
   const tagged = awaitingDraft(r);
   const next = r.suggest ? bumps(r.highest)[r.suggest.kind] : r.next;
   const automatic = r.auto === "daily" || r.auto === "push";
+  const pending = pendingAuto(s);
   const releaseLabel = automatic ? "Automatic releases enabled" : r.autoTag ? "Check release settings" : `Release ${next}`;
   const release: ProjectStep = (() => {
     const step = (state: ProjectStep["state"], label: string): ProjectStep => ({ id: "release", state, label });
@@ -140,7 +149,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
     if (r.draft) return step("wait", `The hub publishes ${r.draft.tag} next`);
     if (r.head?.skip && (!r.atHead || tagged)) return step("open", `Push a commit without ${r.head.skip}`);
     if (tagged) return step("wait", `Tagged ${r.highest}; awaiting draft`);
-    if (r.changes && r.changes.commits > 0) return step("open", automatic ? `New commits on ${s.defaultBranch}` : releaseLabel);
+    if (r.changes && r.changes.commits > 0) return step("open", automatic ? (pending ? `${pending} is waiting` : `New commits on ${s.defaultBranch}`) : releaseLabel);
     if (r.latest?.byHub) return step("done", `Published ${r.latest.tag}`);
     if (r.atHead) return step("done", `Nothing new since ${r.atHead}`);
     return step("open", releaseLabel);

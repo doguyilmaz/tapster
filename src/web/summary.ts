@@ -1,5 +1,5 @@
 import type { ProjectStatus } from "./contract";
-import { canRelease, projectNext, projectUpdates, releaseMode, skipNote, type ProjectStepId } from "./status";
+import { canRelease, pendingAuto, projectNext, projectUpdates, releaseMode, skipNote, type ProjectStepId } from "./status";
 
 export const groups = {
   attention: "Needs attention",
@@ -60,6 +60,8 @@ export function projectSummary(s: ProjectStatus): ProjectSummary {
     const gate = canRelease(s);
     if (next.state === "wait" && r.highest) return active(`Tagged ${r.highest}`, "The tag exists on GitHub. Check the build and its draft release.", "Track release", "release");
     if (r.head?.skip) return issue("Release skipped", skipNote(s.defaultBranch, r.head) ?? next.label, "Review commit", "release");
+    const pending = pendingAuto(s);
+    if (pending) return ready(`${pending} is waiting`, r.auto === "daily" ? "The next daily check releases it. You can also release it now." : "The next matching push releases it. You can also release it now.", "Review release", "release");
     if (r.autoTag) return ready(r.changes ? "New commits" : next.label, releaseMode(s)!.detail, "Review automation", "release");
     if (!gate.ok) return issue("Check the latest commit", gate.why ?? next.label, "Review commit", "release");
     return ready(r.latest ? "Review the next release" : "Prepare the first release", r.decision || r.suggest?.reason || `Choose a version for the latest commit on ${s.defaultBranch}. Review the tag before creating it on GitHub.`, "Review release", "release");
