@@ -43,6 +43,20 @@ test("uploads every staging file first, then swaps with checksums last", async (
   ]);
 });
 
+test("one failed upload of several leaves the draft's own files and never uploads checksums", async () => {
+  const before = [a(1, "x.tar.gz"), a(2, "checksums.txt")];
+  const f = fakeGh(rel(before));
+  const upload = f.gh.uploadAsset;
+  f.gh.uploadAsset = async (r, name, data) => {
+    if (name.endsWith("y.tar.gz")) throw new TapsterError("no", "retry");
+    return upload(r, name, data);
+  };
+  const files = ["x.tar.gz", "y.tar.gz", "z.tar.gz", "checksums.txt"].map((name) => ({ name, data: Buffer.from(name) }));
+  await expect(stageAndSwap(f.gh, "o/r", 1, files, before)).rejects.toThrow("no");
+  expect(f.log.every((l) => l.startsWith("upload "))).toBe(true);
+  expect(f.log).not.toContain("upload tapster-staging--checksums.txt");
+});
+
 test("stops when the draft changed or was published", async () => {
   const before = [a(1, "x.tar.gz")];
   await expect(stageAndSwap(fakeGh(rel([a(1, "x.tar.gz", "sha256:other")])).gh, "o/r", 1, [], before)).rejects.toBeInstanceOf(TapsterError);
