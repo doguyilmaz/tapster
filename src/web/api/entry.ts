@@ -123,7 +123,7 @@ async function mainText(s: Session, gh: GitHub, hub: string): Promise<string> {
   const known = s.memo.get(key) as { text: string; at: number } | undefined;
   if (known && Date.now() - known.at < 15_000) return known.text;
   const text = await readHubFile(gh, hub, "tapster.yml", "main");
-  if (text === null) throw new TapsterError(`${hub} has no tapster.yml on main`, "Write the hub files in Setup first.");
+  if (text === null) throw new TapsterError(`${hub} has no tapster.yml on main`, "Write the hub files in Settings first.");
   s.memo.set(key, { text, at: Date.now() });
   return text;
 }
@@ -190,7 +190,7 @@ async function sparklePreview(c: Ctx): Promise<{ before: string; entry: string |
   const before = listedAs(text, body.name, body.repo);
   const { config } = parseHub(text, login);
   const pkg = config.packages.find((p) => p.name === body.name);
-  if (pkg?.sparkle) throw new TapsterError(`${body.name} already uses the Sparkle key ${pkg.sparkle.key}`, "To rotate it, set sparkle.next_key and sparkle.next_public_key under Configuration.");
+  if (pkg?.sparkle) throw new TapsterError(`${body.name} already uses the Sparkle key ${pkg.sparkle.key}`, "To rotate it, set sparkle.next_key and sparkle.next_public_key under Hub entry.");
   if (!pkg || !(isApp(pkg) || pkg.app?.disk_images)) throw new TapsterError(`${body.name} is not a Mac app the hub packs in a disk image`, "Choose a Mac app.");
   const store = c.s.deps.store();
   if (!store) throw new TapsterError("this computer has no keychain tapster can use", "Use macOS or Linux with secret-tool installed.");
@@ -198,7 +198,7 @@ async function sparklePreview(c: Ctx): Promise<{ before: string; entry: string |
   if (publicKey === null) return { before, entry: null, publicKey };
   keyPins(config, body.label, publicKey);
   const entry = withAdditions(before, { sparkle: { key: body.label, public_key: publicKey } });
-  if (entry === null) throw new TapsterError(`tapster cannot add the key to the entry of ${body.name}`, "Add the sparkle section under Configuration.");
+  if (entry === null) throw new TapsterError(`tapster cannot add the key to the entry of ${body.name}`, "Add the sparkle section under Hub entry.");
   withEntryText(text, body.name, entry, login);
   return { before, entry, publicKey };
 }

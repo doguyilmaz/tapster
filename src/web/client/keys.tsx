@@ -100,7 +100,7 @@ export function NewSparkleKey({ h, onAdded }: { h: HubView; onAdded: (label: str
     <strong>Create a Sparkle key</strong>
     {made ? <Note tone="ok" title={made.app ? `Added to the entry of ${made.app}` : `Saved in your keychain as ${made.account}`}>
       <span>Public key (SUPublicEDKey): <code style="overflow-wrap: anywhere">{made.publicKey}</code> <Copy text={made.publicKey} /></span>
-      <span>{made.app ? `Put this public key in the app. Then read the key ${made.account} above to back it up and store it in the hub.` : `For a rotation, set sparkle.next_key to ${made.account} and sparkle.next_public_key to this public key in the project's Configuration. Then read the key above to back it up and store it in the hub.`}</span>
+      <span>{made.app ? `Put this public key in the app. Then read the key ${made.account} above to back it up and store it in the hub.` : `For a rotation, set sparkle.next_key to ${made.account} and sparkle.next_public_key to this public key in the project's hub entry. Then read the key above to back it up and store it in the hub.`}</span>
       <button type="button" class="btn secondary small" onClick={() => { setMade(null); setTyped(null); setPicked(null); }}>Create another key</button>
     </Note> : <>
       {apps.length > 0 && <div class="field"><label for="sparkle-new-app">App</label>

@@ -682,14 +682,14 @@ function Certificates({ h }: { h: HubView }) {
         <Badge tone={missing ? "warn" : list.length ? "ok" : undefined}>{missing ? `${missing} missing` : list.length ? "All stored" : "None added"}</Badge>
       </div>
       <p class="muted">
-        Choose a project and a certificate label, then upload its Developer ID .p12 here. You can change an existing project's choice here or under Configuration on the Projects page. The .p8 notarization key is separate; a different Apple team needs its own key.
+        Choose a project and a certificate label, then upload its Developer ID .p12 here. You can change an existing project's choice here or under Hub entry in the project. The .p8 notarization key is separate; a different Apple team needs its own key.
       </p>
       {!assigning ? <div class="row"><button type="button" class="btn secondary" onClick={() => setAssigning(true)} disabled={!h.protect.environment}>Add a certificate</button></div> : project ? <div class="stack tight">
         <div class="field"><label for="certificate-project">Project</label><select id="certificate-project" class="input" value={project.name} onChange={(e) => setProjectName((e.currentTarget as HTMLSelectElement).value)}>
           {projects.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
         </select></div>
         <CertificateAssignment key={`${h.name}:${project.name}:${project.certificate ?? "default"}`} h={h} project={project} onDone={() => setAssigning(false)} onCancel={() => setAssigning(false)} />
-      </div> : <Note tone="info" title="Add a macOS project first"><span>Choose an app-specific certificate while adding the project on the Projects page. After merging its hub entry, upload the .p12 here.</span><button type="button" class="btn quiet small" onClick={() => setAssigning(false)}>Cancel</button></Note>}
+      </div> : <Note tone="info" title="Add a macOS project first"><span>Choose an app-specific certificate while adding the project. After merging its hub entry, upload the .p12 here.</span><button type="button" class="btn quiet small" onClick={() => setAssigning(false)}>Cancel</button></Note>}
       {older && (
         <Note tone="warn" title="Update the hub workflow too">
           <span>The hub runs tapster {h.files.pinned}, older than this one. An older tapster may refuse entries with certificate:, so update the workflow under Hub files.</span>

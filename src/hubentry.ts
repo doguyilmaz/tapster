@@ -58,7 +58,7 @@ export function entryWithCertificate(entry: string, label: string | null): strin
   if (label === null) { doc.deleteIn([0, "certificate"]); delete wanted.certificate; }
   else { doc.setIn([0, "certificate"], label); wanted.certificate = label; }
   const out = before === undefined && label !== null ? withAdditions(entry, { certificate: label }) : doc.toString({ lineWidth: 0 }).trimEnd();
-  if (out === null || !same(oneEntry(out), wanted)) throw new TapsterError("the certificate choice would change other entry values", "Use the Configuration editor to keep the entry's literal text unchanged.");
+  if (out === null || !same(oneEntry(out), wanted)) throw new TapsterError("the certificate choice would change other entry values", "Use the editor under Hub entry to keep the entry's literal text unchanged.");
   return out;
 }
 

@@ -16,10 +16,12 @@ let state: State;
 
 beforeAll(async () => {
   Object.defineProperty(globalThis, "location", { value: { pathname: "/projects", search: "" }, configurable: true });
+  const get = (path: string) => new Promise((resolve, reject) => asked.push({ path, answer: (projects) => resolve({ projects }), fail: () => reject(new Error("offline")) }));
   mock.module("../src/web/client/api", () => ({
     ApiError: class extends Error {},
     post: () => Promise.reject(new Error("unused")),
-    get: (path: string) => new Promise((resolve, reject) => asked.push({ path, answer: (projects) => resolve({ projects }), fail: () => reject(new Error("offline")) })),
+    get,
+    quietly: get,
   }));
   state = await import(STATE);
 });

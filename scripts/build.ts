@@ -1,12 +1,12 @@
 import { basename, dirname } from "node:path";
 import type { BunPlugin } from "bun";
-import { geist, LOGO_PATH } from "../src/web/assets";
+import { gabarito, geist, LOGO_PATH } from "../src/web/assets";
 import { clientBundle } from "../src/web/bundle";
 
 const [what, target, outfile] = process.argv.slice(2);
 const script = await clientBundle();
 const logo = Buffer.from(await Bun.file(LOGO_PATH).bytes()).toString("base64");
-const font = Buffer.from(await geist()).toString("base64");
+const [text, title] = (await Promise.all([geist(), gabarito()])).map((font) => Buffer.from(font).toString("base64"));
 const inline: BunPlugin = {
   name: "tapster-web-script",
   setup(build) {
@@ -14,7 +14,8 @@ const inline: BunPlugin = {
       contents: [
         `export const webScript = async () => ${JSON.stringify(script)};`,
         `export const logoPng = async () => Buffer.from(${JSON.stringify(logo)}, "base64");`,
-        `export const geist = async () => Buffer.from(${JSON.stringify(font)}, "base64");`,
+        `export const geist = async () => Buffer.from(${JSON.stringify(text)}, "base64");`,
+        `export const gabarito = async () => Buffer.from(${JSON.stringify(title)}, "base64");`,
       ].join("\n"),
       loader: "ts",
     }));

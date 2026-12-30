@@ -129,15 +129,15 @@ export function Health() {
     }
   };
   return (
-    <div class="stack workspace health">
+    <div class="stack health">
       <div class="spread">
         <div class="stack tight">
-          <h1 class="title">Hub health</h1>
+          <h2 class="heading">Hub health</h2>
           <p class="muted small" role="status">
             {loading ? "Checking the hub on GitHub…" : problem ? "Could not finish the checks" : view && `${good.length} of ${view.checks.length} checks passed on main`}
           </p>
         </div>
-        <div class="row actions">
+        <div class="row">
           <button type="button" class="btn secondary" onClick={() => void load()} disabled={loading}>
             <Icon name="refresh" spin={loading} />
             Check again
@@ -165,9 +165,9 @@ export function Health() {
           <div class="check-strip" aria-hidden="true">
             {view.checks.map((item, i) => <span key={i} class={item.ok ? "passed" : "failed"} />)}
           </div>
-          <h2 class="section-title" id="checks">{bad.length ? `Needs attention (${bad.length})` : "Checks on main"}</h2>
+          <h3 class="section-title" id="checks">{bad.length ? `Needs attention (${bad.length})` : "Checks on main"}</h3>
           {!!bad.length && <div class="card list">{bad.map(check)}</div>}
-          {!!good.length && <details class="card" open={!bad.length}>
+          {!!good.length && <details class="card">
             <summary>Passed checks ({good.length})</summary>
             <div class="list">{good.map(check)}</div>
           </details>}
@@ -175,7 +175,7 @@ export function Health() {
         </section>
         <section class="stack run-history">
           <div class="spread">
-            <h2 class="section-title">Recent hub runs</h2>
+            <h3 class="section-title">Recent hub runs</h3>
             {h.files.workflow !== "missing" && <Busy busy={starting} class="btn secondary small" onClick={runNow}>
               <Icon name="play" />Run the hub now
             </Busy>}
@@ -202,7 +202,7 @@ export function Health() {
               })}
             </div>
           ) : (
-            <p class="muted small">{h.files.workflow === "missing" ? "No runs yet. Write the hub workflow to main in Setup." : "No runs returned. Check the workflow on GitHub or start a run here."}</p>
+            <p class="muted small">{h.files.workflow === "missing" ? "No runs yet. Write the hub workflow to main in Hub files." : "No runs returned. Check the workflow on GitHub or start a run here."}</p>
           )}
         </section>
       </div>}

@@ -673,7 +673,7 @@ async function updateExisting(gh: GitHub, hub: string, name: string, sources: En
   else {
     say(`- ${hub} has a proposed update for ${name}. tapster read it from ${found.from.join("; ")}. The change to tapster.yml:\n${changeText(entry!, found.entry).replace(/^/gm, "  ")}`);
     if (found.identityChange) say(`  ${found.identityChange}`);
-    if (opts.update === "show") say("  Propose it under Configuration below.");
+    if (opts.update === "show") say("  Propose it under Hub entry below.");
     else {
       try {
         say(`- proposed the update in ${(await proposeUpdate(gh, hub, name, found.entry, entry!)).url}; merge it on GitHub or under Projects in tapster setup`);
@@ -715,7 +715,7 @@ export async function addProject(gh: GitHub, dir: string, repo: string, hub: str
   }
   const preserve = policies.length > 0 && policies.every((p) => p === "dependabot") && !opts.strict && !opts.dependabot;
   const branchPolicy = preserve ? undefined : opts.dependabot;
-  if (existing && opts.certificate) throw new TapsterError(`${name} already has a hub entry`, "Change its signing certificate under Configuration in tapster setup, or edit its hub entry. Release settings do not change an existing entry's certificate.");
+  if (existing && opts.certificate) throw new TapsterError(`${name} already has a hub entry`, "Change its signing certificate under Hub entry in tapster setup, or edit its hub entry. Release settings do not change an existing entry's certificate.");
   const apple = facts.apple || Boolean(opts.certificate || existing?.certificate);
   const project = await gh.getRepo(repo);
   const writes = new Map<string, string>();
@@ -816,7 +816,7 @@ export async function add(args: string[]): Promise<void> {
     await saveInside(dir, writes);
   });
   if (added.sparkle && process.stdin.isTTY) await offerSparkleKey(gh, hub, added.sparkle);
-  const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup, under Projects.");
+  const hint = await releaseHint(gh, repo).catch(() => "Once they are on the default branch, release from tapster setup.");
   console.log(`\nReview the changes with git diff, then commit and push them.\n${hint}`);
 }
 

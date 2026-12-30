@@ -57,7 +57,7 @@ export async function bellCallback(c: Ctx, pending: { hub: string; owner: string
   try {
     created = await convertManifest(code, pending.owner, ORPHAN, c.s.deps.fetch);
   } catch (e) {
-    const p = e instanceof TapsterError ? e : new TapsterError("GitHub did not hand over the doorbell App", "Try again from Setup.");
+    const p = e instanceof TapsterError ? e : new TapsterError("GitHub did not hand over the doorbell App", "Try again from Settings.");
     return back({ doorbell: "failed", hub: pending.hub, reason: p.reason, fix: p.fix });
   }
   register(created.pem);

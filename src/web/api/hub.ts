@@ -331,7 +331,7 @@ export async function appCallback(c: Ctx): Promise<Response> {
   try {
     created = await convertManifest(code, pending.owner, "If GitHub created the App anyway, delete it at https://github.com/settings/apps first, because its name would block a new one. Then create it again.", c.s.deps.fetch);
   } catch (e) {
-    const p = e instanceof TapsterError ? e : new TapsterError("GitHub did not hand over the new App", "Try again from Setup.");
+    const p = e instanceof TapsterError ? e : new TapsterError("GitHub did not hand over the new App", "Try again from Settings.");
     return back({ app: "failed", hub: pending.hub, reason: p.reason, fix: p.fix });
   }
   c.s.apps.set(pending.hub, { id: String(created.id), pem: created.pem, slug: created.slug, at: Date.now() });

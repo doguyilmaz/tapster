@@ -94,15 +94,14 @@ function Editor({ s, c, onDone, onCancel }: { s: ProjectStatus; c: ConfigView; o
   );
 }
 
-export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s: ProjectStatus) => void }) {
+export function Configuration({ s }: { s: ProjectStatus }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const c = s.config;
   if (!c) return null;
   const refresh = async () => {
-    const next = await statusOf(s.repo, s.name).catch(() => null);
-    if (next) onStatus(next);
+    await statusOf(s.repo, s.name).catch(() => null);
   };
   const act = async (f: () => Promise<void>) => {
     setBusy(true);
@@ -137,17 +136,7 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
   const h = hub.value;
   const certificateProject = h?.packages.find((p) => p.name === s.name && p.repo === s.repo && p.macos);
   return (
-    <section data-step="config" class="stack tight config" aria-labelledby={`config-${s.name}`}>
-      <div class="spread">
-        <h3 id={`config-${s.name}`} class="section-title">
-          Configuration
-        </h3>
-        {!editing && !p && (
-          <button type="button" class="btn quiet small" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-      </div>
+    <section class="stack tight config" aria-label={`Configuration of ${s.name}`}>
       <p class="muted small">
         Only you can change what the hub signs. The GitHub App cannot edit the entry in {hubName.value}.
       </p>
@@ -163,10 +152,13 @@ export function Configuration({ s, onStatus }: { s: ProjectStatus; onStatus: (s:
           }}
         />
       ) : (
-        <details class="entry-source">
-          <summary><Icon name="file" /> View entry in tapster.yml</summary>
-          <pre class="block" tabIndex={0} aria-label={`The entry of ${s.name}`}>{c.entry}</pre>
-        </details>
+        <div class="spread">
+          <details class="entry-source">
+            <summary><Icon name="file" /> View entry in tapster.yml</summary>
+            <pre class="block" tabIndex={0} aria-label={`The entry of ${s.name}`}>{c.entry}</pre>
+          </details>
+          {!p && <button type="button" class="btn quiet small" onClick={() => setEditing(true)}>Edit</button>}
+        </div>
       )}
       {!editing && p && (
         <Note tone="info" title="An update waits in a pull request">

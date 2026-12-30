@@ -108,7 +108,7 @@ and the first failure with the relevant run link. Keep project fixes separate fr
   even after the project workflows were written. The tag deploy key is unrelated to Sparkle signing.
 - "is not protected against a stolen App key": the project lost its rulesets; run `bunx @doguyilmaz/tapster add` in
   its clone again.
-- "the hub's App is not installed on": install the App on the project, from tapster setup (Projects) or with the link
+- "the hub's App is not installed on": install the App on the project, from tapster setup (the project's Hub access) or with the link
   that `tapster add` prints.
 - "no attestation yet": the project's workflow did not attest the files; the draft waits up to an hour.
 - "the Developer ID certificate expires on": renew it at developer.apple.com, then replace it in tapster setup
@@ -126,7 +126,7 @@ and the first failure with the relevant run link. Keep project fixes separate fr
 - "tapster vX is out": update the hub workflow in tapster setup (Hub files) or with `tapster init --workflow`.
 - "... holds X.app/Contents/MacOS/..., a Mach-O file not listed in binaries": the project now ships an app the hub entry
   does not describe. MCP `release_status` shows the change as `entryUpdate`. The user proposes and merges it in tapster
-  setup (Projects, the project's Configuration) or runs `bunx @doguyilmaz/tapster add` in the project's clone. Do not
+  setup (Projects, the project's Hub entry) or runs `bunx @doguyilmaz/tapster add` in the project's clone. Do not
   edit the hub's `tapster.yml` by hand for this: tapster's update changes only that entry's lines.
 
 The full list is at https://tapster.doguyilmaz.com/reference/troubleshooting/. Never ask the user for their keys; every

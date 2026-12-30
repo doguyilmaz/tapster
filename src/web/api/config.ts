@@ -113,7 +113,7 @@ export async function readConfig(gh: GitHub, o: Omit<ConfigInput, "goreleaser" |
   return configOf(gh, { ...o, goreleaser, workflow: text === null ? null : { name, text } });
 }
 
-// The Configuration section of a project in the hub: its entry, an update waiting in a pull request or what tapster
+// The Hub entry section of a project in the hub: its entry, an update waiting in a pull request or what tapster
 // can add to the entry from the project itself.
 export async function configOf(gh: GitHub, o: ConfigInput): Promise<ConfigView | null> {
   const entry = o.hubText === null ? null : entryText(o.hubText, o.name);

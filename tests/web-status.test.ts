@@ -56,7 +56,7 @@ test("status counts commits once, keeps the count for large ranges and never mar
     return fetch(input, init);
   };
   try {
-    expect((await aims()).release).toMatchObject({ changes: { since: "v0.2.1", commits: 2 }, suggest: { kind: "patch" } });
+    expect((await aims()).release).toMatchObject({ changes: { since: "v0.2.1", commits: 2 }, suggest: { kind: "patch" }, notes: [{ kind: "Fix", text: "Crash" }] });
     expect(calls).toBe(1);
     count = 1001;
     expect((await aims()).release).toMatchObject({ changes: { since: "v0.2.1", commits: 1001 }, suggest: null });
@@ -255,6 +255,13 @@ test("aims' status comes from GitHub: each fact done or the next step", async ()
     secrets: { names: ["HOMEBREW_TAP_GITHUB_TOKEN", "MACOS_SIGN_P12", "MACOS_SIGN_PASSWORD"], published: false },
   } satisfies Partial<Record<keyof ProjectStatus, unknown>>);
   expect(s.app.installUrl).toBe(`https://github.com/apps/tapster-octo-tap/installations/new/permissions?suggested_target_id=42&repository_ids[]=${repo.id}`);
+});
+
+test("the status lists published releases newest first and the logos of the hub's projects are read apart", async () => {
+  const { history } = (await aims()).release;
+  expect(history.map((r) => r.tag)).toEqual(["v0.2.1", "v0.2.0"]);
+  const { data } = await call("GET", `/api/projects/logos?hub=${HUB}`);
+  expect(data).toEqual({ logos: { "octo/aims": null } });
 });
 
 test("a listed repository GitHub does not show gets its reason while the others still load", async () => {
