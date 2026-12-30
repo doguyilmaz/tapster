@@ -114,8 +114,7 @@ jobs:
           /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/key.pem" -out "$d/cert.pem" -days 1 -subj "/CN=tapster leak stub" \
             -addext "subjectAltName=DNS:api.github.com,DNS:uploads.github.com" 2>/dev/null
           echo "127.0.0.1 api.github.com uploads.github.com" | sudo tee -a /etc/hosts >/dev/null
-          sudo nohup "$(command -v bun)" tests/leak/stub.ts "$d/cert.pem" "$d/key.pem" 443 > "$d/stub.log" 2>&1 &
-          for i in $(seq 1 40); do curl -sf --cacert "$d/cert.pem" https://api.github.com/__mode/ok >/dev/null && break; sleep 0.5; done
+          sh tests/leak/serve.sh "$d" https://api.github.com/__mode/ok tests/leak/stub.ts "$d/cert.pem" "$d/key.pem" 443
           echo "NODE_EXTRA_CA_CERTS=$d/cert.pem" >> "$GITHUB_ENV"
           echo "STUB_CA=$d/cert.pem" >> "$GITHUB_ENV"
       - id: key
@@ -198,8 +197,7 @@ jobs:
           /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/key.pem" -out "$d/cert.pem" -days 1 -subj "/CN=tapster leak stub" \
             -addext "subjectAltName=DNS:api.github.com,DNS:uploads.github.com" 2>/dev/null
           echo "127.0.0.1 api.github.com uploads.github.com" | sudo tee -a /etc/hosts >/dev/null
-          sudo nohup "$(command -v bun)" tests/leak/stub.ts "$d/cert.pem" "$d/key.pem" 443 > "$d/stub.log" 2>&1 &
-          for i in $(seq 1 40); do curl -sf --cacert "$d/cert.pem" https://api.github.com/__mode/ok >/dev/null && break; sleep 0.5; done
+          sh tests/leak/serve.sh "$d" https://api.github.com/__mode/ok tests/leak/stub.ts "$d/cert.pem" "$d/key.pem" 443
           echo "NODE_EXTRA_CA_CERTS=$d/cert.pem" >> "$GITHUB_ENV"
       - id: check
         name: check through the stub, with the App key as a real secret
@@ -296,8 +294,7 @@ jobs:
           /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/key.pem" -out "$d/cert.pem" -days 1 -subj "/CN=tapster leak stub" \
             -addext "subjectAltName=DNS:github.com" 2>/dev/null
           echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts >/dev/null
-          sudo nohup "$(command -v bun)" tests/leak/files-stub.ts "$d/cert.pem" "$d/key.pem" "$RUNNER_TEMP/releases" 443 > "$d/stub.log" 2>&1 &
-          for i in $(seq 1 40); do curl -sf --cacert "$d/cert.pem" -o /dev/null https://github.com/doguyilmaz/tapster-fixture/releases/download/v1.2.3/checksums.txt && break; sleep 0.5; done
+          sh tests/leak/serve.sh "$d" https://github.com/doguyilmaz/tapster-fixture/releases/download/v1.2.3/checksums.txt tests/leak/files-stub.ts "$d/cert.pem" "$d/key.pem" "$RUNNER_TEMP/releases" 443
           echo "NODE_EXTRA_CA_CERTS=$d/cert.pem" >> "$GITHUB_ENV"
       - run: rm -rf "$RUNNER_TEMP/tapster-linux" && cp -r "$RUNNER_TEMP/linux-unsigned" "$RUNNER_TEMP/tapster-linux"
       - name: linux-sign (canary key)
@@ -328,8 +325,7 @@ jobs:
           /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/key.pem" -out "$d/cert.pem" -days 1 -subj "/CN=tapster leak stub" \
             -addext "subjectAltName=DNS:github.com" 2>/dev/null
           echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts >/dev/null
-          sudo nohup "$(command -v bun)" tests/leak/files-stub.ts "$d/cert.pem" "$d/key.pem" "$RUNNER_TEMP/releases" 443 > "$d/stub.log" 2>&1 &
-          for i in $(seq 1 40); do curl -sf --cacert "$d/cert.pem" -o /dev/null https://github.com/doguyilmaz/tapster-fixture/releases/download/v1.2.3/checksums.txt && break; sleep 0.5; done
+          sh tests/leak/serve.sh "$d" https://github.com/doguyilmaz/tapster-fixture/releases/download/v1.2.3/checksums.txt tests/leak/files-stub.ts "$d/cert.pem" "$d/key.pem" "$RUNNER_TEMP/releases" 443
           echo "NODE_EXTRA_CA_CERTS=$d/cert.pem" >> "$GITHUB_ENV"
       - run: rm -rf "$RUNNER_TEMP/tapster-linux" && cp -r "$RUNNER_TEMP/linux-unsigned" "$RUNNER_TEMP/tapster-linux"
       - name: linux-sign (canary key)
