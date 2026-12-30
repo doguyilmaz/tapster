@@ -59,12 +59,15 @@ export function projectSummary(s: ProjectStatus): ProjectSummary {
   if (next) {
     const gate = canRelease(s);
     if (next.state === "wait" && r.highest) return active(`Tagged ${r.highest}`, "The tag exists on GitHub. Check the build and its draft release.", "Track release", "release");
+    const failed = r.failedBuild ? `The build of ${r.failedBuild.tag} failed. ` : "";
+    if (failed && r.atHead) return issue(next.label, "The release workflow ended before it opened a draft. Run it again on GitHub or push a fix.", "Review failure", "release");
     if (r.head?.skip) return issue("Release skipped", skipNote(s.defaultBranch, r.head) ?? next.label, "Review commit", "release");
     const pending = pendingAuto(s);
-    if (pending) return ready(`${pending} is waiting`, r.auto === "daily" ? "The next daily check releases it. You can also release it now." : "The next matching push releases it. You can also release it now.", "Review release", "release");
+    if (pending?.approve) return issue(next.label, `${failed}A commit marks a breaking change. Automatic releases wait for you to approve a major version.`, "Review release", "release");
+    if (pending) return ready(next.label, `${failed}${r.auto === "daily" ? "The next daily check releases it." : "The next matching push releases it."} You can also release it now.`, "Review release", "release");
     if (r.autoTag) return ready(r.changes ? "New commits" : next.label, releaseMode(s)!.detail, "Review automation", "release");
     if (!gate.ok) return issue("Check the latest commit", gate.why ?? next.label, "Review commit", "release");
-    return ready(r.latest ? "Review the next release" : "Prepare the first release", r.decision || r.suggest?.reason || `Choose a version for the latest commit on ${s.defaultBranch}. Review the tag before creating it on GitHub.`, "Review release", "release");
+    return ready(r.latest ? "Review the next release" : "Prepare the first release", failed + (r.decision || r.suggest?.reason || `Choose a version for the latest commit on ${s.defaultBranch}. Review the tag before creating it on GitHub.`), "Review release", "release");
   }
   if (!r.latest || (r.atHead && r.atHead !== r.latest.tag)) return ready(`Tagged ${r.atHead}`, "This commit has a tag. Check the workflow before creating another release.", "Review tag", "release");
   return { group: "current", title: `Published ${r.latest.tag}`, detail: r.latest.byHub ? "The hub published this release on GitHub." : `The latest commit on ${s.defaultBranch} already has this release on GitHub.`, action: "View release", focus: "release" };

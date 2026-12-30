@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { addOptions, prepare, setupAutoTag } from "../src/cli/add";
-import { AUTO_FILE, autoMode, autoWorkflow, checkAutoReleaseWorkflow } from "../src/cli/auto";
+import { AUTO_FILE, autoMode, autoOutdated, autoWorkflow, takesBump, checkAutoReleaseWorkflow } from "../src/cli/auto";
 import { GitHubError } from "../src/errors";
 import type { GitHub } from "../src/github";
 
@@ -169,4 +169,14 @@ test("environment API failures never fall back to an unrestricted repository sec
   } } as unknown as GitHub;
   await expect(setupAutoTag(gh, "o/tool", "main")).rejects.toThrow();
   expect(calls.some((p) => p.includes("/actions/secrets"))).toBe(false);
+});
+
+test("a workflow counts as outdated for its code, not for newer pinned actions or its own path filter", () => {
+  const current = autoWorkflow("push", "main");
+  expect(autoOutdated(current, "push", "main")).toBe(false);
+  expect(autoOutdated(current.replace(/(actions\/checkout@)[0-9a-f]{40} # \S+/g, `$1${"b".repeat(40)} # v99.0.0`), "push", "main")).toBe(false);
+  expect(autoOutdated(current.replace(/paths-ignore: \[.*\]/, 'paths: ["src/**"]'), "push", "main")).toBe(false);
+  expect(autoOutdated(current.replace("timeout-minutes: 10", "timeout-minutes: 9"), "push", "main")).toBe(true);
+  expect(takesBump(current)).toBe(true);
+  expect(takesBump(current.replace("      bump:", "      other:"))).toBe(false);
 });

@@ -384,6 +384,9 @@ export function ProjectSheet({ target, hubName, onClose }: { target: SheetTarget
     }
     cached.current = statusCached.value;
   }, [statusCached.value]);
+  useEffect(() => {
+    if (listed && status) setStatus(listed);
+  }, [listed]);
   const request = useRef(0);
   const inspect = async () => {
     const id = ++request.current;

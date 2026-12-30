@@ -15,6 +15,20 @@ export function autoMode(text: string | null): AutoMode | null {
   } catch { return null; }
 }
 
+// Pinned action versions may move on their own, so they do not count as a difference.
+export function autoOutdated(text: string, mode: AutoMode, branch: string): boolean {
+  const plain = (s: string) => s.replace(/(uses: [^@\s]+)@\S+.*/g, "$1").trimEnd();
+  try {
+    return plain(text) !== plain(autoWorkflow(mode, branch, text));
+  } catch { return false; }
+}
+
+// Whether the workflow lets a manual run ask for a minimum version bump.
+export function takesBump(text: string): boolean {
+  const doc = parseDocument(text);
+  return !doc.errors.length && doc.hasIn(["on", "workflow_dispatch", "inputs", "bump"]);
+}
+
 // Skip common documentation pushes before GitHub allocates a runner. The planner
 // still checks the entire range since the last tag, including on manual runs.
 const DEFAULT_IGNORES = [

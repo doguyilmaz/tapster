@@ -155,6 +155,8 @@ export type ProjectStatus = {
   paused?: boolean;
   release: {
     failure?: ReleaseFailure | null;
+    // The highest tag's release workflow ended without opening a draft.
+    failedBuild?: { tag: string; url: string; conclusion: string } | null;
     unavailable?: boolean;
     unverified?: boolean;
     multiple?: boolean;
@@ -165,6 +167,8 @@ export type ProjectStatus = {
     next: string;
     autoTag: boolean;
     auto?: "daily" | "push" | "off" | null;
+    // tapster-auto.yml differs from what this tapster writes, apart from the pinned action versions.
+    autoOutdated?: boolean;
     changes?: { since: string; commits: number } | null;
     atHead: string | null;
     decision?: string;

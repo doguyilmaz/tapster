@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { HubView, ProjectStatus } from "../src/web/contract";
 import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, pendingAuto, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
+import { autoDecision } from "../src/release";
 import { projectSummary } from "../src/web/summary";
 import { stops } from "../src/web/steps";
 
@@ -73,8 +74,8 @@ test("automatic mode names a waiting version only when it can still be tagged", 
   const s = aims();
   const release: ProjectStatus["release"] = { ...s.release, auto: "push", autoTag: true, latest: { tag: "v0.1.6", url: "u", byHub: true }, highest: "v0.1.6", next: "v0.1.7", changes: { since: "v0.1.6", commits: 2 }, suggest: { kind: "patch", reason: "code" } };
   const waiting = (over: Partial<ProjectStatus["release"]> = {}, project: Partial<ProjectStatus> = {}) => pendingAuto(aims({ ...project, release: { ...release, ...over } }));
-  expect(waiting()).toBe("v0.1.7");
-  expect(waiting({ auto: "daily" })).toBe("v0.1.7");
+  expect(waiting()).toEqual({ tag: "v0.1.7", kind: "patch", approve: false });
+  expect(waiting({ auto: "daily" })?.tag).toBe("v0.1.7");
   expect(waiting({ auto: "off" })).toBeNull();
   expect(waiting({ auto: null })).toBeNull();
   expect(waiting({ suggest: null })).toBeNull();
@@ -86,6 +87,27 @@ test("automatic mode names a waiting version only when it can still be tagged", 
   expect(waiting({ unavailable: true })).toBeNull();
   expect(waiting({}, { paused: true })).toBeNull();
   expect(waiting({}, { setup: { ok: false, problems: ["x"], triggers: [] } })).toBeNull();
+});
+
+test("a breaking change after 1.0.0 waits for the owner's approval as a major version", () => {
+  const stopped = autoDecision([{ message: "feat!: drop the old flag", files: ["a.ts"] }], "v1.4.0", ["a.ts"]);
+  expect(stopped).toMatchObject({ tag: null, blocked: true });
+  const s = aims();
+  s.release = { ...s.release, auto: "push", autoTag: true, latest: { tag: "v1.4.0", url: "u", byHub: true }, highest: "v1.4.0", next: "v1.4.1", changes: { since: "v1.4.0", commits: 1 }, suggest: null, decision: stopped.reason };
+  expect(pendingAuto(s)).toEqual({ tag: "v2.0.0", kind: "major", approve: true });
+  expect(projectSummary(s)).toMatchObject({ group: "attention", title: "Approve v2.0.0", focus: "release" });
+  s.release.decision = "Invalid Release trailer. Use Release: patch, Release: minor or Release: major.";
+  expect(pendingAuto(s)).toBeNull();
+});
+
+test("a tag whose build failed needs a look, then gives way to the next version", () => {
+  const s = aims();
+  s.release = { ...s.release, auto: "push", autoTag: true, latest: { tag: "v0.1.6", url: "u", byHub: true }, highest: "v0.1.7", next: "v0.1.8", atHead: "v0.1.7", failedBuild: { tag: "v0.1.7", url: "r", conclusion: "failure" } };
+  expect(awaitingDraft(s.release)).toBeNull();
+  expect(projectSummary(s)).toMatchObject({ group: "attention", title: "The build of v0.1.7 failed", focus: "release" });
+  s.release = { ...s.release, atHead: null, changes: { since: "v0.1.7", commits: 1 }, suggest: { kind: "patch", reason: "fix" } };
+  expect(pendingAuto(s)?.tag).toBe("v0.1.8");
+  expect(projectSummary(s)).toMatchObject({ group: "next", title: "v0.1.8 is waiting", detail: expect.stringContaining("The build of v0.1.7 failed.") });
 });
 
 test("an unpublished tag awaits a draft while a published tag has nothing new", () => {

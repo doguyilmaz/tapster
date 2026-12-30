@@ -143,6 +143,7 @@ test("project status distinguishes automatic releases from manual mode even when
     repo.head = "d".repeat(40);
     repo.files!.set(AUTO_FILE, autoWorkflow("daily", "main"));
     expect((await aims()).release).toMatchObject({ auto: "daily", autoTag: true });
+    expect((await aims()).release.autoOutdated).toBeUndefined();
     const start = fake.calls.length;
     expect((await aims()).release.auto).toBe("daily");
     expect(fake.calls.slice(start)).not.toContain(`GET /repos/octo/aims/contents/${AUTO_FILE}`);
@@ -155,6 +156,21 @@ test("project status distinguishes automatic releases from manual mode even when
     repo.keys.splice(0, repo.keys.length, ...keys);
     if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);
   }
+});
+
+test("a tag whose release workflow failed before a draft is reported with its run", async () => {
+  const repo = fake.get("octo/aims")!;
+  const saved = { runs: repo.runs.slice(), tags: new Map(repo.tags) };
+  const run = { id: 7001, event: "push", status: "in_progress", conclusion: null as string | null, created_at: "2026-10-20T10:00:00Z", html_url: "https://github.com/octo/aims/actions/runs/7001", head_branch: "v0.2.9" };
+  try {
+    repo.tags.set("v0.2.9", "9".repeat(40));
+    repo.runs = [run];
+    expect((await aims()).release.failedBuild).toBeUndefined();
+    Object.assign(run, { status: "completed", conclusion: "failure" });
+    expect((await aims()).release.failedBuild).toEqual({ tag: "v0.2.9", url: run.html_url, conclusion: "failure" });
+    run.conclusion = "success";
+    expect((await aims()).release.failedBuild).toBeUndefined();
+  } finally { Object.assign(repo, saved); }
 });
 
 test("a waiting automatic release starts the project's workflow once, for the commit the page showed", async () => {
@@ -178,12 +194,21 @@ test("a waiting automatic release starts the project's workflow once, for the co
     const run = (await start()).data as unknown as AutoRunView;
     expect(run).toMatchObject({ status: "queued", conclusion: null, url: `https://github.com/octo/aims/actions/runs/${run.id}` });
     expect((await start()).data).toMatchObject({ id: run.id });
+    expect((await call("POST", "/api/projects/auto-release", { hub: HUB, repo: "octo/aims", sha: repo.head, bump: "minor" })).data.error).toMatchObject({ reason: "tapster auto is already running" });
     expect(dispatched()).toBe(1);
     expect(repo.tags).toEqual(saved.tags);
     Object.assign(repo.runs.find((r) => r.id === run.id)!, { status: "completed", conclusion: "success" });
     const seen = (id: string) => call("GET", `/api/projects/auto-run?hub=${HUB}&repo=octo/aims&run=${id}`);
     expect((await seen(String(run.id))).data).toMatchObject({ id: run.id, status: "completed", conclusion: "success" });
     expect((await seen("1/../2")).status).toBe(400);
+    const bump = () => call("POST", "/api/projects/auto-release", { hub: HUB, repo: "octo/aims", sha: repo.head, bump: "minor" });
+    expect((await bump()).status).toBe(200);
+    expect(fake.sent.at(-1)).toEqual({ ref: "main", return_run_details: true, inputs: { bump: "minor" } });
+    repo.runs = saved.runs.slice();
+    repo.head = "3".repeat(40);
+    repo.files!.set(AUTO_FILE, autoWorkflow("push", "main").replace(/    inputs:\n(?: {6,}.*\n)+/, ""));
+    expect((await bump()).data.error).toMatchObject({ reason: "This project's automatic workflow cannot take a version choice yet" });
+    expect((await aims()).release.autoOutdated).toBe(true);
   } finally {
     Object.assign(repo, saved);
     if (before === undefined) repo.files!.delete(AUTO_FILE); else repo.files!.set(AUTO_FILE, before);

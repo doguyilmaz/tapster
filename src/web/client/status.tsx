@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AutoRunView, FollowView, Problem as ProblemView, ProjectStatus, ReachView } from "../contract";
-import { type ProjectStep, type ProjectStepId, awaitingDraft, bumps, canRelease, followSteps, pendingAuto, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
+import { BUMPS, type ProjectStep, type ProjectStepId, awaitingDraft, bumps, canRelease, followSteps, pendingAuto, projectSteps, projectUpdates, releaseMode, releasableParent, tagCommand, tagProblem } from "../status";
 import { get, post } from "./api";
 import { confirm } from "./confirm";
 import { hub, hubName, problemOf, say, statusOf } from "./state";
@@ -344,7 +344,31 @@ function Follow({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus:
   );
 }
 
-function AutoRelease({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onStatus: (s: ProjectStatus) => void }) {
+// A refusal means the page is behind GitHub, so the next click must see what GitHub has now.
+const reread = (s: ProjectStatus, onStatus: (s: ProjectStatus) => void) => void statusOf(s.repo, s.name).then((fresh) => fresh && onStatus(fresh), () => undefined);
+
+const BUMP_LABEL = { patch: "Patch", minor: "Minor", major: "Major" };
+
+function Bumps({ kinds, highest, picked, onPick }: { kinds: readonly (typeof BUMPS)[number][]; highest: string | null; picked: string; onPick: (tag: string) => void }) {
+  const next = bumps(highest);
+  return (
+    <div class="bumps" role="group" aria-label="Pick the next version">
+      {kinds.map((kind) => (
+        <button type="button" class="choice" key={kind} aria-pressed={picked === next[kind]} onClick={() => onPick(next[kind])}>
+          {BUMP_LABEL[kind]} <span class="mono">{next[kind]}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AutoRelease({ s, pending, onStatus }: { s: ProjectStatus; pending: NonNullable<ReturnType<typeof pendingAuto>>; onStatus: (s: ProjectStatus) => void }) {
+  const [picked, setPicked] = useState(pending.tag);
+  useEffect(() => setPicked(pending.tag), [pending.tag]);
+  // The workflow never goes below the bump it finds, so the page offers only that one and higher.
+  const kinds = BUMPS.slice(BUMPS.indexOf(pending.kind));
+  const versions = bumps(s.release.highest);
+  const tag = kinds.some((kind) => versions[kind] === picked) ? picked : pending.tag;
   const [busy, setBusy] = useState(false);
   const [run, setRun] = useState<AutoRunView | null>(null);
   const [problem, setProblem] = useState<ProblemView | null>(null);
@@ -370,13 +394,15 @@ function AutoRelease({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onSt
     return () => { cancelled = true; clearTimeout(timer); };
   }, [run]);
   const start = async () => {
-    if (!(await confirm(`Release ${tag} of ${s.repo}?`, <p>tapster starts the project's tapster auto workflow on {s.defaultBranch}, which ends at {head.sha.slice(0, 7)}. The workflow checks the version again and tags it, then the hub signs and publishes it.</p>, `Release ${tag}`))) return;
+    if (!(await confirm(`Release ${tag} of ${s.repo}?`, <p>tapster starts the project's tapster auto workflow on {s.defaultBranch}, which ends at {head.sha.slice(0, 7)}. The workflow checks the version again and tags it, then the hub signs and publishes it.{pending.approve ? " This approves the breaking change." : ""}</p>, `Release ${tag}`))) return;
     setBusy(true);
     setProblem(null);
     try {
-      setRun(await post<AutoRunView>("/api/projects/auto-release", { hub: hubName.value, repo: s.repo, sha: head.sha }));
+      const bump = tag === pending.tag && !pending.approve ? undefined : kinds.find((kind) => versions[kind] === tag);
+      setRun(await post<AutoRunView>("/api/projects/auto-release", { hub: hubName.value, repo: s.repo, sha: head.sha, bump }));
     } catch (e) {
       setProblem(problemOf(e));
+      reread(s, onStatus);
     } finally {
       setBusy(false);
     }
@@ -385,9 +411,10 @@ function AutoRelease({ s, tag, onStatus }: { s: ProjectStatus; tag: string; onSt
   return (
     <div class="release stack tight">
       <p>
-        <strong>{tag} is waiting.</strong>{" "}
-        <span class="muted">{s.release.auto === "daily" ? "The next daily check at 03:23 UTC releases it." : "The next push that matches the path filters releases it."} You can also release it now.</span>
+        <strong>{pending.approve ? `${pending.tag} needs your approval.` : `${pending.tag} is waiting.`}</strong>{" "}
+        <span class="muted">{pending.approve ? "A commit marks a breaking change." : <>{s.release.auto === "daily" ? "The next daily check at 03:23 UTC releases it." : "The next push that matches the path filters releases it."} You can also release it now.</>}</span>
       </p>
+      {!live && kinds.length > 1 && <Bumps kinds={kinds} highest={s.release.highest} picked={tag} onPick={setPicked} />}
       {s.entry.state !== "merged" && <Note tone="info">The hub publishes it once you merge the hub entry.</Note>}
       {s.app.reaches === false && <Note tone="warn">The hub cannot publish this release until its App reaches the project.</Note>}
       <Problem problem={problem} />
@@ -424,7 +451,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
   if (s.paused) return <p class="muted">Publishing is paused for this repository.</p>;
   if (inFlight) return <Follow key={`${inFlight}:${s.release.draft?.id}`} s={s} tag={inFlight} onStatus={onStatus} />;
   const pending = pendingAuto(s);
-  if (pending) return <AutoRelease key={`${s.repo}:${s.release.head!.sha}`} s={s} tag={pending} onStatus={onStatus} />;
+  if (pending) return <AutoRelease key={s.repo} s={s} pending={pending} onStatus={onStatus} />;
   const gate = canRelease(s);
   const parent = s.release.head?.skip ? releasableParent(s.release.head) : null;
   const before = parent ? tagCommand(s.repo, s.release.next, { sha: parent.sha }) : null;
@@ -452,6 +479,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
       say("ok", `Tagged ${tag} on ${s.repo}.`);
     } catch (e) {
       setProblem(problemOf(e));
+      reread(s, onStatus);
     } finally {
       setBusy(false);
     }
@@ -474,13 +502,7 @@ function ReleaseBox({ s, onStatus, tracking }: { tracking: boolean; s: ProjectSt
       </dl>
       <div class="field">
         <label for={id}>Version</label>
-        <div class="bumps" role="group" aria-label="Pick the next version">
-          {(["patch", "minor", "major"] as const).map((kind) => (
-            <button type="button" class="choice" key={kind} aria-pressed={tag === next[kind]} onClick={() => setVersion(next[kind])}>
-              {kind === "patch" ? "Patch" : kind === "minor" ? "Minor" : "Major"} <span class="mono">{next[kind]}</span>
-            </button>
-          ))}
-        </div>
+        <Bumps kinds={BUMPS} highest={s.release.highest} picked={tag} onPick={setVersion} />
         <input id={id} class="input mono" value={version} onInput={(e) => setVersion((e.currentTarget as HTMLInputElement).value)} spellcheck={false} autoComplete="off" aria-invalid={bad ? "true" : undefined} aria-describedby={`${id}-hint`} />
         <span class={bad ? "hint bad" : "hint"} id={`${id}-hint`}>
           {!tag && decision ? decision : bad ? `${bad}.` : !s.release.highest ? "GitHub has no version tag for this project yet." : `${tag === next.major ? "The next major" : tag === next.minor ? "The next minor" : tag === next.patch ? "The next patch" : "A version"} after ${s.release.highest}, the highest tag on GitHub.`}
@@ -632,6 +654,7 @@ export function StatusCard({ s, onStatus, fix, onSettings, only }: { only?: Proj
           ) : (
             <span class="muted">No release yet.</span>
           )}
+          {r.failedBuild && !r.atHead && <Note tone="warn" title={`The build of ${r.failedBuild.tag} failed`}>It opened no draft, so the hub had nothing to publish. The next version replaces it. <Out href={r.failedBuild.url}>Open the run</Out></Note>}
           {s.shares?.length ? <span class="muted">{s.repo} also publishes {s.shares.join(" and ")}. They share its releases: one tag releases all of them and every release carries the files of each.</span> : null}
           <ReleaseBox s={s} onStatus={onStatus} tracking={only === "release"} />
         </Step>}

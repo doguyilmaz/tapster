@@ -51,6 +51,10 @@ only adds `tapster-auto.yml`. The setup page then shows the waiting version, suc
 **Release v0.1.7 now** starts **tapster auto** for you. The workflow checks the version again before it tags.
 The same button releases ahead of the daily check.
 
+Pick **Minor** or **Major** beside it for a bigger bump. From `v1.0.0` on, a breaking change shows
+**v2.0.0 needs your approval** and waits for that button. A project whose `tapster-auto.yml` was written before
+this choice existed shows **Workflow update** in its details. Review and merge the update in **Release settings** first.
+
 ### How the version is chosen
 
 The workflow reads commits since the highest version tag and compares the two trees.
@@ -136,14 +140,18 @@ Running `tapster add` without an auto option keeps an existing automatic workflo
 
 ### Reading the project list
 
-The list and the project details show **Auto · daily**, **Auto · push**, **Tag key** when a tag key exists and automatic tagging is unconfirmed
-or **Manual**. A dot beside the repository name marks changes to review. **New commits** means the default branch
+Each row shows the next version. An automatic project shows the version that is waiting. A manual one shows the
+suggested version and its bump. The project details show **Auto · daily**, **Auto · push**, **Tag key** when a tag key
+exists and automatic tagging is unconfirmed or **Manual**. **New commits** means the default branch
 has commits after its highest version tag; documentation-only commits may still be skipped by automation.
 **Config update**, **Config PR** and **Review config** describe changes needed in the hub entry.
 
 These indicators stay separate from the release stage. A draft can be waiting for the hub while newer commits are
 already visible in the list. A previous published release no longer hides those commits. A new tag with no release
-yet shows **Tagged v1.2.3; awaiting draft** rather than saying there is nothing new.
+yet shows **Tagged v1.2.3; awaiting draft** rather than saying there is nothing new. If its build fails before a draft
+opens, the project moves to **Needs attention** with a link to the run.
+
+The page reads the list again when you come back to a tab that is more than a minute old.
 
 ## Set it up
 

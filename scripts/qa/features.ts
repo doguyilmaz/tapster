@@ -215,6 +215,10 @@ try {
   await page.click(".full-project");
   await page.waitFor("document.querySelector('.sheet .release')?.textContent.includes('Release v0.2.2 now')");
   assert(await page.eval("document.querySelector('.sheet').scrollWidth <= document.querySelector('.sheet').clientWidth"), "waiting release overflow");
+  await page.clickText("Minor", ".sheet .release button");
+  await page.waitFor("document.querySelector('.sheet .release').textContent.includes('Release v0.3.0 now')");
+  await page.clickText("Patch", ".sheet .release button");
+  await page.eval("document.querySelector('.sheet .release').scrollIntoView({ block: 'center' })");
   await page.shot(join(out, "waiting-release.png"), false);
   await page.clickText("Release v0.2.2 now", ".sheet button"); await confirm("Release v0.2.2");
   await has("tapster auto is checking main.");

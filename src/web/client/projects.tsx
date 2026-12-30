@@ -51,6 +51,15 @@ export function Projects() {
     const recent = lastChecked.value && Date.now() - lastChecked.value < 15_000 && !statusError.value;
     if (!recent) void run(false, false);
   }, [name]);
+  // A tab left open falls behind GitHub, so coming back to it reads the list again.
+  useEffect(() => {
+    const back = () => {
+      if (!document.hidden && lastChecked.value && Date.now() - lastChecked.value > 60_000) void run(false, false);
+    };
+    document.addEventListener("visibilitychange", back);
+    addEventListener("focus", back);
+    return () => { document.removeEventListener("visibilitychange", back); removeEventListener("focus", back); };
+  }, [name]);
   // Read ahead of a click on Add project, then again only when that list is older than a minute.
   useEffect(() => {
     const list = owned.value;

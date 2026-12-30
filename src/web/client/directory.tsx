@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HubView, ProjectStatus } from "../contract";
-import { bumps, projectSteps, projectUpdates, releaseMode } from "../status";
+import { bumps, pendingAuto, projectSteps, projectUpdates, releaseMode } from "../status";
 import { groups, projectSummary, type ProjectFocus, type ProjectSummary } from "../summary";
 import { Airmail } from "./airmail";
 import { go, lastChecked, selectedPackage, statusCached, statusError } from "./state";
@@ -21,6 +21,11 @@ function RowState({ project: s, summary }: Row) {
       <span class="row-tag">{r.draft?.tag ?? r.highest}</span>
       <span class="row-state">{r.draft ? r.draft.waiting?.length ? "Waiting for files" : "Draft open" : "Awaiting draft"}</span>
     </>;
+  }
+  if (summary.focus === "release" && r.changes && !r.failedBuild) {
+    const pending = pendingAuto(s);
+    if (pending) return <><span class="row-tag">{pending.tag}</span><span class="row-state">{pending.approve ? "Breaking change needs approval" : "Waiting"}</span></>;
+    if (r.suggest && !r.autoTag) return <><span class="row-tag">{bumps(r.highest)[r.suggest.kind]}</span><span class="row-state">Suggested {r.suggest.kind}</span></>;
   }
   return <span class="row-state">{summary.title}</span>;
 }
@@ -136,6 +141,9 @@ function ProjectDetail({ item, onOpen }: { item: Row; onOpen: Open }) {
               </Entry>}
               {updates.filter((u) => u.id === "config").map((u) => <Entry key={u.id} icon="pr" label="Hub configuration">
                 <button class="text-link" type="button" onClick={() => onOpen(s, "config")}>{u.label} <Icon name="right" /></button>
+              </Entry>)}
+              {updates.filter((u) => u.id === "workflow").map((u) => <Entry key={u.id} icon="git" label="Automatic releases">
+                <button class="text-link" type="button" title={u.detail} onClick={() => onOpen(s, "settings")}>{u.label} <Icon name="right" /></button>
               </Entry>)}
               {s.shares?.length ? <Entry icon="package" label="Shares tags with">{s.shares.join(", ")}</Entry> : null}
             </dl>
