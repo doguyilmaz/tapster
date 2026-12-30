@@ -374,7 +374,7 @@ async function status(c: Ctx): Promise<StatusView> {
   const only = c.url.searchParams.get("repo");
   const name = c.url.searchParams.get("name");
   if (only !== null && (!REPO.test(only) || only.split("/")[0]!.toLowerCase() !== login.toLowerCase())) throw new TapsterError(`${only} is not one of your repositories`, "Reload the page and try again.");
-  const gh = limited(direct, 8);
+  const gh = limited(direct, 32);
   // Packages share reads only within this status response. A refresh always checks GitHub again.
   const reads = new Map<string, Promise<unknown>>();
   const json = gh.json.bind(gh);

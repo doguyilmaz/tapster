@@ -448,7 +448,7 @@ test("adding a project that already has tapster's files opens no pull request", 
   expect((await call("POST", "/api/projects/inspect", { hub: HUB, repo: "octo/ebb" })).data.ready).toBe(false);
 });
 
-test("the status reads the hub's tapster.yml once, lists its pull requests once and keeps at most 8 GitHub calls in flight", async () => {
+test("the status reads the hub's tapster.yml once, lists its pull requests once and keeps at most 32 GitHub calls in flight", async () => {
   const urls: string[] = [];
   let now = 0;
   let peak = 0;
@@ -468,7 +468,8 @@ test("the status reads the hub's tapster.yml once, lists its pull requests once 
   expect((res.data as unknown as StatusView).projects.map((p) => p.name)).toEqual((await statuses()).map((p) => p.name));
   expect(urls.filter((u) => u.includes(`/repos/${HUB}/contents/tapster.yml?ref=main`))).toHaveLength(1);
   expect(urls.filter((u) => u.includes(`/repos/${HUB}/pulls?`))).toEqual([`https://api.github.com/repos/${HUB}/pulls?state=open&per_page=100`]);
-  expect(peak).toBe(8);
+  expect(peak).toBeGreaterThan(8);
+  expect(peak).toBeLessThanOrEqual(32);
 });
 
 test("an unannotated draft uses only a matching failed job and cannot be blindly retried or retagged", async () => {

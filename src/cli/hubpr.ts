@@ -356,8 +356,8 @@ export async function tagAt(gh: GitHub, repo: string, refs: TagRef[], sha: strin
   const direct = highestTag(versions.filter((r) => r.type === "commit" && r.sha === sha).map((r) => r.name));
   if (direct) return direct;
   const annotated = versions.filter((r) => r.type === "tag").sort((a, b) => compareSemver(parseTag(b.name)!, parseTag(a.name)!)).slice(0, 5);
-  for (const r of annotated) if ((await tagCommit(gh, repo, r)) === sha) return r.name;
-  return null;
+  const commits = await Promise.all(annotated.map((r) => tagCommit(gh, repo, r)));
+  return annotated[commits.indexOf(sha)]?.name ?? null;
 }
 
 export const releaseSecrets = (names: string[]) => names.filter((n) => /^(HOMEBREW_TAP_|MACOS_)/.test(n));
