@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import { type AccountView, type BellCloud, type HubChoice, type HubView, type Problem, type ProjectStatus, type RepositoriesView, type SessionView, type StatusView, HUB_VIEW_VERSION, STATUS_VIEW_VERSION } from "../contract";
 import type { Answer, Landing, MacChoice } from "../steps";
+import { withRows } from "../status";
 import { ApiError, get, post } from "./api";
 
 const HUB_KEY = "tapster.hub";
@@ -148,6 +149,7 @@ export function chooseHub(name: string | null, load = true): void {
   if (hubCached.value) settle(null);
   hubError.value = null;
   statuses.value = null;
+  rowRead.clear();
   lastChecked.value = null;
   if (statusCached.value) settleStatuses(null);
   statusError.value = null;
@@ -193,26 +195,34 @@ function restoreStatuses(name: string): void {
 let loading: { hub: string; done: Promise<void> } | null = null;
 let hubRequest = 0;
 let ownedRequest = 0;
+let rowReads = 0;
+const rowRead = new Map<string, number>();
 
 // The last list paints at once while GitHub is asked again; a failed answer leaves a read-only list with a warning.
-export function loadStatuses(force = false): Promise<void> {
+// quiet: a read nobody asked for, so its failure changes nothing on the page.
+export function loadStatuses(force = false, quiet = false): Promise<void> {
   const name = hubName.value;
   if (!name) return Promise.resolve();
   if (!force && loading?.hub === name) return loading.done;
   restoreStatuses(name);
   const request = { hub: name, done: Promise.resolve() };
   loading = request;
+  const since = rowReads;
   request.done = (async () => {
     try {
       const view = await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}`);
       if (loading !== request) return;
-      statuses.value = { hub: name, list: view.projects };
+      let list = view.projects;
+      // A project read again after this list was asked for is newer than its row here.
+      const shown = statuses.value?.hub === name ? statuses.value.list : [];
+      for (const [repo, at] of rowRead) if (at > since) list = withRows(list, repo, shown.filter((s) => s.repo.toLowerCase() === repo));
+      statuses.value = { hub: name, list };
       statusError.value = null;
       lastChecked.value = Date.now();
-      saveStatuses(name, view.projects);
-      if (statusCached.value) settleStatuses(view.projects);
+      saveStatuses(name, list);
+      if (statusCached.value) settleStatuses(list);
     } catch (e) {
-      if (loading === request) {
+      if (loading === request && !quiet) {
         statusError.value = problemOf(e);
         remember(STATUS_KEY, null);
         if (statusCached.value) settleStatuses(null);
@@ -228,14 +238,15 @@ export function loadStatuses(force = false): Promise<void> {
 export async function statusOf(repo: string, name?: string): Promise<ProjectStatus | null> {
   const hub = hubName.value;
   if (!hub) return null;
+  const at = ++rowReads;
   const list = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
   if (hubName.value !== hub) return null;
   const s = name ? list.find((x) => x.name === name && x.entry.state !== "missing") ?? null : list[0] ?? null;
   const now = statuses.value;
   const listed = list.filter((x) => x.entry.state !== "missing");
   if (now?.hub === hub) {
-    const same = (a: ProjectStatus, b: ProjectStatus) => a.name === b.name && a.repo.toLowerCase() === b.repo.toLowerCase();
-    statuses.value = { hub, list: [...now.list.filter((x) => x.repo.toLowerCase() !== repo.toLowerCase() || listed.some((y) => same(x,y))).map((x) => listed.find((y) => same(x, y)) ?? x), ...listed.filter((y) => !now.list.some((x) => same(x, y)))] };
+    rowRead.set(repo.toLowerCase(), at);
+    statuses.value = { hub, list: withRows(now.list, repo, listed) };
     if (!statusCached.value) saveStatuses(hub, statuses.value.list);
   }
   if (name && !s) throw new ApiError({ reason: "This package is no longer listed", fix: "Close the project and refresh the list." }, 0);

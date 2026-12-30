@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HubView, ProjectStatus } from "../src/web/contract";
-import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, pendingAuto, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem } from "../src/web/status";
+import { awaitingDraft, bumps, canRelease, followSteps, highestTag, nextTag, pendingAuto, suggestBump, projectNext, projectStop, projectSteps, projectUpdates, releaseMode, tagCommand, tagProblem, withRows } from "../src/web/status";
 import { autoDecision } from "../src/release";
 import { projectSummary } from "../src/web/summary";
 import { stops } from "../src/web/steps";
@@ -87,6 +87,20 @@ test("automatic mode names a waiting version only when it can still be tagged", 
   expect(waiting({ unavailable: true })).toBeNull();
   expect(waiting({}, { paused: true })).toBeNull();
   expect(waiting({}, { setup: { ok: false, problems: ["x"], triggers: [] } })).toBeNull();
+});
+
+test("an automatic project without a version waits with its first one", () => {
+  const s = aims();
+  s.release = { ...s.release, auto: "push", autoTag: true, latest: null, highest: null, next: "v0.1.0", atHead: null, changes: null, suggest: null };
+  expect(pendingAuto(s)).toEqual({ tag: "v0.1.0", kind: "patch", approve: false });
+  expect(projectSummary(s)).toMatchObject({ group: "next", title: "v0.1.0 is waiting" });
+});
+
+test("a project read again replaces only its own rows and keeps their places", () => {
+  const row = (name: string, repo: string, next = "old") => ({ ...aims(), name, repo, url: next });
+  const list = [row("a", "o/a"), row("b", "o/b"), row("c", "o/b"), row("d", "o/d")];
+  const now = withRows(list, "O/B", [row("b", "o/B", "new"), row("e", "o/B", "new")]);
+  expect(now.map((s) => `${s.name}:${s.url}`)).toEqual(["a:old", "b:new", "d:old", "e:new"]);
 });
 
 test("a breaking change after 1.0.0 waits for the owner's approval as a major version", () => {

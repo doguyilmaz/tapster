@@ -54,7 +54,7 @@ export function Projects() {
   // A tab left open falls behind GitHub, so coming back to it reads the list again.
   useEffect(() => {
     const back = () => {
-      if (!document.hidden && lastChecked.value && Date.now() - lastChecked.value > 60_000) void run(false, false);
+      if (!document.hidden && lastChecked.value && Date.now() - lastChecked.value > 60_000) void loadStatuses(false, true);
     };
     document.addEventListener("visibilitychange", back);
     addEventListener("focus", back);

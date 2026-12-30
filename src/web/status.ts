@@ -125,6 +125,13 @@ export function awaitingDraft(r: ProjectStatus["release"]): string | null {
   return r.highest;
 }
 
+// The list with the rows of one repository read again: a row keeps its place, a new one goes last and a gone one leaves.
+export function withRows(list: ProjectStatus[], repo: string, rows: ProjectStatus[]): ProjectStatus[] {
+  const same = (a: ProjectStatus, b: ProjectStatus) => a.name === b.name && a.repo.toLowerCase() === b.repo.toLowerCase();
+  const kept = list.filter((x) => x.repo.toLowerCase() !== repo.toLowerCase() || rows.some((y) => same(x, y)));
+  return [...kept.map((x) => rows.find((y) => same(x, y)) ?? x), ...rows.filter((y) => !list.some((x) => same(x, y)))];
+}
+
 export const BUMPS = ["patch", "minor", "major"] as const;
 
 // The version automatic mode would pick for commits it has not released. Only a full read of the branch history names
