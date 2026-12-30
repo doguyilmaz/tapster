@@ -161,7 +161,7 @@ function AddForm({ info, hubName, status, onBusy, onAdded, onFailed, onOneGo, on
   // A second package needs its files added to the existing workflow by hand first, so it is not added in one go.
   const offered = !info.proposed && !info.inHub && (!status || status.entry.state === "missing") && shares.length === 0;
   const inOneGo = offered && oneGo;
-  useEffect(() => { previewId.current++; setPreview(null); }, [workflow, autoTag, auto, dependabot, strict, force, certificate]);
+  useLayoutEffect(() => { previewId.current++; setPreview(null); }, [workflow, autoTag, auto, dependabot, strict, force, certificate]);
   const act = async (what: "add" | "preview", f: () => Promise<void>) => {
     setBusy(what);
     if (what === "add") onBusy(true);
