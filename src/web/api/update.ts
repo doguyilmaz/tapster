@@ -7,7 +7,7 @@ import type { Runner } from "../../cli/runner";
 import { type Where, installKind, stableCommand, upgradeAdvice } from "../../cli/upgrade";
 import type { TapsterView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
-import { LABEL, handOff } from "../service";
+import { LABEL, handOff, setUpdatesItself, updatesItself } from "../service";
 
 const CHECK_EVERY = 10 * 60_000;
 const STABLE = /^v(\d+\.\d+\.\d+)$/;
@@ -49,7 +49,7 @@ async function installed(s: Session, fresh = false): Promise<string | null> {
 
 async function view(c: Ctx): Promise<TapsterView> {
   const [version, pending] = await Promise.all([latest(c.s), installed(c.s)]);
-  return { running: TAPSTER.version, latest: version, update: canUpdate(c.s) ? "here" : "command", command: version ? upgradeAdvice(c.s.deps.where, version).command : null, ...(pending ? { installed: pending } : {}) };
+  return { running: TAPSTER.version, latest: version, update: canUpdate(c.s) ? "here" : "command", command: version ? upgradeAdvice(c.s.deps.where, version).command : null, ...(pending ? { installed: pending } : {}), ...(canUpdate(c.s) ? { auto: updatesItself(c.s.deps.home) } : {}), ...(version && c.s.memo.get("tapster:failed") === version ? { failed: true } : {}) };
 }
 
 const team = async (run: Runner, path: string): Promise<string | null> => {
@@ -116,19 +116,61 @@ async function update(c: Ctx) {
   const command = upgradeAdvice(c.s.deps.where, version).command ?? "see https://tapster.doguyilmaz.com/guides/service/";
   if (!canUpdate(c.s)) throw new TapsterError("this tapster setup does not update itself", `Update it in a terminal: ${command}`);
   if (c.s.memo.get("tapster:updating")) throw new TapsterError("an update already runs", "Wait for it to finish.");
-  c.s.memo.set("tapster:updating", true);
-  const done = await applyUpdate(c.s.deps, version, c.s.deps.platform, await rememberTeam(c.s)).finally(() => c.s.memo.delete("tapster:updating"));
+  const done = await install(c.s, version);
   if (!done.ok) {
     if (!done.changed) throw new TapsterError(done.reason, `tapster setup keeps running ${TAPSTER.version}. Update it yourself in a terminal: ${command}`);
-    const off = turnOff(c.s);
-    await c.s.deps.run(off).catch(() => undefined);
-    c.s.deps.log(`tapster setup: the update to ${version} failed its check (${done.reason}), so tapster ran ${off.join(" ")}.`);
     throw new TapsterError(done.reason, `tapster ${TAPSTER.version} keeps running here and turned the service off, so the new tapster does not start by itself. Update tapster yourself in a terminal: ${command}. Then run tapster service install to turn the service on again.`);
   }
-  handOff(c.s);
-  c.s.deps.log(`tapster setup: updated to ${version}, restarting.`);
-  setTimeout(() => c.s.deps.exit(0), 300);
   return { restarting: true, version };
+}
+
+// Installs a release and restarts into it. When the check fails and the command is no longer the running tapster, the
+// service is turned off, so nothing unchecked starts at the next login.
+async function install(s: Session, version: string): Promise<Updated> {
+  s.memo.set("tapster:updating", true);
+  try {
+    const ours = await rememberTeam(s);
+    const done = await applyUpdate(s.deps, version, s.deps.platform, ours);
+    if (done.ok) {
+      handOff(s);
+      s.deps.log(`tapster setup: updated to ${version}, restarting.`);
+      setTimeout(() => s.deps.exit(0), 300);
+      return done;
+    }
+    if (!done.changed || (await verifyInstalled(s.deps, TAPSTER.version, s.deps.platform, ours)).ok) return { ...done, changed: false };
+    const off = turnOff(s);
+    await s.deps.run(off).catch(() => undefined);
+    s.deps.log(`tapster setup: the update to ${version} failed its check (${done.reason}), so tapster ran ${off.join(" ")}.`);
+    return done;
+  } finally {
+    s.memo.delete("tapster:updating");
+  }
+}
+
+const QUIET = 10 * 60_000;
+export const AUTO_EVERY = 30 * 60_000;
+
+// Brings the service to the latest release while nobody uses the page. It waits while the page holds a key that exists
+// only in memory and tries a release that failed only when the page asks for it.
+export async function autoUpdate(s: Session): Promise<boolean> {
+  if (!canUpdate(s) || !updatesItself(s.deps.home) || s.memo.get("tapster:updating")) return false;
+  const free = () => Date.now() - s.touched > QUIET && ![s.apps, s.bells, s.cloudflare, s.sparkle].some((held) => held.size);
+  if (!free()) return false;
+  const version = await latest(s);
+  if (version === null || version === s.memo.get("tapster:failed") || !free()) return false;
+  const done = await install(s, version);
+  if (!done.ok) {
+    s.memo.set("tapster:failed", version);
+    s.deps.log(`tapster setup: could not update itself to ${version}: ${done.reason}`);
+  }
+  return done.ok;
+}
+
+async function setAuto(c: Ctx): Promise<{ auto: boolean }> {
+  const { on } = await readJson(c.req, z.object({ on: z.boolean() }).strict());
+  if (!canUpdate(c.s)) throw new TapsterError("this tapster setup does not update itself", "Run tapster service install first.");
+  setUpdatesItself(c.s.deps.home, on);
+  return { auto: on };
 }
 
 async function restartInstalled(c: Ctx) {
@@ -155,5 +197,6 @@ async function restartInstalled(c: Ctx) {
 export const updateRoutes: Routes = {
   "GET /api/tapster": view,
   "POST /api/tapster/update": update,
+  "POST /api/tapster/auto": setAuto,
   "POST /api/tapster/restart": restartInstalled,
 };

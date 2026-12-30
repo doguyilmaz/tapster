@@ -12,7 +12,7 @@ export const LAST_PORT = 8299;
 
 export const serviceFiles = (home: string) => {
   const dir = join(home, ".config", "tapster");
-  return { dir, json: join(dir, "service.json"), sock: join(dir, "service.sock"), session: join(dir, "session.json") };
+  return { dir, json: join(dir, "service.json"), sock: join(dir, "service.sock"), session: join(dir, "session.json"), settings: join(dir, "settings.json") };
 };
 
 export function privateDir(dir: string): void {
@@ -43,6 +43,20 @@ export function readPort(home: string): number {
   const parsed = portSchema.safeParse(readJson(path));
   if (!parsed.success) throw new TapsterError(`${path} does not name a port`, "Run tapster service install again; it writes the file anew.");
   return parsed.data.port;
+}
+
+const settingsSchema = z.object({ autoUpdate: z.boolean() });
+
+// The service keeps itself current unless its owner turned that off.
+export function updatesItself(home: string): boolean {
+  const parsed = settingsSchema.safeParse(readJson(serviceFiles(home).settings));
+  return !parsed.success || parsed.data.autoUpdate;
+}
+
+export function setUpdatesItself(home: string, on: boolean): void {
+  const f = serviceFiles(home);
+  privateDir(f.dir);
+  writePrivate(f.settings, JSON.stringify({ autoUpdate: on }));
 }
 
 const handoffSchema = z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), proof: z.string().regex(/^[0-9a-f]{64}$/), at: z.number(), touched: z.number(), until: z.number() });

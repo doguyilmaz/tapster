@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { Ran } from "../src/cli/runner";
 import type { Where } from "../src/cli/upgrade";
 import { existsSync, rmSync } from "node:fs";
-import { applyUpdate, rememberTeam } from "../src/web/api/update";
-import { serviceFiles } from "../src/web/service";
+import { applyUpdate, autoUpdate, rememberTeam } from "../src/web/api/update";
+import { serviceFiles, updatesItself } from "../src/web/service";
 import type { TapsterView } from "../src/web/contract";
 import { FakeHub } from "./helpers/fakehub";
 import { webApp } from "./helpers/web";
@@ -215,4 +215,56 @@ test("restart rechecks the actual installed version and rejects one-shot setup",
   const once = setupWith({ mode: "once" });
   expect((await once.call("POST", "/api/tapster/restart", { version: "1.7.5" })).status).toBe(400);
   expect(once.ran).toEqual([]);
+});
+
+const HOUR = 3_600_000;
+
+test("the service updates itself while nobody uses the page", async () => {
+  const { s, ran, exits } = setupWith();
+  expect(await autoUpdate(s)).toBe(false);
+  s.touched = Date.now() - HOUR;
+  s.apps.set("octo", {} as never);
+  expect(await autoUpdate(s)).toBe(false);
+  s.apps.clear();
+  expect(ran).toEqual([]);
+  expect(await autoUpdate(s)).toBe(true);
+  expect(ran).toContain("brew upgrade --cask tapster");
+  await Bun.sleep(400);
+  expect(exits).toEqual([0]);
+});
+
+test("the owner turns self-updates off and the one-shot setup has none", async () => {
+  const { s, call, ran } = setupWith();
+  try {
+    expect((await call("GET", "/api/tapster")).data).toMatchObject({ auto: true });
+    expect((await call("POST", "/api/tapster/auto", { on: false })).data).toEqual({ auto: false });
+    expect((await call("GET", "/api/tapster")).data).toMatchObject({ auto: false });
+    s.touched = Date.now() - HOUR;
+    expect(await autoUpdate(s)).toBe(false);
+    expect(ran.filter((r) => r.startsWith("brew"))).toEqual([]);
+  } finally {
+    rmSync(serviceFiles(home).settings, { force: true });
+  }
+  expect(updatesItself(home)).toBe(true);
+  const once = setupWith({ mode: "once" });
+  once.s.touched = Date.now() - HOUR;
+  expect(await autoUpdate(once.s)).toBe(false);
+  expect((await once.call("POST", "/api/tapster/auto", { on: true })).status).toBe(400);
+});
+
+test("a failed self-update that left the running version in place keeps the service on and waits for the owner", async () => {
+  const { s, call, ran, exits } = setupWith({ answers: {
+    "brew upgrade --cask tapster": { code: 1, stdout: "", stderr: "Error: Download failed" },
+    "/opt/homebrew/bin/tapster --version": { code: 0, stdout: "tapster 0.0.0-dev (0123456789ab)\n", stderr: "" },
+  } });
+  s.touched = Date.now() - HOUR;
+  expect(await autoUpdate(s)).toBe(false);
+  expect(ran.some((r) => r.startsWith("launchctl"))).toBe(false);
+  expect((await call("GET", "/api/tapster")).data).toMatchObject({ latest: "1.7.5", failed: true });
+  const tries = ran.filter((r) => r.startsWith("brew upgrade")).length;
+  s.touched = Date.now() - HOUR;
+  expect(await autoUpdate(s)).toBe(false);
+  expect(ran.filter((r) => r.startsWith("brew upgrade"))).toHaveLength(tries);
+  await Bun.sleep(400);
+  expect(exits).toEqual([]);
 });

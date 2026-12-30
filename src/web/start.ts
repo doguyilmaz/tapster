@@ -25,7 +25,7 @@ import type { SessionView } from "./contract";
 import { respond } from "./http";
 import { type Deps, type Routes, type Session, handler, newSession } from "./server";
 import { PORT, askService, privateDir, readPort, serveSocket, serviceFiles, takeHandoff } from "./service";
-import { rememberTeam } from "./api/update";
+import { AUTO_EVERY, autoUpdate, rememberTeam } from "./api/update";
 
 export { PORT };
 const IDLE = 2 * 3_600_000;
@@ -163,7 +163,9 @@ async function service(d: Deps): Promise<void> {
     leave();
     d.exit(0);
   };
+  const updates = setInterval(() => void autoUpdate(s).catch(() => undefined), AUTO_EVERY);
   const stop = () => {
+    clearInterval(updates);
     process.off("exit", leave).off("SIGTERM", end).off("SIGINT", end);
     leave();
     server.stop();
