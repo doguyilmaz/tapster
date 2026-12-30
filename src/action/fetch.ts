@@ -9,10 +9,11 @@ import { macCodeIn } from "../maccode";
 import { parseChecksums, sha256 } from "../checksums";
 import { type AppPackage, type CliPackage, type Owner, type PackageConfig, type Platform, type ToolApp, assetName, isApp, reservedOwners, sharedNameError, siblingNames, imageApp, toolImages, toolOutputsFor, versionOf } from "../config";
 import { TapsterError } from "../errors";
-import { GitHub, type Release } from "../github";
+import { type Asset, GitHub, type Release } from "../github";
 import { type WorkItem, draftOrigin } from "../plan";
 import { writeTree } from "../extract";
 import { readSecret, requireVar } from "../mask";
+import { pooled } from "../pool";
 import { failure, warn } from "../report";
 import { STATE_PATH, type State, checkBuildOrder, parseState } from "../state";
 import { type InstallationToken, attestationToken, installationToken } from "../token";
@@ -159,8 +160,8 @@ export async function fetchMode(ctx: Context): Promise<void> {
         if (isApp(pkg)) carryCheck(own, fetched.checksums, pkg, version);
         const carried = (name: string) => isApp(pkg) && Object.hasOwn(pkg.carry, name);
         const signedHere = new Set((Object.keys(pkg.assets) as Platform[]).filter((p) => p.startsWith("darwin")).map((p) => assetName(pkg, p, version)!));
-        for (const a of own) {
-          if (a.name === "checksums.txt") continue;
+        const attested = pkg.attestation === "off" ? null : (attTok = await attestationToken(appId, pem, pkg.repo)).token;
+        const take = async (a: Asset) => {
           const data = await gh.downloadAsset(pkg.repo, a.id);
           const line = fetched.checksums.find((l) => l.name === a.name);
           if (!line || sha256(data) !== line.sha256 || (a.digest !== null && a.digest !== `sha256:${line.sha256}`)) {
@@ -170,11 +171,14 @@ export async function fetchMode(ctx: Context): Promise<void> {
           if (unsigned) throw new TapsterError(unsigned, "Map every macOS archive in tapster.yml so tapster signs it or stop attaching the file.");
           const file = join(dir, "assets", a.name);
           await writeFile(file, data, { mode: 0o600 });
-          attTok ??= await attestationToken(appId, pem, pkg.repo);
-          if (!carried(a.name) && (await verifyAttestation(file, pkg, item.tag, repo.private, attTok.token)) === "skipped") {
+          if (attested && !carried(a.name) && (await verifyAttestation(file, pkg, item.tag, repo.private, attested)) === "skipped") {
             warn(`${pkg.name} ${item.tag}: ${a.name} has no attestation; ${pkg.repo} is private, so this is allowed`);
           }
-        }
+        };
+        // The first file goes alone: gh downloads and stores its trust roots during that check and the others only read them.
+        const files = own.filter((a) => a.name !== "checksums.txt").sort((a, b) => Number(carried(a.name)) - Number(carried(b.name)));
+        await pooled(files.slice(0, 1), 1, take);
+        await pooled(files.slice(1), 4, take);
         Object.assign(fetched, await unpackFetched(ctx, pkg, item.tag, dir, release.created_at));
         const build = fetched.app?.facts.build ?? fetched.archives[0]?.facts?.build;
         if (pkg.sparkle && build) {

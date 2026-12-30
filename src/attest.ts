@@ -4,6 +4,7 @@ import { sha256 } from "./checksums";
 import type { PackageConfig } from "./config";
 import { GitHubError, TapsterError } from "./errors";
 import { type FetchLike, GitHub } from "./github";
+import { pooled } from "./pool";
 import { ghPath, runPath } from "./run";
 
 export type AttestOutcome = "verified" | "skipped" | "off";
@@ -35,13 +36,12 @@ export async function hasAttestations(repo: string, digest: string, token: strin
 }
 
 export async function missingAttestations(repo: string, assets: { name: string; digest: string | null }[], token: string, fetchImpl?: FetchLike): Promise<string[]> {
-  const missing: string[] = [];
-  for (const a of assets) {
-    if (a.name === "checksums.txt") continue;
+  const missing = new Set<string>();
+  await pooled(assets.filter((a) => a.name !== "checksums.txt"), 4, async (a) => {
     const digest = a.digest?.replace(/^sha256:/, "");
-    if (!digest || !(await hasAttestations(repo, digest, token, fetchImpl))) missing.push(a.name);
-  }
-  return missing;
+    if (!digest || !(await hasAttestations(repo, digest, token, fetchImpl))) missing.add(a.name);
+  });
+  return assets.map((a) => a.name).filter((n) => missing.has(n));
 }
 
 export async function verifyAttestation(file: string, pkg: PackageConfig, tag: string, isPrivate: boolean, token: string): Promise<AttestOutcome> {

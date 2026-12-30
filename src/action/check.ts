@@ -19,6 +19,8 @@ import type { Context } from "./context";
 import { journal, pendingIds } from "./pending";
 import { renderNeeded } from "./render";
 import { foreignWrites } from "../foreign";
+import { hubChanges } from "../hubcode";
+import { pooled } from "../pool";
 
 export function linuxNeeded(config: HubConfig, items: WorkItem[], asked: boolean): boolean {
   const linux = new Set(config.packages.filter((p) => !isApp(p) && p.linux).map((p) => p.name));
@@ -190,10 +192,10 @@ export async function tapsterUpdate(gh: GitHub, running: { version: string; sha:
   const latest = await gh.json<{ tag_name: string }>("GET", "/repos/doguyilmaz/tapster/releases/latest").catch(() => null);
   const next = latest ? parseTag(latest.tag_name) : null;
   if (!next || compareSemver(next, current) <= 0) return null;
-  return {
-    reason: `tapster ${latest!.tag_name} is out; this hub runs v${running.version}`,
   // A release that leaves the hub's own code alone asks nothing of the owner.
   if ((await hubChanges(gh, running.sha!, latest!.tag_name))?.length === 0) return null;
+  return {
+    reason: `tapster ${latest!.tag_name} is out; this hub runs v${running.version}`,
     fix: "Update the hub workflow with bunx @doguyilmaz/tapster setup (Hub files) or with tapster init --workflow in a clone of the hub.",
   };
 }
@@ -271,7 +273,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const update = token && pin ? await tapsterUpdate(new GitHub(token), pin) : null;
   if (update) concern("tapster", update.reason, update.fix);
   const only = core.getInput("package");
-  const items: WorkItem[] = [];
+  const found = new Map<string, WorkItem[]>();
   const privateRepos = new Set<string>();
   const main = parseState(await readFile(join(ctx.workspace, STATE_PATH), "utf8").catch(() => null));
   await hubGate(ctx, appId, pem);
@@ -279,13 +281,10 @@ export async function check(ctx: Context, token: string): Promise<void> {
   const pending = await pendingIds(hubGh, ctx.hub);
   reportInvalid(ctx.invalid, only);
   const paused = (pkg: PackageConfig) => Boolean(pkg.paused) || siblings(pkg, ctx.config.packages).some((p) => p.paused);
-  for (const pkg of ctx.config.packages) {
-    if (paused(pkg)) {
-      core.info(`${pkg.name}: publishing is paused for ${pkg.repo}`);
-      continue;
-    }
+  const inspect = async (pkg: PackageConfig) => {
+    if (paused(pkg)) return core.info(`${pkg.name}: publishing is paused for ${pkg.repo}`);
     const label = siblings(pkg, ctx.config.packages).length ? pkg.name : undefined;
-    if (only && pkg.name !== only && !siblings(pkg, ctx.config.packages).some((s) => s.name === only)) continue;
+    if (only && pkg.name !== only && !siblings(pkg, ctx.config.packages).some((s) => s.name === only)) return;
     let tok: InstallationToken | undefined;
     try {
       tok = await installationToken(appId, pem, pkg.repo, { contents: "write", attestations: "read" });
@@ -309,7 +308,7 @@ export async function check(ctx: Context, token: string): Promise<void> {
       const judged = await judgeItems(pkg, ctx, [...recover, ...plan.items], releases, state, attest);
       const notes: Note[] = [...plan.notes, ...judged.notes];
       for (const item of judged.items) {
-        items.push(item);
+        found.set(pkg.name, [...(found.get(pkg.name) ?? []), item]);
         const release = releases.find((r) => r.id === item.releaseId)!;
         if (!item.resume) await writeNote(gh, pkg.repo, release, clearNotes(release.body, siblings(pkg, ctx.config.packages).map((p) => p.name)));
       }
@@ -327,7 +326,13 @@ export async function check(ctx: Context, token: string): Promise<void> {
     } finally {
       await tok?.revoke();
     }
-  }
+  };
+  // Packages of one repository edit the same release notes, so they take turns.
+  const repos = Map.groupBy(ctx.config.packages, (p) => p.repo.toLowerCase());
+  await pooled([...repos.values()], 8, async (packages) => {
+    for (const pkg of packages) await inspect(pkg);
+  });
+  const items = ctx.config.packages.flatMap((p) => found.get(p.name) ?? []);
   const varsOf = (label: string | null): AppleVars => {
     const n = certificateNames(label);
     return { team: process.env[n.team] ?? "", expires: process.env[n.expires] ?? "" };

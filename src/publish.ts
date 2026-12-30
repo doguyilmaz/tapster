@@ -3,6 +3,7 @@ import { compareSemver, parseTag } from "./config";
 import { TapsterError } from "./errors";
 import type { Asset, FetchLike, GitHub, Release } from "./github";
 import { STAGING } from "./plan";
+import { pooled } from "./pool";
 
 export type Outgoing = { name: string; data: Buffer };
 
@@ -13,8 +14,6 @@ export function sameAssets(before: Asset[], now: Asset[]): boolean {
   const b = now.map(key).sort();
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
-
-const checksumsLast = (names: string[]) => [...names.filter((n) => n !== "checksums.txt"), ...names.filter((n) => n === "checksums.txt")];
 
 async function swap(gh: GitHub, repo: string, originals: Asset[], staged: Map<string, Asset>, remove: string[]): Promise<void> {
   const replace = async (name: string) => {
@@ -37,9 +36,10 @@ export async function stageAndSwap(gh: GitHub, repo: string, releaseId: number, 
     throw new TapsterError("the draft changed while tapster worked on it", "The project is still uploading or edited the draft; the next run starts over.");
   }
   const staged = new Map<string, Asset>();
-  for (const name of checksumsLast(files.map((f) => f.name))) {
-    staged.set(name, await gh.uploadAsset(current, STAGING + name, files.find((f) => f.name === name)!.data));
-  }
+  const upload = async (f: Outgoing) => void staged.set(f.name, await gh.uploadAsset(current, STAGING + f.name, f.data));
+  // checksums.txt goes last: once it is there, every file it lists is there too.
+  await pooled(files.filter((f) => f.name !== "checksums.txt"), 4, upload);
+  for (const f of files.filter((f) => f.name === "checksums.txt")) await upload(f);
   await swap(gh, repo, current.assets, staged, remove);
 }
 
@@ -132,12 +132,12 @@ export async function waitDownloadable(
   const start = Date.now();
   let pending = [...urls];
   for (;;) {
-    const next: string[] = [];
-    for (const url of pending) {
+    const next = new Set<string>();
+    await pooled(pending, 8, async (url) => {
       const res = await fetchImpl(url, { method: "HEAD", redirect: "follow" }).catch(() => null);
-      if (!res || res.status !== 200) next.push(url);
-    }
-    pending = next;
+      if (!res || res.status !== 200) next.add(url);
+    });
+    pending = [...next];
     if (pending.length === 0) return;
     if (Date.now() - start > deadlineMs) {
       throw new TapsterError(`${pending.length} published file(s) did not download yet`, "GitHub was slow; the next run renders the cask once they download.");
