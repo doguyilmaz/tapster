@@ -54,8 +54,8 @@ Click **Review the changes** to see the diff. Nothing changes until you click **
   your hub to sign. Your own pushes show "Bypassed rule violations", which is your admin right at work;
 - opens a pull request on the hub with the project's entry for `tapster.yml`.
 
-**Add and merge in one go** does the next section's first two steps too. It is off by default and your browser remembers
-the choice. The sheet shows each step as it runs. If one fails, tapster stops there, shows why and leaves the rest to the
+**Add and merge in one go** does the next section's first two steps too. It is on for a new project. Turn it off to
+approve each merge yourself; your browser remembers the choice. The sheet shows each step as it runs. If one fails, tapster stops there, shows why and leaves the rest to the
 steps below.
 
 ## 2. Merge and install
@@ -98,8 +98,8 @@ GitHub and shows as done or as the next step:
 - **Releases**: the latest release and whether the hub published it, a waiting draft with the hub's reason if it
   refuses it and the next release. See [Ship the first release](/tutorial/release/).
 
-**Update the project** appears only when something is missing that adding fixes. Adding again keeps the entry the hub
-already has. If GoReleaser's Homebrew section is gone because an earlier run removed it, tapster reads the description,
+**Update the project** appears only when something is missing that adding fixes. **Update and merge** then applies the
+changes you reviewed in one step. Adding again keeps the entry the hub already has. If GoReleaser's Homebrew section is gone because an earlier run removed it, tapster reads the description,
 homepage, license and completions from the project's git history.
 
 :::note

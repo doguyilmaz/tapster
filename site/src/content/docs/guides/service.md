@@ -99,10 +99,11 @@ The hub publishes releases on GitHub using the version pinned in its workflow. B
 compares that pin with the proposed release. If the release code is unchanged, the workflow update is optional.
 
 Choose **Update and review hub** to check the workflow again after the new panel starts. If the release code changes,
-the panel opens a separate review. If the comparison fails, use **Review workflow** to inspect the files manually.
+the panel opens a separate review. If the comparison fails, use **Update** to inspect the files first.
 
-Check the repository, branch and file changes. Only **Commit to main** writes to GitHub. Cancel to keep the new
-local version and the existing workflow. Use **Review workflow** to try again without reinstalling. If the hub
+The review also lists projects whose automatic release workflow needs an update. One approval covers the hub and those
+projects. Check the repositories and file changes. Only **Update** or **Update all** writes to GitHub. Cancel to keep
+the new local version and the existing workflows, then use **Update** again when you are ready. If the hub
 changes during review, Tapster requires a fresh preview before committing.
 
 ## Check on it

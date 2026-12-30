@@ -25,7 +25,7 @@ The new `.github/workflows/tapster-auto.yml` checks the default branch daily at 
 closed. GitHub may delay scheduled runs. You can also run **tapster auto** from GitHub Actions to check sooner.
 
 For a check on pushes to the default branch, use `tapster add --auto push`. The setup page offers the same choices under
-Projects → **Release settings** beside the project’s badges → **Release mode**. The change goes to the project as a pull request. Choosing automatic mode authorizes releases from the default branch
+Projects → **Release settings** beside the project’s badges → **Release mode**. Review the changes and click **Update and merge**: tapster opens a pull request on the project and merges it. Choosing automatic mode authorizes releases from the default branch
 without a separate approval for each version. Existing environment approval requirements are kept and still apply.
 
 The build workflow stays separate and starts from a version tag. Auto mode requires it to explicitly accept `v*`
@@ -53,7 +53,7 @@ The same button releases ahead of the daily check.
 
 Pick **Minor** or **Major** beside it for a bigger bump. From `v1.0.0` on, a breaking change shows
 **v2.0.0 needs your approval** and waits for that button. A project whose `tapster-auto.yml` was written before
-this choice existed shows **Workflow update** in its details. Review and merge the update in **Release settings** first.
+this choice existed shows an update mark in the project list. [Update it](#keep-the-workflow-current) first.
 
 ### How the version is chosen
 
@@ -105,8 +105,7 @@ Both lists are optional. Each accepts up to 100 literal paths relative to the re
 with a slash. Globs and parent paths are rejected. `ignorePaths` takes priority over `minorPaths`.
 Use a regular file up to 16 KiB. Changing the rules alone can affect changes waiting since the last tag.
 
-When upgrading, regenerate the workflow with `tapster add --auto push` (or `tapster add --auto` for daily checks)
-and commit it with the rules. The setup page and MCP read the rules and the history from GitHub, so
+The setup page and MCP read the rules and the history from GitHub, so
 their suggestions follow the same rules without a clone.
 
 The skipped paths are `docs/`, `doc/`, `.github/`, `.agents/` and `.claude/`, plus root README, CHANGELOG,
@@ -125,8 +124,22 @@ manual release first in those cases. A tip with a GitHub skip-ci marker is also 
 
 The analysis job has a read token and no tag key. A separate job in the `release` environment checks the current
 branch tip and every tag again before pushing one tag, without force. If anything changed after analysis, the run
-leaves it for the next check. Neither job installs dependencies or runs project code. The analysis code is embedded
-in the generated workflow so project scripts never receive the tag key. Re-run `add --auto` to update that code.
+leaves it for the next check. Neither job installs dependencies or runs project code, so project scripts never
+receive the tag key.
+
+### Keep the workflow current
+
+The project's `tapster-auto.yml` holds only the schedule or push filter and a call to your hub's workflow of the same
+name. The two jobs and the pinned tapster version live in the hub, where only you can change them. Updating the hub
+therefore updates every project. The project passes one secret to that workflow, its own tag key.
+
+GitHub lets a project call a workflow only from a public repository. With a private hub each project keeps a copy of
+the two jobs with its own pinned version.
+
+Projects set up with an earlier tapster still carry the whole script. The setup page marks them in the project list and
+offers one **Update all**. It commits the hub files first, then replaces `tapster-auto.yml` in each project
+through a pull request that it merges. Your release mode and path filters stay as they are and no release starts. From
+a terminal, run `tapster add --auto push` (or `tapster add --auto` for daily checks) and commit the file.
 
 To return to manual releases:
 
