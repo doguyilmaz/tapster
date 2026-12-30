@@ -115,6 +115,16 @@ test("the page's own release check does not keep an idle session open", async ()
   expect(Date.now() - s.touched).toBeGreaterThan(10 * 3_600_000);
 });
 
+test("what an open page reads by itself is not a sign of use; a person's request is", async () => {
+  const { s, claim, call } = app({ "GET /api/ping": async () => ({ pong: true }) }, "service");
+  const token = (await tokenOf(await claim()))!;
+  s.touched = Date.now() - 11 * 3_600_000;
+  expect((await call("/api/ping", { headers: { ...bearer(token), "x-tapster-quiet": "1" } })).status).toBe(200);
+  expect(Date.now() - s.touched).toBeGreaterThan(10 * 3_600_000);
+  await call("/api/ping", { headers: bearer(token) });
+  expect(Date.now() - s.touched).toBeLessThan(60_000);
+});
+
 test("the service's pairing ends after 30 days", async () => {
   const { s, claim, call } = app({ "GET /api/ping": async () => ({ pong: true }) }, "service");
   const token = (await tokenOf(await claim()))!;
@@ -162,12 +172,15 @@ test("keys held in memory are forgotten after an hour", async () => {
   expect(s.sparkle.size).toBe(0);
 });
 
-test("setup serves its bundled typeface and license from the same origin", async () => {
+test("setup serves its bundled typefaces, their licenses and its pictures from the same origin", async () => {
   const { call } = app();
-  const font = await call("/geist.woff2");
-  expect(font.headers.get("content-type")).toBe("font/woff2");
-  expect(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString()).toBe("wOF2");
-  expect(await (await call("/geist-license.txt")).text()).toContain("SIL OPEN FONT LICENSE");
+  for (const name of ["geist", "gabarito"]) {
+    const font = await call(`/${name}.woff2`);
+    expect(font.headers.get("content-type")).toBe("font/woff2");
+    expect(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString()).toBe("wOF2");
+    expect(await (await call(`/${name}-license.txt`)).text()).toContain("SIL OPEN FONT LICENSE");
+  }
+  for (const path of ["/logo.webp", "/courier.webp", "/walker.webp"]) expect((await call(path)).headers.get("content-type")).toBe("image/webp");
 });
 
 test("the page keeps a strict CSP: no inline script, no eval and nothing from another origin", async () => {

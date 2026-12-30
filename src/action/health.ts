@@ -20,7 +20,7 @@ const CHECK_FAILED: Finding = {
 };
 const INTRO = [
   "tapster checks this hub on every run and opened this issue because something needs you. It updates the issue when the findings change and closes it once all is well.",
-  "Fix what is listed with the setup app (`bunx @doguyilmaz/tapster setup`, under Health) or with `tapster doctor` in a clone of the hub. [Troubleshooting](https://tapster.doguyilmaz.com/reference/troubleshooting/) explains the messages.",
+  "Fix what is listed with the setup app (`bunx @doguyilmaz/tapster setup`, under Settings, Hub health) or with `tapster doctor` in a clone of the hub. [Troubleshooting](https://tapster.doguyilmaz.com/reference/troubleshooting/) explains the messages.",
 ];
 
 function field(text: string): string {

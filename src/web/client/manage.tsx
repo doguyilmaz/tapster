@@ -27,7 +27,7 @@ export function Manage({ s }: { s: ProjectStatus }) {
       const body = { hub, name: s.name, repo: s.repo, action, stage, approval: plan?.approval, head: plan?.pull?.head };
       if (stage === "merge") {
         const result = await post<{ closed: boolean; deleted: boolean }>("/api/projects/manage", body);
-        setDone(`Merged on ${hub} · main. Close this panel to see the updated list.${result.closed ? result.deleted ? "" : " Check the proposal branch on GitHub before reusing it." : " Check the pull request on GitHub and close it if still open."}`);
+        setDone(`Merged on ${hub} · main.${result.closed ? result.deleted ? "" : " Check the proposal branch on GitHub before reusing it." : " Check the pull request on GitHub and close it if still open."}`);
         await Promise.all([loadHub(), loadStatuses(true)]);
       } else {
         setPlan(await post<Plan>("/api/projects/manage", body));
@@ -39,8 +39,6 @@ export function Manage({ s }: { s: ProjectStatus }) {
     }
   };
   return (
-    <details class="more" data-step="manage">
-      <summary>Manage publishing and protection</summary>
       <div class="stack tight">
         {done ? <Note tone="info">{done} {plan?.impact}</Note> : <>
           <label>Change for {s.repo}
@@ -68,6 +66,5 @@ export function Manage({ s }: { s: ProjectStatus }) {
           </div>
         </>}
       </div>
-    </details>
   );
 }

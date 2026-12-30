@@ -4,11 +4,11 @@ import type { FilesView, HubView, Problem as ProblemView, TapsterView } from "..
 import { ApiError, FOREIGN, get, hello, post } from "./api";
 import { confirm } from "./confirm";
 import { hub, hubCached, hubError, hubName, loadHub, loadStatuses, problemOf, say, session, statusCached, statuses } from "./state";
-import { Mark } from "./status";
-import { Busy, Cmd, DiffBlock, Note, Out, Problem, Spinner, useAction } from "./ui";
+import { Mark } from "./ui";
+import { Busy, Cmd, DiffBlock, Letter, Out, Problem, Spinner, useAction } from "./ui";
 
 const CHECK_EVERY = 60_000;
-const tapster = signal<TapsterView | null>(null);
+export const tapster = signal<TapsterView | null>(null);
 const restarting = signal<{ version: string; lost: ProblemView | null } | null>(null);
 
 async function loadTapster(): Promise<void> {
@@ -87,33 +87,26 @@ function TapsterBanner({ t, h }: { t: TapsterView & { latest: string }; h: HubVi
       void waitFor(t.latest);
     });
   };
+  const news = `https://github.com/doguyilmaz/tapster/releases/tag/v${t.latest}`;
   return (
-    <div class="banner">
-      <Note tone="info" title={`tapster ${t.latest} is available`}>
-        <span>CLI and panel {t.running} → {t.latest}
-          {h && pinned && ` · GitHub workflow ${hubVersion(h)}`}
-          {name && (impact === undefined ? " · Checking release code…"
-            : impact === "optional" ? " · Release code unchanged. No workflow update needed."
-            : impact === "needed" ? " · Release code changes. Review separately after restart."
-            : " · Could not compare release code. Check again after restart.")}
-        </span>
-        {t.update === "here" ? (
-          <div class="row">
-            {reviewable && <Busy busy={busy} class="btn primary small" onClick={() => update(true)}>Update and review hub</Busy>}
-            <Busy busy={busy} class={`btn ${reviewable ? "secondary" : "primary"} small`} onClick={() => update(false)}>Update this {session.value?.platform === "darwin" ? "Mac" : "computer"} only</Busy>
-            <Out class="btn secondary small" href={`https://github.com/doguyilmaz/tapster/releases/tag/v${t.latest}`}>
-              What changed
-            </Out>
-          </div>
-        ) : (
-          <>
-            <span>Update it in a terminal, then start tapster setup again:</span>
-            {t.command && <Cmd text={t.command} />}
-          </>
-        )}
-        <Problem problem={problem} />
-      </Note>
-    </div>
+    <Letter icon="refresh" title={`tapster ${t.latest} is available`} action={t.update === "here" && <>
+      <Out class="btn quiet small" href={news}>What changed</Out>
+      {reviewable && <Busy busy={busy} class="btn secondary small" onClick={() => update(false)}>Update this {session.value?.platform === "darwin" ? "Mac" : "computer"} only</Busy>}
+      <Busy busy={busy} class="btn primary small" onClick={() => update(Boolean(reviewable))}>{reviewable ? "Update and review hub" : "Update"}</Busy>
+    </>}>
+      <p>{t.failed ? "The automatic update did not finish. " : ""}CLI and panel {t.running} → {t.latest}
+        {h && pinned && ` · GitHub workflow ${hubVersion(h)}`}
+        {name && (impact === undefined ? " · Checking release code…"
+          : impact === "optional" ? " · No hub update needed"
+          : impact === "needed" ? " · The hub needs an update too"
+          : " · Could not compare the hub")}
+      </p>
+      {t.update === "command" && <>
+        <p>Update it in a terminal, then start tapster setup again:</p>
+        {t.command && <Cmd text={t.command} />}
+      </>}
+      <Problem problem={problem} />
+    </Letter>
   );
 }
 
@@ -124,28 +117,20 @@ function InstalledBanner({ t }: { t: TapsterView & { installed: string } }) {
     restarting.value = { version: t.installed, lost: null };
     void waitFor(t.installed);
   });
-  return <div class="banner"><Note tone="warn" title={`CLI ${t.installed} installed · Panel ${t.running} still running`}>
-    <span>Restart the panel to use the installed version. This keeps your pairing and leaves GitHub unchanged.</span>
-    <div class="row"><Busy busy={busy} class="btn primary small" onClick={restart}>Restart panel with {t.installed}</Busy></div>
-    <Problem problem={problem} />
-  </Note></div>;
+  return (
+    <Letter icon="refresh" title={`tapster ${t.installed} is installed`} action={<Busy busy={busy} class="btn primary small" onClick={restart}>Restart the panel</Busy>}>
+      <p>This panel still runs {t.running}. A restart keeps you signed in and leaves GitHub unchanged.</p>
+      <Problem problem={problem} />
+    </Letter>
+  );
 }
 
 function Restarting({ r }: { r: { version: string; lost: ProblemView | null } }) {
-  if (r.lost)
-    return (
-      <div class="banner">
-        <Problem problem={r.lost} />
-      </div>
-    );
+  if (r.lost) return <li class="letter"><Problem problem={r.lost} /></li>;
   return (
-    <div class="banner" role="status">
-      <Note tone="info" title={`Updating tapster to ${r.version}`}>
-        <span class="row">
-          <Spinner label="" /> Waiting for the verified panel to restart. GitHub stays unchanged.
-        </span>
-      </Note>
-    </div>
+    <Letter icon={<span class="stamp"><Spinner label="" /></span>} title={`Updating tapster to ${r.version}`}>
+      <p role="status">This page reloads by itself. GitHub stays unchanged.</p>
+    </Letter>
   );
 }
 
@@ -200,7 +185,7 @@ function Updates({ h }: { h: HubView }) {
       let changes: FilesView["files"] = [];
       if (hubToo(repos)) {
         const view = await post<FilesView>("/api/hub/files/preview", body);
-        if (view.foreign.length) throw new ApiError({ reason: "main changed in ways only you may change it", fix: "Open Hub files in Setup to see the commits. tapster writes nothing to main until you review them." }, 0);
+        if (view.foreign.length) throw new ApiError({ reason: "main changed in ways only you may change it", fix: "Open Hub files in Settings to see the commits. tapster writes nothing to main until you review them." }, 0);
         changes = view.files.filter((f) => f.change !== "same");
         if (changes.length) steps.push({ label: `Hub workflow ${running}`, hub: true, state: "open", problem: null, run: () => post("/api/hub/files", { ...body, approval: view.approval }) });
       }
@@ -247,41 +232,42 @@ function Updates({ h }: { h: HubView }) {
   if (live) {
     const stopped = live.some((s) => s.state === "attention") && !live.some((s) => s.state === "wait");
     return (
-      <section class="banner stack tight" aria-label="Updates">
+      <Letter icon="refresh" title="Updating the hub" action={stopped && <>
+        <button type="button" class="btn quiet small" onClick={() => (updating.value = null)}>Dismiss</button>
+        <Busy busy={busy} class="btn secondary small" onClick={() => void update()}>Try again</Busy>
+      </>}>
         <ol class="checks" aria-live="polite">
           {live.map((s) => (
             <li key={s.label}>
               <Mark state={s.state} />
-              <span class="stack tight" style="gap: 0.3rem; flex: 1; min-width: 0">
+              <span class="stack tight grow">
                 <span>{s.label}</span>
                 <Problem problem={s.problem} />
               </span>
             </li>
           ))}
         </ol>
-        {stopped && <div class="row">
-          <Busy busy={busy} class="btn secondary small" onClick={() => void update()}>Try again</Busy>
-          <button type="button" class="btn quiet small" onClick={() => (updating.value = null)}>Dismiss</button>
-        </div>}
-      </section>
+      </Letter>
     );
   }
   const parts = [
-    ...(older ? [`GitHub workflow ${hubVersion(h) === running ? "files" : `${hubVersion(h)} → ${running}`}${h.files.update === "optional" ? " (optional)" : ""}`] : []),
+    ...(older ? [`Hub workflow ${hubVersion(h) === running ? "files" : `${hubVersion(h)} → ${running}`}${h.files.update === "optional" ? " (optional)" : ""}`] : []),
     ...(repos.length ? [`Automatic releases in ${projects(repos.length)}`] : []),
   ];
   return (
-    <div class="row banner updates">
-      <span class={needed ? "" : "muted small"}>{needed && <strong>Updates ready </strong>}<span class="muted small">{parts.join(" · ")}</span></span>
-      <Busy busy={busy} holds={(v) => v.files} class={`btn ${needed ? "primary" : "quiet"} small`} onClick={() => void update()}>
+    <Letter icon="refresh" title={needed ? "The hub has an update" : "An optional hub update"} action={
+      <Busy busy={busy} holds={(v) => v.files} class={`btn ${needed ? "primary" : "secondary"} small`} onClick={() => void update()}>
         {repos.length + Number(hubToo(repos)) > 1 ? "Update all" : "Update"}
       </Busy>
+    }>
+      <p>{parts.join(" · ")}</p>
       <Problem problem={problem} />
-    </div>
+    </Letter>
   );
 }
 
-export function Banners() {
+// all: also what needs no decision, for the settings: a release that installs itself and an optional hub update.
+export function UpdateLetters({ all = false }: { all?: boolean }) {
   const t = tapster.value;
   const h = hubCached.value || hubError.value ? null : hub.value;
   const running = session.value?.version;
@@ -292,7 +278,8 @@ export function Banners() {
   }, [h, running]);
   if (restarting.value) return <Restarting r={restarting.value} />;
   if (t?.installed) return <InstalledBanner t={{ ...t, installed: t.installed }} />;
-  if (t?.latest) return <TapsterBanner key={`${h?.name}@${h?.files.pinned}@${t.latest}`} t={{ ...t, latest: t.latest }} h={h} />;
+  if (t?.latest && (all || !t.auto || t.failed)) return <TapsterBanner key={`${h?.name}@${h?.files.pinned}@${t.latest}`} t={{ ...t, latest: t.latest }} h={h} />;
   if (!t || !h) return null;
-  return h.files.workflow === "older" || outdated(h.name).length || updating.value?.hub === h.name ? <Updates key={h.name} h={h} /> : null;
+  const due = h.files.workflow === "older" && (all || h.files.update !== "optional");
+  return due || outdated(h.name).length || updating.value?.hub === h.name ? <Updates key={h.name} h={h} /> : null;
 }

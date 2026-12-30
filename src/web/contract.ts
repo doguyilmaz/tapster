@@ -1,9 +1,14 @@
+import type { ReleaseNote } from "../release";
+
+export type { ReleaseNote };
+
 export type Problem = { reason: string; fix: string };
 
 export type SessionView = { version: string; dev: boolean; service: boolean; platform: string; here: { hub: string | null; repo: string | null; path: string } };
 
+// auto: whether the service installs new releases by itself; absent where it cannot. failed: it tried latest and could not.
 // update: "here" when this setup can update itself (the service of an installed tapster), "command" when the user runs the command.
-export type TapsterView = { installed?: string; running: string; latest: string | null; update: "here" | "command"; command: string | null };
+export type TapsterView = { installed?: string; running: string; latest: string | null; update: "here" | "command"; command: string | null; auto?: boolean; failed?: boolean };
 
 export type AccountView = { state: "no-gh" } | { state: "signed-out" } | { state: "ok"; login: string; missing: string[] };
 
@@ -147,6 +152,7 @@ export type ProjectStatus = {
   repo: string;
   url: string;
   kind: string;
+  private?: boolean;
   defaultBranch: string;
   setup: { ok: boolean; problems: string[]; triggers: string[] };
   protection: { ok: boolean; dependabot?: boolean; off: boolean; problems: string[] };
@@ -161,6 +167,10 @@ export type ProjectStatus = {
     unverified?: boolean;
     multiple?: boolean;
     latest: { tag: string; url: string; byHub: boolean } | null;
+    // The newest published releases first. at: when GitHub published them.
+    history: { tag: string; url: string; at: string }[];
+    // What changed for users since the highest tag, when tapster could read those commits.
+    notes?: ReleaseNote[];
     // waiting: the other packages of the repository whose files the draft still lacks; the hub holds it for them.
     draft: { id?: number; tag: string; url: string; note: string | null; waiting?: string[] } | null;
     highest: string | null;
@@ -199,7 +209,10 @@ export type ConfigView = {
 export type EntryCheck = { identityChange?: string; before: string; problem: Problem | null; same: boolean };
 
 // Bump on any change to ProjectStatus: the page keeps the last list in localStorage and paints it before GitHub answers.
-export const STATUS_VIEW_VERSION = 7;
+export const STATUS_VIEW_VERSION = 8;
+
+// Data URIs by lowercase repository name; null when the repository holds no usable logo.
+export type LogosView = { logos: Record<string, string | null> };
 
 export type StatusView = { projects: ProjectStatus[] };
 

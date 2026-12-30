@@ -4,10 +4,11 @@ import { post } from "./api";
 import { type Stop, type StopId, capFirst, changedOnly, expiresSoon, extrasState, firstOpen, installStep, lineDiff, macNeeded, stops } from "../steps";
 import { AppKeyForm } from "./keys";
 import { CertificateForm, NotaryForm } from "./apple";
-import { targetOf } from "./projects";
-import { type SheetTarget, ProjectSheet } from "./sheet";
-import { appResult, back, go, hub, hubCached, hubError, hubLoading, hubName, loadHub, loadStatuses, mac, macChoice, openStop, pickStep, problemOf, say, setMac, statusCached, statusError, statuses } from "./state";
-import { SetupProjects } from "./directory";
+import { appResult, back, go, hub, hubCached, hubError, hubLoading, hubName, loadHub, loadStatuses, mac, macChoice, openProject, openStop, pickStep, problemOf, say, session, setMac, statusCached, statusError, statuses } from "./state";
+import { Health } from "./health";
+import { Panel } from "./panel";
+import { Jump, Logo } from "./look";
+import { list as projects, says } from "./release";
 import { Extras } from "./extras";
 import { confirm } from "./confirm";
 import { Badge, Busy, Cmd, Done, Head, Icon, ManifestForm, Note, Out, Problem, Spinner, useAction, useInstall } from "./ui";
@@ -524,7 +525,6 @@ function Files({ h }: { h: HubView }) {
 }
 
 function Projects({ h }: { h: HubView }) {
-  const [open, setOpen] = useState<SheetTarget | null>(null);
   useEffect(() => {
     void loadStatuses();
   }, [h.name]);
@@ -538,8 +538,20 @@ function Projects({ h }: { h: HubView }) {
           <Spinner /> Reading where your projects stand
         </p>
       )}
-      {list !== null && list.length > 0 && <div inert={!!statusError.value}><SetupProjects list={list} onOpen={(s, focus) => setOpen(targetOf(s, focus === "settings"))} /></div>}
-      {open && <ProjectSheet key={open.repo} target={open} hubName={h.name} onClose={() => setOpen(null)} />}
+      {!!projects.value?.length && (
+        <ul class="lines" inert={!!statusError.value}>
+          {projects.value.map((i) => (
+            <li class="line own" key={i.s.name}>
+              <Logo s={i.s} />
+              <div>
+                <button type="button" class="open" onClick={() => openProject(i.s.name)}>{i.s.name}</button>
+                <p class="muted">{says(i)}</p>
+              </div>
+              <Jump i={i} />
+            </li>
+          ))}
+        </ul>
+      )}
       {h.invalid.length > 0 && (
         <Note tone="warn" title="The hub leaves these entries out">
           <ul class="log">
@@ -561,22 +573,6 @@ function Projects({ h }: { h: HubView }) {
   );
 }
 
-function Ready({ h }: { h: HubView }) {
-  return (
-    <section class="hub-ready">
-      <img src="/courier.webp" alt="" width="128" height="128" />
-      <div class="stack tight">
-        <h2 class="title">Your hub is ready</h2>
-        <p class="muted">{h.name} checks drafts and publishes releases. Choose a project to see its next step.</p>
-        <div class="row">
-          <button type="button" class="btn primary" onClick={() => go("/projects")}>Open projects</button>
-          <button type="button" class="btn quiet" onClick={() => go("/health")}>Check hub health</button>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export function Back({ title }: { title: string }) {
   return (
     <p class="row" role="status">
@@ -585,6 +581,9 @@ export function Back({ title }: { title: string }) {
     </p>
   );
 }
+
+const PLACES = ["health", "panel", "extras"] as const;
+type Place = StopId | typeof PLACES[number];
 
 export function Setup() {
   const h = hub.value;
@@ -638,19 +637,21 @@ export function Setup() {
   if (hubCached.value || statusCached.value) kept.current = first;
   else if (kept.current === first) kept.current = null;
   const requested = openStop.value;
-  const open = requested === "extras" ? requested : list.find((s) => s.id === requested)?.id;
-  const current = open ?? kept.current ?? first;
+  const open = PLACES.find((p) => p === requested) ?? list.find((s) => s.id === requested)?.id;
   const done = list.filter((s) => s.state === "done" || s.state === "skipped").length;
   const next = list.find((s) => s.state === "now" || s.state === "attention");
-  const showReady = !next && !open && !kept.current && appResult.value?.kind !== "created";
-  const pick = (id: StopId | "extras") => {
+  const complete = !next && !kept.current && appResult.value?.kind !== "created";
+  const current = open ?? (complete ? "health" : kept.current ?? first);
+  const pick = (id: Place) => {
     pickStep(id);
     if (window.matchMedia("(max-width: 900px)").matches) {
       requestAnimationFrame(() => panelRef.current?.scrollIntoView({ block: "start" }));
     }
   };
   const gate = (what: string, el: preact.JSX.Element) => (h.protect.environment ? el : <ProtectFirst h={h} what={what} onGo={() => pick("protect")} />);
-  const panel: Record<StopId | "extras", preact.JSX.Element> = {
+  const panel: Record<Place, preact.JSX.Element> = {
+    health: <Health key={h.name} />,
+    panel: <Panel />,
     extras: <Extras key={h.name} h={h} />,
     protect: <Protect h={h} />,
     app: h.app.id || h.app.held || appResult.value?.kind === "unstored" ? <App key={h.name} h={h} /> : gate("Create the GitHub App", <App key={h.name} h={h} />),
@@ -660,27 +661,43 @@ export function Setup() {
     files: <Files h={h} />,
     project: <Projects h={h} />,
   };
+  const place = (id: "health" | "panel", icon: string, name: string, text: string, attention: boolean) => (
+    <li class={`place${attention ? " attention" : ""}${current === id ? " open" : ""}`}>
+      <button type="button" onClick={() => pick(id)} aria-current={current === id ? "step" : undefined}>
+        <span class="dot"><Icon name={icon} /></span>
+        <span>
+          <span class="stop-name">{name}</span>
+          <span class="stop-state">{text}</span>
+        </span>
+      </button>
+    </li>
+  );
+  const own = <>
+    {place("health", "pulse", "Hub health", h.issue ? "Needs attention" : "Checks and runs", Boolean(h.issue))}
+    {place("panel", "screen", "This panel", `Version ${session.value?.version ?? ""}`, false)}
+  </>;
   return (
     <div class="stack setup-page">
       <div class="spread">
         <div class="stack tight">
-          <h1 class="title">Hub setup</h1>
+          <h1 class="title">{complete ? "Settings" : "Hub setup"}</h1>
           <Out href={h.url} class="hub-address">{h.name}</Out>
         </div>
-        <div class="completion">
+        {!complete && <div class="completion">
           <span>{done} of {list.length} steps complete</span>
           {hubLoading.value && !hubCached.value && <Spinner label="Checking GitHub" />}
           <div class="progress" aria-hidden="true">
             {list.map((item) => <span key={item.id} class={item.state} />)}
           </div>
-        </div>
+        </div>}
       </div>
       {h.empty && <Note tone="info" title={`${h.name} has no commits yet`}>tapster gives it a first commit when it writes the hub files.</Note>}
       <div class="setup">
-        <ol class="route" aria-label="Setup steps" ref={routeRef}>
+        <ol class={`route${complete ? " complete" : ""}`} aria-label={complete ? "Settings" : "Setup steps"} ref={routeRef}>
+          {complete && own}
           {list.map((s, i) => (
-            <li key={s.id} class={`${s.state}${!showReady && s.id === current ? " open" : ""}`}>
-              <button type="button" onClick={() => pick(s.id)} aria-current={!showReady && s.id === current ? "step" : undefined} aria-label={`${s.name}: ${s.status.join(". ")}${s.state === "now" ? ". Next" : s.state === "attention" ? ". Needs you" : ""}`}>
+            <li key={s.id} class={`${s.state}${s.id === current ? " open" : ""}`}>
+              <button type="button" onClick={() => pick(s.id)} aria-current={s.id === current ? "step" : undefined} aria-label={`${s.name}: ${s.status.join(". ")}${s.state === "now" ? ". Next" : s.state === "attention" ? ". Needs you" : ""}`}>
                 <Dot stop={s} index={i} />
                 <span>
                   <span class="stop-name">{s.name}</span>
@@ -706,16 +723,17 @@ export function Setup() {
               </span>
             </button>
           </li>
+          {!complete && own}
         </ol>
         <div class="card pad stack" ref={panelRef} style="gap: 1.5rem">
-          {showReady ? <Ready h={h} /> : panel[current]}
+          {panel[current]}
           {(() => {
             const at = list.findIndex((s) => s.id === current);
             const here = list[at];
             const after = list.slice(at + 1).find((s) => s.state !== "done" && s.state !== "skipped");
             if (!here || (here.state !== "done" && here.state !== "skipped") || !after) return null;
             return (
-              <div class="row" style="border-top: 1px solid var(--line); padding-top: 1.25rem">
+              <div class="row after">
                 <button type="button" class="btn primary" onClick={() => pick(after.id)}>
                   Continue: {after.name}
                   <Icon name="arrow" />

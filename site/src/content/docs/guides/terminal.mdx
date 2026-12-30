@@ -236,7 +236,7 @@ tapster commits nothing. When it ends with
   tag. A project with [automatic releases](/guides/auto-tag/) starts its **tapster auto** workflow instead.
 
 Run `tapster add` again to see the proposed changes to the hub entry and open a pull request.
-You can also review the diff under **Projects → Configuration** in setup.
+You can also review the diff under the project's **Hub entry** in setup.
 
 For an existing app, tapster checks the SHA-256 digest of the newest macOS draft archive
 and reads the app's `Info.plist` without waiting for a failed signing run.
@@ -252,4 +252,4 @@ them. Delete them once the hub has published a release.
 ## Check the hub
 
 `tapster status` lists your projects with the version that comes next and what needs you. `tapster doctor` runs the
-same checks as **Health** in the browser and names the command that fixes each finding.
+same checks as **Hub health** in the browser and names the command that fixes each finding.

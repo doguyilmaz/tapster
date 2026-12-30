@@ -1,4 +1,4 @@
-import { type BumpKind, type CommitChange, type PathRules, MAX_RELEASE_COMMITS, autoDecision } from "../release";
+import { type BumpKind, type CommitChange, type PathRules, MAX_RELEASE_COMMITS, autoDecision, releaseChanges } from "../release";
 
 export class AutoReleaseError extends Error {}
 
@@ -60,5 +60,6 @@ export async function analyzeRelease(git: Git, sha: string, highest: string | nu
   const netFiles = paths.split("\0").filter(Boolean);
   const rules = await pathRules(git, sha);
   const decision = autoDecision(changes, highest, netFiles, { ...rules, bump });
-  return { decision, commits: changes.length, paths: netFiles.length };
+  const messages = releaseChanges(changes, netFiles, rules).relevant.map((c) => c.message);
+  return { decision, commits: changes.length, paths: netFiles.length, messages };
 }

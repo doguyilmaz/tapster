@@ -34,6 +34,8 @@ export type FakeRepo = {
   bases: Map<string, Map<string, string>>;
   commit: { message: string; date: string; parent?: { sha: string; message: string }; merge?: string; files?: string[] };
   history: { activity: { actor: string; after: string; type: string }[]; commits: { sha: string; files: Map<string, string>; message: string }[] } | null;
+  // Messages of the commits after the newest tag.
+  since?: string[];
   merges: string[];
   pages: string | null;
 };
@@ -380,6 +382,12 @@ export class FakeHub {
       this.trees.set(tree, this.filesAt(r, full, at));
       return json({ sha: at, tree: { sha: tree }, parents: (this.commits.get(at)?.parents ?? []).map((p) => ({ sha: p })) });
     }
+    if (rest === "/git/trees/HEAD") return json({ tree: [...(r.files ?? [])].map(([path, text]) => ({ path, type: "blob", sha: sha(text), size: Buffer.byteLength(text) })) });
+    const blob = /^\/git\/blobs\/([0-9a-f]+)$/.exec(rest);
+    if (blob) {
+      const text = [...(r.files ?? new Map<string, string>()).values()].find((t) => sha(t) === blob[1]);
+      return text === undefined ? json({}, 404) : json({ content: Buffer.from(text).toString("base64"), encoding: "base64" });
+    }
     if (rest === "/git/trees" && method === "POST") {
       const files = new Map(this.trees.get(String(body.base_tree)) ?? r.files ?? []);
       for (const t of body.tree as { path: string; content?: string; sha?: null }[]) {
@@ -444,6 +452,7 @@ export class FakeHub {
       const commits = r.history.commits.slice(i + 1, j + 1).map((c) => ({ sha: c.sha, commit: { message: c.message } }));
       return json({ status: "ahead", commits, files: [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f)).map((filename) => ({ filename })) });
     }
+    if (rest.startsWith("/compare/") && r.since) return json({ status: "ahead", ahead_by: r.since.length, total_commits: r.since.length, commits: r.since.map((message) => ({ commit: { message } })) });
     if (rest.startsWith("/compare/")) return json({ status: "identical", files: [] });
     const content = /^\/contents\/(.+)$/.exec(rest);
     if (content) {

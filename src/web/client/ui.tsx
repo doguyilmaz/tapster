@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX, RefObject } from "preact";
 import { useLayoutEffect, useEffect, useRef, useState } from "preact/hooks";
 import type { AppStart, HubView, ProjectStatus, Problem as ProblemView } from "../contract";
+import type { ProjectStep } from "../status";
 import { DIFF_MARK, capFirst, changedOnly, lineDiff } from "../steps";
 import { get } from "./api";
 import { freshHub, freshStatuses, hub, hubCached, problemOf, say, statusCached, statuses } from "./state";
@@ -88,6 +89,9 @@ const PATHS: Record<string, JSX.Element> = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5" /></>,
   moon: <path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z" />,
   circle: <circle cx="12" cy="12" r="9" />,
+  board: <path d="M4 6h16M4 12h16M4 18h16" />,
+  panes: <><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><path d="M9.5 5v14" /></>,
+  code: <path d="m8 7-5 5 5 5m8-10 5 5-5 5" />,
   git: (
     <>
       <circle cx="12" cy="12" r="3" />
@@ -110,6 +114,18 @@ export function Spinner({ label = "Working" }: { label?: string }) {
   return <Icon name="loader" spin label={label} />;
 }
 
+const MARK: Record<ProjectStep["state"], { icon: "check" | "alert" | "circle" | "loader"; cls: string; label: string }> = {
+  done: { icon: "check", cls: "ok", label: "Done" },
+  open: { icon: "circle", cls: "no", label: "To do" },
+  wait: { icon: "loader", cls: "no", label: "Waiting" },
+  attention: { icon: "alert", cls: "bad", label: "Needs you" },
+};
+
+export function Mark({ state }: { state: ProjectStep["state"] }) {
+  const m = MARK[state];
+  return <span class={m.cls}>{state === "wait" ? <Spinner label={m.label} /> : <Icon name={m.icon} label={m.label} />}</span>;
+}
+
 type Tone = "keys" | "ok" | "warn" | "error" | "info";
 const TONE_ICON: Record<Tone, IconName> = { keys: "lock", ok: "check", warn: "alert", error: "alert", info: "info" };
 
@@ -122,6 +138,20 @@ export function Note({ tone = "info", title, children }: { tone?: Tone; title?: 
         {children}
       </div>
     </div>
+  );
+}
+
+// One line of the box with what waits for the owner.
+export function Letter({ icon, title, children, action }: { icon: ComponentChildren; title: string; children?: ComponentChildren; action?: ComponentChildren }) {
+  return (
+    <li class="letter">
+      {typeof icon === "string" ? <span class="stamp"><Icon name={icon} /></span> : icon}
+      <div class="stack tight">
+        <strong>{title}</strong>
+        {children}
+      </div>
+      {action && <div class="row">{action}</div>}
+    </li>
   );
 }
 
@@ -303,7 +333,7 @@ export function Head({ title, lead, children }: { title: string; lead: string; c
   return (
     <div class="panel-head">
       <div class="spread">
-        <h2 class="title">{title}</h2>
+        <h2 class="heading">{title}</h2>
         {children}
       </div>
       <p class="lead">{lead}</p>

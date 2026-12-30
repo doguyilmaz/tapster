@@ -13,7 +13,7 @@ import { protectionProblems } from "../../rulesets";
 import { TAG, compareSemver, parseTag } from "../../semver";
 import type { State } from "../../state";
 import { type HubEntry, type TagRef, hubEntries, hubFacts, installLink, releaseSecrets, tagAt, tagCommit, tagRefs } from "../../cli/hubpr";
-import type { AutoRunView, CommitView, FollowView, ProjectStatus, StatusView } from "../contract";
+import type { AutoRunView, CommitView, FollowView, LogosView, ProjectStatus, ReleaseNote, StatusView } from "../contract";
 import { type Ctx, type Routes, type Session, readJson } from "../server";
 import { BUMPS, changesRelease, highestTag, nextTag, skipFix, skipMarker, suggestBump, tagProblem } from "../status";
 import { configOf, fileAt } from "./config";
@@ -21,7 +21,8 @@ import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
 import { AUTO_FILE, type AutoSource, autoMode, autoOutdated, copyBehind, currentSource, takesBump } from "../../cli/auto";
-import { type BumpKind, MAX_RELEASE_COMMITS } from "../../release";
+import { type BumpKind, MAX_RELEASE_COMMITS, releaseNotes } from "../../release";
+import { logos } from "../logos";
 
 const HOMEBREW_KEYS = ["notarize", "homebrew_casks", "brews", "scoops"];
 
@@ -149,6 +150,13 @@ type Release = GitHubRelease & { html_url: string };
 
 const newest = (list: Release[]) => list.filter((r) => TAG.test(r.tag_name)).sort((a, b) => compareSemver(parseTag(b.tag_name)!, parseTag(a.tag_name)!))[0] ?? null;
 
+const HISTORY = 12;
+const published = (list: Release[]) => list.filter((r) => !r.draft && r.published_at && TAG.test(r.tag_name))
+  .sort((a, b) => Date.parse(b.published_at!) - Date.parse(a.published_at!)).slice(0, HISTORY)
+  .map((r) => ({ tag: r.tag_name, url: r.html_url, at: r.published_at! }));
+
+const notesOf = (messages: string[]): ReleaseNote[] => releaseNotes(messages).slice(0, 30);
+
 type Commit = { sha: string; html_url: string; commit: { message: string; committer: { date: string } | null }; parents?: { sha: string }[]; files?: { filename: string }[] };
 
 const subjectOf = (c: Commit) => clean(c.commit.message.split("\n")[0] ?? "").slice(0, 120);
@@ -250,13 +258,13 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     const history = base ? await historyOf(sh, e.repo, tip.sha, highest, base) : null;
     if (history && "decision" in history) {
       const { kind, reason, blocked } = history.decision;
-      return { changes: history.commits ? { since: highest, commits: history.commits } : null, suggest: kind ? { kind, reason } : null, decision: reason, nothing: !kind && !blocked };
+      return { changes: history.commits ? { since: highest, commits: history.commits } : null, notes: notesOf(history.messages), suggest: kind ? { kind, reason } : null, decision: reason, nothing: !kind && !blocked };
     }
     const messages = await sinceTag(gh, e.repo, highest, tip.sha, (commits) => { changes = { since: highest, commits }; }).catch(() => null);
     if (messages?.length && (await read(RELEASE_CONFIG).catch(() => undefined)) !== null) {
-      return { changes, suggest: null, decision: history?.unavailable ?? "The highest tag could not be read." };
+      return { changes, notes: notesOf(messages), suggest: null, decision: history?.unavailable ?? "The highest tag could not be read." };
     }
-    return { changes, estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
+    return { changes, notes: notesOf(messages ?? []), estimate: true, suggest: messages?.length ? suggestBump(messages, highest) : null };
   }));
   const drafts = releases.filter((r) => r.draft && TAG.test(r.tag_name));
   const settings = (await sh.packages).find((p) => p.name === e.name);
@@ -291,7 +299,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
   const [build, head, atHead, comparison, config, problems, state, facts, ownerId, checks, packages, behind] = await Promise.all([buildP, headP, atHeadP, comparisonP, configP, problemsP, sh.state, sh.facts, sh.ownerId, sh.checks, sh.packages, behindP]);
   const pkg = packages.find((p) => p.name === e.name && p.repo.toLowerCase() === e.repo.toLowerCase());
   const waiting = draft && pkg ? waitingSiblings(pkg, packages, draft.tag_name.slice(1), draft.assets.map((a) => a.name)) : [];
-  const published = state.packages[e.name] ?? [];
+  const byHub = state.packages[e.name] ?? [];
   const others = pkg ? siblings(pkg, packages) : [];
   const shared = pkg && others.length ? { draftedBy: others.find((q) => q.kind === "go")?.name ?? null, stems: Object.values(pkg.assets).map((n) => n.split("{version}")[0]!) } : undefined;
   const setup = setupProblems({ kind: e.kind, branch, workflowName: e.workflow, goreleaser, workflow, shared });
@@ -300,6 +308,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
     repo: e.repo,
     url: project.html_url,
     kind: e.kind,
+    ...(project.private ? { private: true } : {}),
     ...(e.paused || others.some((p) => p.paused) ? { paused: true } : {}),
     defaultBranch: branch,
     setup: { ok: setup.length === 0, problems: setup, triggers: workflow ? releaseTriggers(workflow) : [] },
@@ -312,8 +321,10 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       ...(drafts.length > 1 ? { multiple: true } : {}),
       ...(failure ? { failure } : {}),
       ...(build ? { failedBuild: build } : {}),
-      latest: latest ? { tag: latest.tag_name, url: latest.html_url, byHub: published.some((p) => p.tag === latest.tag_name && p.status === "published") } : null,
+      latest: latest ? { tag: latest.tag_name, url: latest.html_url, byHub: byHub.some((p) => p.tag === latest.tag_name && p.status === "published") } : null,
       draft: draft ? { id: draft.id, tag: draft.tag_name, url: draft.html_url, note: noteIn(draft.body), ...(waiting.length ? { waiting } : {}) } : null,
+      history: published(releases),
+      ...(comparison.notes?.length ? { notes: comparison.notes } : {}),
       highest,
       next: nextTag(highest),
       autoTag: auto === "daily" || auto === "push" || (auto !== "off" && keys.some((k) => k.title === "tapster tags")),
@@ -327,7 +338,7 @@ async function projectStatus(sh: Shared, e: Listed, start: Start): Promise<Proje
       changes: comparison.changes,
       head,
     },
-    secrets: { names: secrets, published: published.some((p) => p.status === "published") },
+    secrets: { names: secrets, published: byHub.some((p) => p.status === "published") },
     unreadable: null,
     config,
   };
@@ -351,7 +362,7 @@ async function statusOrReason(sh: Shared, e: Listed, start: Start): Promise<Proj
       protection: { ok: false, off: false, problems: [] },
       entry: { state: e.state, pr: e.pr, proposal: null, blocked: null },
       app: { reaches: null, how: null, at: null, since: null, reason: null, run: null, running: false, installUrl: "" },
-      release: { latest: null, draft: null, highest: null, next: "v0.1.0", autoTag: false, atHead: null, suggest: null, head: null },
+      release: { latest: null, draft: null, history: [], highest: null, next: "v0.1.0", autoTag: false, atHead: null, suggest: null, head: null },
       secrets: { names: [], published: false },
       unreadable: `${err.reason}. ${err.fix}`,
     };
@@ -386,6 +397,13 @@ async function statuses(sh: Shared, list: Listed[], started = begun(sh.gh, list)
 async function status(c: Ctx): Promise<StatusView> {
   const { gh, login } = await me(c.s);
   return readStatus(c.s, gh, checkHub(c.url.searchParams.get("hub"), login), login, c.url.searchParams.get("repo"), c.url.searchParams.get("name"));
+}
+
+async function logoList(c: Ctx): Promise<LogosView> {
+  const { gh, login } = await me(c.s);
+  const hub = checkHub(c.url.searchParams.get("hub"), login);
+  const entries = await hubEntries(gh, hub);
+  return { logos: await logos(limited(gh, 8), [...new Set(entries.map((e) => e.repo))], c.s.deps.home) };
 }
 
 export async function readStatus(s: Session, direct: GitHub, hub: string, login: string, only: string | null = null, name: string | null = null): Promise<StatusView> {
@@ -554,7 +572,7 @@ async function retry(c: Ctx) {
       return "bundle_id" in pkg ? JSON.stringify([pkg.bundle_id, pkg.cask.binaries, pkg.code]) : JSON.stringify([pkg.app?.bundle_id, pkg.app?.binaries]);
     };
     const [old, current] = await Promise.all([identityAt(failure.head), identityAt("main")]);
-    if (!old || !current || old === current) throw new TapsterError("The signing configuration still needs review", "Correct the identity in Configuration and merge the update first.");
+    if (!old || !current || old === current) throw new TapsterError("The signing configuration still needs review", "Correct the identity under Hub entry and merge the update first.");
   }
   return startHubRun(c.s, gh, hub, entry.name);
 }
@@ -575,6 +593,7 @@ async function publish(c: Ctx): Promise<{ started: boolean; run: string | null; 
 export const statusRoutes: Routes = {
   ...reachRoutes,
   "GET /api/projects/status": status,
+  "GET /api/projects/logos": logoList,
   "POST /api/projects/release": release,
   "POST /api/projects/auto-release": autoRelease,
   "GET /api/projects/auto-run": autoRun,

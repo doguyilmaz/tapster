@@ -9,4 +9,8 @@ export const webScript = (): Promise<string> => (script ??= clientBundle());
 
 export const logoPng = async (): Promise<Uint8Array> => Bun.file(LOGO_PATH).bytes();
 
-export const geist = async (): Promise<Uint8Array> => Bun.file(join(import.meta.dir, "..", "..", "site", "public", "fonts", "geist.woff2")).bytes();
+const font = (name: string) => Bun.file(join(import.meta.dir, "..", "..", "site", "public", "fonts", `${name}.woff2`)).bytes();
+
+export const geist = async (): Promise<Uint8Array> => font("geist");
+
+export const gabarito = async (): Promise<Uint8Array> => font("gabarito");

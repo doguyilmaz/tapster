@@ -18,7 +18,7 @@ bunx @doguyilmaz/tapster add --allow-dependabot
 
 For a new package this requests the branch exception and records `protection: dependabot` in the proposed entry.
 For a repository already using strict protection, first review a hub change covering every package from the repository.
-Choose **Manage publishing and protection** in Projects or open a pull request from the terminal.
+Click the package in tapster setup and open **Publishing** or open a pull request from the terminal.
 
 ```sh
 tapster policy example --hub octo/homebrew-tap --allow-dependabot --apply

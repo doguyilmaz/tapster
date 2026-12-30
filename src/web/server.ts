@@ -10,9 +10,10 @@ import type { Where } from "../cli/upgrade";
 import { scrub } from "../mask";
 import { TAPSTER } from "../version";
 import { Checkouts } from "./checkouts";
-import { COURIER_URI, LOGO_URI } from "../ui/images";
-import { geist, logoPng, webScript } from "./assets";
+import { COURIER_URI, LOGO_URI, WALKER_URI } from "../ui/images";
+import { gabarito, geist, logoPng, webScript } from "./assets";
 import { hostAllowed, json, problem, respond } from "./http";
+import gabaritoLicense from "../../site/public/fonts/LICENSE-gabarito.txt" with { type: "text" };
 import fontLicense from "../../site/public/fonts/LICENSE-geist.txt" with { type: "text" };
 import css from "./client/app.css" with { type: "text" };
 
@@ -78,7 +79,7 @@ function forgetHeld(s: Session): void {
 const PAGES = new Set(["/", "/setup", "/projects", "/health"]);
 
 const image = (uri: string) => Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
-const IMAGES: Record<string, Buffer> = { "/logo.webp": image(LOGO_URI), "/courier.webp": image(COURIER_URI) };
+const IMAGES: Record<string, Buffer> = { "/logo.webp": image(LOGO_URI), "/courier.webp": image(COURIER_URI), "/walker.webp": image(WALKER_URI) };
 
 const html = (extra: string) => `<!doctype html>
 <html lang="en">
@@ -86,10 +87,12 @@ const html = (extra: string) => `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>tapster setup</title>
+<title>tapster</title>
 <link rel="icon" href="/logo.webp">
 <link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/gabarito.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="license" href="/geist-license.txt" title="Geist font license">
+<link rel="license" href="/gabarito-license.txt" title="Gabarito font license">
 ${extra}<link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
@@ -110,8 +113,8 @@ const MANIFEST = JSON.stringify({
   start_url: "/",
   scope: "/",
   display: "standalone",
-  background_color: "#f3f4f6",
-  theme_color: "#f3f4f6",
+  background_color: "#f3f6fb",
+  theme_color: "#f3f6fb",
   icons: [{ src: "/icon.png", sizes: "512x512", type: "image/png" }],
 });
 
@@ -220,6 +223,8 @@ export function handler(s: Session, routes: Routes, callback: (c: Ctx) => Promis
     if (req.method === "GET" && s.mode === "service" && path === "/app.webmanifest") return respond(MANIFEST, 200, "application/manifest+json");
     if (req.method === "GET" && s.mode === "service" && path === "/icon.png") return respond(await logoPng(), 200, "image/png");
     if (req.method === "GET" && path === "/geist.woff2") return respond(await geist(), 200, "font/woff2");
+    if (req.method === "GET" && path === "/gabarito.woff2") return respond(await gabarito(), 200, "font/woff2");
+    if (req.method === "GET" && path === "/gabarito-license.txt") return respond(gabaritoLicense, 200, "text/plain; charset=utf-8");
     if (req.method === "GET" && path === "/geist-license.txt") return respond(fontLicense, 200, "text/plain; charset=utf-8");
     if (req.method === "GET" && path === "/app.css") return respond(css, 200, "text/css; charset=utf-8");
     if (req.method === "GET" && path === "/app.js") return respond(await webScript(), 200, "text/javascript; charset=utf-8");
@@ -236,7 +241,8 @@ export function handler(s: Session, routes: Routes, callback: (c: Ctx) => Promis
     if (req.method === "GET" && path === "/api/hello") return hello(s, url);
     if (!signedIn(s, req)) return json({ error: { reason: "this page is not signed in to tapster setup", fix: fresh(s) } }, 401);
     // The page asks for the latest release by itself every six hours; that alone does not keep an idle session open.
-    if (path !== "/api/tapster") s.touched = Date.now();
+    // What an open page reads by itself is no sign of a person at it.
+    if (path !== "/api/tapster" && !req.headers.has("x-tapster-quiet")) s.touched = Date.now();
     if (req.method !== "GET") s.warm.clear();
     const route = routes[`${req.method} ${path}`];
     if (!route) return json({ error: { reason: "unknown request", fix: "Reload the page." } }, 404);

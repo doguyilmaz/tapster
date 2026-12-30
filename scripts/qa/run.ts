@@ -80,7 +80,7 @@ const reopen = async (lag: number, before = "") => {
   await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   return Math.round(await page.eval<number>("window.__painted"));
 };
-const LISTED = `window.__listed = 0; new MutationObserver(() => { if (!window.__listed && document.getElementById('in-hub')) window.__listed = performance.now(); }).observe(document, { subtree: true, childList: true });`;
+const LISTED = `window.__listed = 0; new MutationObserver(() => { if (!window.__listed && document.querySelector('.line .hop, .rail button')) window.__listed = performance.now(); }).observe(document, { subtree: true, childList: true });`;
 const relist = async (before = "") => {
   if (before) await page.eval(before);
   const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", { source: LISTED });
@@ -97,13 +97,26 @@ const flashed = async (name: string) => {
 const clickOut = (text: string) =>
   page.eval<string>(`(() => { const a = [...document.querySelectorAll('a')].find((e) => e.textContent.includes(${JSON.stringify(text)})); a.addEventListener('click', (e) => e.preventDefault(), { once: true }); a.click(); return a.getAttribute('href'); })()`);
 const openProject = async (name: string) => {
-  if (await page.eval("Boolean(document.querySelector('.workspace.add'))")) {
-    await page.clickText(`octo/${name}`, ".item button.link");
-    return;
-  }
-  if (await page.eval("Boolean(document.querySelector('.all-projects')?.getClientRects().length)")) await page.click(".all-projects");
-  await page.clickText(name, ".project-item button");
-  await page.click(".full-project");
+  await page.click('.brand');
+  await page.clickText("Project", ".views .seg button");
+  await page.clickText(name, ".rail button");
+  await page.waitFor(`document.querySelector('#project-title')?.textContent === ${JSON.stringify(name)}`, 20000);
+};
+const addProject = async (name: string) => {
+  await page.click('nav a[href="/projects?add"]');
+  await page.click(`[aria-label="Add octo/${name}"]`);
+};
+const unfold = async (step: string) => {
+  await page.waitFor(`document.querySelector('.fold[data-step=${step}]')`);
+  await page.eval(`document.querySelector('.fold[data-step=${step}]').open = true`);
+};
+const refresh = async () => {
+  await page.waitFor("!document.querySelector('.foot button:disabled')", 20000);
+  await page.clickText("Refresh", ".foot button");
+};
+const settings = async (step: string) => {
+  await page.click('nav a[href="/setup"]');
+  await page.clickText(step, ".route button");
 };
 const confirmWith = async (action: string, name = "") => {
   await page.waitFor("document.querySelector('.confirm')", 20000);
@@ -235,7 +248,7 @@ try {
   await shot("10e-your-projects");
   await audit("your-projects");
   await page.clickText("Projects", "nav a");
-  await page.waitFor("document.querySelector('#in-hub .project-item') && document.body.textContent.includes('Add project')", 20000);
+  await page.waitFor("document.querySelector('.line .hop')", 20000);
   await shot("11-projects");
   const coldList = await relist("localStorage.removeItem('tapster.status')");
   await page.waitFor("!document.querySelector('.checking:not(:empty)')", 60000);
@@ -248,7 +261,6 @@ try {
   await page.waitFor("!document.querySelector('.checking:not(:empty)')", 60000);
   fake.lag = 0;
   await openProject("aims");
-  await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await Bun.sleep(300);
   await shot("11b-aims");
   await audit("aims-sheet");
@@ -260,7 +272,7 @@ try {
   await page.waitFor("document.body.textContent.includes('reaches octo/aims; tapster checked with the App')", 30000);
   fake.appKeyWorks = false;
   fake.installation = { id: 9, repos: ["octo/ebb"] };
-  await page.clickText("Refresh", ".sheet button");
+  await refresh();
   await page.waitFor("document.body.textContent.includes('could not reach octo/aims') || document.body.textContent.includes('has not checked it yet')", 15000);
   fake.installation = { id: 9, repos: ["octo/ebb", "octo/aims"] };
   await page.clickText("Check again", ".sheet button");
@@ -268,12 +280,12 @@ try {
   await shot("11b2-aims-checking");
   await page.waitFor("document.body.textContent.includes('reached octo/aims')", 30000);
   fake.appKeyWorks = true;
-  await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release v0.2.2'))");
+  await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release 0.2.2'))");
   await shot("11c-aims-ready");
   await relist();
   await openProject("aims");
-  await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release v0.2.2'))", 5000);
-  await page.clickText("Release v0.2.2", ".sheet button");
+  await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Release 0.2.2'))", 5000);
+  await page.clickText("Release 0.2.2", ".sheet button");
   await page.waitFor(`[...document.querySelectorAll('.sheet button[aria-busy="true"]')].some((b) => b.textContent.includes('Checking GitHub first')) && document.querySelector('.checking:not(:empty)')`, 2000);
   await shot("11c2-release-while-checking", false);
   await audit("release-while-checking");
@@ -299,9 +311,7 @@ try {
   await page.waitFor("document.body.textContent.includes('gh secret delete')", 20000);
   await shot("11e-aims-published");
   await audit("aims-published");
-  await page.eval("document.querySelector('.sheet-back').click()");
-  await page.clickText("Add project", "main button");
-  await openProject("ebb");
+  await addProject("ebb");
   await page.waitFor("document.body.textContent.includes('Options')");
   await shot("12-sheet");
   await page.clickText("Add and merge in one go", ".sheet label");
@@ -311,7 +321,7 @@ try {
   await audit("review");
   await page.clickText("Add to octo/homebrew-tap");
   await page.waitFor("document.querySelector('#release-files')", 20000);
-  await page.waitFor("document.body.textContent.includes('Where ebb stands')", 20000);
+  await page.waitFor("document.querySelector('#project-title')?.textContent === 'ebb'", 20000);
   await Bun.sleep(400);
   await shot("13-added");
   await audit("added");
@@ -319,15 +329,13 @@ try {
   await confirmWith("Merge");
   await page.waitFor("!document.querySelector('#release-files')", 20000);
   await page.waitFor("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.includes('Merge the hub entry'))", 20000);
-  await page.eval("(() => { const s = document.querySelector('.sheet'); const h = [...s.querySelectorAll('strong')].find((e) => e.textContent === 'Hub entry'); s.scrollTop = h.getBoundingClientRect().top + s.scrollTop - 120; })()");
   await shot("13a-merge-entry");
   await audit("merge-entry");
   await page.clickText("Merge the hub entry", ".sheet button");
   await confirmWith("Merge");
-  await page.waitFor("document.body.textContent.includes(\"In octo/homebrew-tap's tapster.yml\")", 20000);
+  await page.waitFor("document.querySelector('.fold[data-step=entry]')?.textContent.includes('Merged')", 20000);
   await shot("13b-entry-merged");
-  await page.eval("document.querySelector('.sheet-back').click()");
-  await openProject("hafifpix");
+  await addProject("hafifpix");
   await page.waitFor("document.body.textContent.includes('Options')");
   await page.clickText("Add and merge in one go", ".sheet label");
   await page.clickText("Review the changes", ".sheet button");
@@ -339,9 +347,7 @@ try {
   await page.waitFor("document.body.textContent.includes('Install the App on hafifpix')", 30000);
   await shot("13d-one-go-done");
   await audit("one-go-done");
-  await page.eval("document.querySelector('.sheet-back').click()");
-  await page.clickText("Setup", "nav a");
-  await page.clickText("Optional extras", ".route button");
+  await settings("Optional extras");
   await page.clickText("Doorbell", ".jump button");
   cf.accounts.push({ id: "f".repeat(32), name: "Work" });
   await page.type("input[name=token]", cf.token);
@@ -403,12 +409,12 @@ try {
   await page.eval(toLinux);
   await shot("13i-linux-config", false);
   await audit("linux-config");
-  await page.clickText("Health", "nav a");
-  await page.waitFor("document.querySelector('.card.list')", 15000);
+  await page.clickText("Hub health", ".route button");
+  await page.waitFor("document.querySelector('.health-grid details')", 15000);
   await shot("14-health");
   await colors("health");
   await page.size(390, 844, true);
-  await page.clickText("Setup", "nav a");
+  await page.click('nav a[href="/setup"]');
   await page.waitFor("document.querySelector('.route')");
   await shot("15-phone-setup");
   await page.clickText("Optional extras", ".route button");
@@ -435,38 +441,32 @@ try {
   await audit("phone-dark-checking");
   await page.waitFor("!document.querySelector('.checking:not(:empty)')", 20000);
   fake.lag = 0;
-  await page.clickText("Projects", "nav a");
-  await page.waitFor("document.body.textContent.includes('App access needed')", 20000);
+  await page.click('nav a[href="/projects"]');
+  await page.waitFor("document.querySelector('.line .hop, .rail button')", 20000);
   await shot("16b-phone-projects-dark");
   await openProject("aims");
-  await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
   await shot("16c-phone-aims-dark");
   await audit("phone-aims-dark");
-  await page.eval("document.querySelector('.sheet-back').click()");
   await openProject("hafifpix");
-  await page.waitFor("document.body.textContent.includes('Where hafifpix stands')", 20000);
   await shot("16d-phone-pix-dark");
   await audit("phone-pix-dark");
-  await page.eval("document.querySelector('.sheet-back').click()");
   await page.size(1280, 860);
   await shot("17-projects-dark");
   await audit("projects-dark");
-  await page.clickText("Setup", "nav a");
-  await page.clickText("Optional extras", ".route button");
+  await settings("Optional extras");
   await page.clickText("Linux", ".jump button");
   await shot("17b-extras-dark");
   await audit("extras-dark");
   await colors("extras-dark");
   await page.eval(toLinux);
   await shot("17c-linux-dark", false);
-  await page.clickText("Projects", "nav a");
+  await page.click('nav a[href="/projects"]');
   await page.scheme(false);
   await Bun.sleep(400);
   await audit("projects-light");
   await openProject("ebb");
-  await page.waitFor("document.body.textContent.includes('Where ebb stands')", 20000);
+  await page.waitFor("document.querySelector('#project-title')?.textContent === 'ebb'", 20000);
   await audit("ebb-sheet-light");
-  await page.eval("document.querySelector('.sheet-back').click()");
   const machO = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]);
   const appArchive = writeTarGz(
     [
@@ -478,10 +478,9 @@ try {
   );
   fake.blobs.set(701, appArchive);
   aims.releases.unshift({ id: 23, tag_name: "v0.2.3", draft: true, prerelease: false, created_at: new Date().toISOString(), published_at: null, assets: [{ id: 701, name: "aims_0.2.3_darwin_arm64.tar.gz", size: appArchive.length, digest: `sha256:${sha256(appArchive)}` }], body: withNote("", "aims_0.2.3_darwin_arm64.tar.gz holds aims.app/Contents/MacOS/aims, a Mach-O file not listed in binaries"), html_url: "https://github.com/octo/aims/releases/tag/v0.2.3" });
-  const toConfig = "(() => { const s = document.querySelector('.sheet'); const h = document.querySelector('.sheet .config'); s.scrollTop = h.getBoundingClientRect().top + s.scrollTop - 90; })()";
+  const toConfig = "(() => { document.querySelector('.fold[data-step=entry]').open = true; document.querySelector('.sheet .config').scrollIntoView(); })()";
   await openProject("aims");
-  await page.waitFor("document.body.textContent.includes('Where aims stands')", 20000);
-  await page.clickText("Refresh", ".sheet button");
+  await refresh();
   await page.waitFor("document.body.textContent.includes('Review the proposed configuration')", 20000);
   await page.eval(toConfig);
   await shot("18-aims-update");
@@ -513,9 +512,8 @@ try {
   Object.assign(aims.releases[0]!, { draft: false, published_at: new Date().toISOString() });
   aims.commit = { ...aims.commit, message: "Merge pull request #7 from octo/docs\n\n[skip ci]", parent: { sha: "c".repeat(40), message: "Fix the parser" } };
   aims.head = "e".repeat(40);
-  await page.clickText("Refresh", ".sheet button");
+  await refresh();
   await page.waitFor("document.body.textContent.includes('Push a commit without it to main')", 20000);
-  await page.eval("(() => { const s = document.querySelector('.sheet'); const h = [...s.querySelectorAll('strong')].find((e) => e.textContent === 'Releases'); s.scrollTop = h.getBoundingClientRect().top + s.scrollTop - 90; })()");
   await shot("18g-skip-marker");
   await audit("skip-marker");
   // The service on port 8298: its token stays in its own origin's storage, which the page on another port never sees,
@@ -566,9 +564,9 @@ try {
   await page.waitFor("document.body.textContent.includes('Choose your hub') || document.body.textContent.includes('Open tapster setup from your terminal')", 20000);
   if (!(await page.eval<boolean>("document.body.textContent.includes('Choose your hub')"))) throw new Error("a link from another site signed the page out");
   await page.clickText("octo/homebrew-tap", ".choice");
-  await page.waitFor("document.body.textContent.includes('tapster 1.7.5 is available') && document.body.textContent.includes('GitHub workflow 1.7.3') && document.body.textContent.includes('Release code changes')", 20000);
-  await page.clickText("Health", "nav a");
-  await page.waitFor("location.pathname === '/health'");
+  await settings("This panel");
+  await page.waitFor("location.search === '?step=panel'");
+  await page.waitFor("document.body.textContent.includes('tapster 1.7.5 is available') && document.body.textContent.includes('GitHub workflow 1.7.3') && document.body.textContent.includes('The hub needs an update too')", 20000);
   await page.eval("scrollTo(0, 0)");
   await shot("19-update-banners", false);
   await audit("update-banners");
@@ -578,7 +576,7 @@ try {
   await page.size(390, 844, true);
   await shot("19b-update-banners-phone-dark", false);
   await audit("update-banners-phone-dark");
-  await page.clickText("Update this Mac only", ".banner button");
+  await page.clickText("Update this Mac only", ".letter button");
   await page.waitFor("document.querySelector('.confirm')");
   await shot("19c-confirm-update-phone-dark", false);
   await audit("confirm-update-phone-dark");
@@ -596,11 +594,11 @@ try {
   if (!(await page.eval<boolean>("document.querySelector('.confirm').textContent.includes('GitHub workflow stays unchanged')"))) throw new Error("local update did not explain its scope");
   await confirmWith("Cancel");
   const originalWorkflow = tap.files!.get(".github/workflows/tapster.yml");
-  await page.clickText("Update and review hub", ".banner button");
+  await page.clickText("Update and review hub", ".letter button");
   await page.waitFor("document.querySelector('.confirm')?.textContent.includes('octo/homebrew-tap')");
   await confirmWith("Update CLI and panel", "19f2-confirm-both");
-  await page.waitFor("document.body.textContent.includes('GitHub workflow 1.7.3 → 1.7.5')", 30000);
-  if ((await page.eval<string>("location.pathname")) !== "/health") throw new Error("the reload after the update lost the route");
+  await page.waitFor("document.body.textContent.includes('Hub workflow 1.7.3 → 1.7.5')", 30000);
+  if ((await page.eval<string>("location.pathname + location.search")) !== "/setup?step=panel") throw new Error("the reload after the update lost the route");
   await page.waitFor("document.querySelector('.confirm')?.textContent.includes('octo/homebrew-tap') && document.querySelector('.confirm').textContent.includes('.github/workflows/tapster-auto.yml')", 20000);
   await confirmWith("Cancel");
   if (tap.files!.get(".github/workflows/tapster.yml") !== originalWorkflow) throw new Error("the local upgrade changed GitHub without approval");
@@ -608,7 +606,7 @@ try {
   if (svcRan.join("\n") !== expected.join("\n")) throw new Error(`the update ran ${svcRan.join(", ")}`);
   await page.eval("scrollTo(0, 0)");
   await shot("19g-updated", false);
-  await page.clickText("Update", ".banner.updates button");
+  await page.clickText("Update", ".letter button");
   await page.waitFor("document.querySelector('.confirm .diff')");
   await page.eval("document.querySelectorAll('.confirm details').forEach((d) => (d.open = true))");
   await page.size(390, 844, true);
@@ -617,7 +615,7 @@ try {
   if (await page.eval<boolean>("[...document.querySelectorAll('.confirm, .confirm .diff')].some(el => el.scrollWidth > el.clientWidth + 1)")) throw new Error("workflow review overflows on a phone");
   await page.size(1280, 860);
   await confirmWith("Update", "19h-confirm-hub");
-  await page.waitFor("!document.body.textContent.includes('GitHub workflow 1.7.3')", 20000);
+  await page.waitFor("!document.body.textContent.includes('Hub workflow 1.7.3')", 20000);
   if (!tap.files!.get(".github/workflows/tapster.yml")!.includes(`doguyilmaz/tapster@${"1".repeat(40)} # v1.7.5`)) throw new Error("the hub update did not move the pin");
   await shot("19i-hub-updated", false);
   await askService(svc.sock, "stop");

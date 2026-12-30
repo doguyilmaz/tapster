@@ -58,7 +58,7 @@ entry includes `sparkle` before proceeding.
 - `architecture` defaults to `arm64`. Use `universal` for both architectures. Pin `bun` to a full version if needed.
 - Check the ad hoc signed app and each bundled helper against the intended IDs before the first tag.
   Compare `declaredApp.bundleId` with `release_status` → `appSigning.bundleId`. Review helper paths and identifiers
-  under Configuration. Changing a shipped ID can affect updates and preferences.
+  under Hub entry. Changing a shipped ID can affect updates and preferences.
 - Review the generated workflow and manifest together before committing. A private project's DMG is available
   to users with repository access through its GitHub release.
 
@@ -126,7 +126,7 @@ Review the generated changes and merge the hub entry before activation.
   `ignorePaths`. A filtered push needs a manual run to process a Release trailer immediately. Keep CI filters separate.
 - The hub picks up drafts on its schedule. The optional doorbell starts it right away.
 - A project's settings in the hub (its entry in `tapster.yml`) change from tapster setup: open the project under
-  Projects and use Configuration. tapster proposes what the entry lacks and merges an edit only when it changes that
+  Projects and use Hub entry. tapster proposes what the entry lacks and merges an edit only when it changes that
   entry alone.
 - An app of another Apple team (such as a client's) signs with its own certificate: its entry gets
   `certificate: <label>`, then the user stores that `.p12` in tapster setup (Optional extras, Certificates for single

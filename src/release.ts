@@ -10,11 +10,33 @@ export type AutoOptions = PathRules & { bump?: BumpKind | "auto" };
 const rank = { patch: 0, minor: 1, major: 2 };
 const count = (n: number) => `${n} ${n === 1 ? "commit" : "commits"}`;
 
+// A merge commit is known by the title of its pull request, which GitHub writes in the second paragraph.
+export function subjectOf(message: string): string {
+  const paragraphs = message.trim().split(/\r?\n[ \t]*\r?\n/);
+  const subject = paragraphs[0]!.split(/\r?\n/)[0]!.trim();
+  return /^Merge pull request #\d+\b/.test(subject) ? paragraphs[1]?.split(/\r?\n/)[0]?.trim() || subject : subject;
+}
+
+export type ReleaseNote = { kind: "Breaking" | "New" | "Fix" | "Change"; text: string };
+const QUIET = /^(?:docs?|test|tests|ci|chore|build|style|refactor)(?:\([^()]+\))?:/i;
+
+// What the commits mean to someone who uses the project, most important first.
+export function releaseNotes(messages: string[]): ReleaseNote[] {
+  const order: ReleaseNote["kind"][] = ["Breaking", "New", "Fix", "Change"];
+  const notes = messages.flatMap((message): ReleaseNote[] => {
+    const signal = releaseSignal(message);
+    const subject = subjectOf(message).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+    if (!signal.breaking && (QUIET.test(subject) || /^Merge (?:branch|remote-tracking|pull request)\b/.test(subject))) return [];
+    const text = subject.replace(/^[a-z]+(?:\([^()]+\))?!?:[ \t]+/i, "").replace(/(?:\s*\(#\d+\))+$/, "").trim().slice(0, 160);
+    return text ? [{ kind: signal.breaking ? "Breaking" : signal.feature ? "New" : signal.fix ? "Fix" : "Change", text: text[0]!.toUpperCase() + text.slice(1) }] : [];
+  });
+  return notes.filter((n, i) => notes.findIndex((m) => m.text === n.text) === i).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
 // Only the last paragraph can supply a Release trailer. Quoted instructions in a body are not an override.
 export function releaseSignal(message: string): { breaking: boolean; feature: boolean; fix: boolean; explicit: BumpKind | null; invalid: boolean } {
   const paragraphs = message.trim().split(/\r?\n[ \t]*\r?\n/);
-  let subject = paragraphs[0]!.split(/\r?\n/)[0]!.trim();
-  if (/^Merge pull request #\d+\b/.test(subject)) subject = paragraphs[1]?.split(/\r?\n/)[0]?.trim() ?? subject;
+  const subject = subjectOf(message);
   const conventional = /^([a-z]+)(?:\([^\r\n()]+\))?(!)?:[ \t]+\S/i.exec(subject);
   const last = paragraphs.length > 1 ? paragraphs.at(-1)! : "";
   const trailers = last.split(/\r?\n/).every((line) => /^(?:[a-z][a-z0-9-]*|BREAKING CHANGE):/i.test(line) || /^[ \t]+\S/.test(line)) ? last : "";
@@ -53,6 +75,18 @@ function matchesPath(file: string, paths?: string[]): boolean {
   return paths?.some((path) => path.endsWith("/") ? file.startsWith(path) : file === path) ?? false;
 }
 
+// The files that still differ and need a release, with the commits that touched them or ask for one.
+export function releaseChanges(changes: CommitChange[], netFiles: string[], rules: PathRules): { remaining: Set<string>; relevant: CommitChange[] } {
+  const included = (file: string) => releaseFile(file) && !matchesPath(file, rules.ignorePaths);
+  const remaining = new Set(netFiles.filter(included));
+  const relevant = changes.filter((c) => {
+    if (c.files.some((file) => remaining.has(file))) return true;
+    const signal = releaseSignal(c.message);
+    return signal.explicit || signal.invalid || (signal.breaking && c.files.some(included));
+  });
+  return { remaining, relevant };
+}
+
 export type AutoDecision = { tag: string | null; kind: BumpKind | null; reason: string; blocked: boolean };
 
 export function autoDecision(changes: CommitChange[], highest: string | null, netFiles: string[], options: AutoOptions = {}): AutoDecision {
@@ -62,13 +96,7 @@ export function autoDecision(changes: CommitChange[], highest: string | null, ne
   if (highest && (!version || version.pre !== null || ![version.major, version.minor, version.patch].every(Number.isSafeInteger))) {
     return stop("The highest tag is a prerelease or an unsupported version. Make a stable release manually first.", true);
   }
-  const included = (file: string) => releaseFile(file) && !matchesPath(file, options.ignorePaths);
-  const remaining = new Set(netFiles.filter(included));
-  const relevant = changes.filter((c) => {
-    if (c.files.some((file) => remaining.has(file))) return true;
-    const signal = releaseSignal(c.message);
-    return signal.explicit || signal.invalid || (signal.breaking && c.files.some(included));
-  });
+  const { remaining, relevant } = releaseChanges(changes, netFiles, options);
   const signals = relevant.map((c) => releaseSignal(c.message));
   if (signals.some((s) => s.invalid)) return stop("Invalid Release trailer. Use Release: patch, Release: minor or Release: major.", true);
   if (!remaining.size && !signals.some((s) => s.explicit)) return stop("No changes remain outside documentation, automation and ignored paths.");

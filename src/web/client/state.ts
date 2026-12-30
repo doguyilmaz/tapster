@@ -1,12 +1,15 @@
 import { signal } from "@preact/signals";
-import { type AccountView, type BellCloud, type HubChoice, type HubView, type Problem, type ProjectStatus, type RepositoriesView, type SessionView, type StatusView, HUB_VIEW_VERSION, STATUS_VIEW_VERSION } from "../contract";
+import { type AccountView, type BellCloud, type HubChoice, type HubView, type LogosView, type Problem, type ProjectStatus, type RepositoriesView, type SessionView, type StatusView, HUB_VIEW_VERSION, STATUS_VIEW_VERSION } from "../contract";
 import type { Answer, Landing, MacChoice } from "../steps";
 import { withRows } from "../status";
-import { ApiError, get, post } from "./api";
+import type { ProjectFocus } from "../summary";
+import { ApiError, get, quietly } from "./api";
 
 const HUB_KEY = "tapster.hub";
 const VIEW_KEY = "tapster.view";
 const STATUS_KEY = "tapster.status";
+const PANEL_KEY = "tapster.panel";
+const LOGOS_KEY = "tapster.logos";
 
 const saved = (key: string) => {
   try {
@@ -27,14 +30,41 @@ export const remember = (key: string, value: string | null) => {
 
 export const recall = saved;
 
+export const themes = ["system", "light", "dark"] as const;
+export type Theme = typeof themes[number];
+export const theme = signal<Theme>(themes.find((t) => t === recall("tapster.theme")) ?? "system");
+export function applyTheme(t: Theme): void {
+  theme.value = t;
+  document.documentElement.dataset.theme = t;
+}
+
+// Health was a page of its own, so old links to it open that part of the settings.
+if (location.pathname === "/health") history.replaceState(null, "", "/setup?step=health");
 export const path = signal(location.pathname);
 const stepFromUrl = () => location.pathname === "/setup" ? new URLSearchParams(location.search).get("step") : null;
 export const openStop = signal(stepFromUrl());
 const extraFromUrl = () => stepFromUrl() === "extras" ? new URLSearchParams(location.search).get("tool") : null;
 export const openExtra = signal(extraFromUrl());
-const packageFromUrl = () => location.pathname === "/projects" ? new URLSearchParams(location.search).get("package") : null;
-export const selectedPackage = signal(packageFromUrl());
-export const addingProject = signal(location.pathname === "/projects" && new URLSearchParams(location.search).has("add"));
+const query = (name: string) => location.pathname === "/projects" ? new URLSearchParams(location.search).get(name) : null;
+export const selectedPackage = signal(query("package"));
+
+export const VIEWS = ["board", "project", "timeline"] as const;
+export type View = typeof VIEWS[number];
+const viewFrom = (value: string | null) => VIEWS.find((v) => v === value);
+const viewFromUrl = (): View => query("package") ? "project" : viewFrom(query("view")) ?? viewFrom(saved(PANEL_KEY)) ?? "board";
+export const view = signal<View>(viewFromUrl());
+
+// repo: the repository being added, null for the list to choose from. name: one more package of a repository in the hub.
+type Adding = { repo: string | null; name?: string };
+const addingFromUrl = (): Adding | null => {
+  const repo = query("add");
+  return repo === null ? null : { repo: repo || null, name: query("name") ?? undefined };
+};
+export const adding = signal<Adding | null>(addingFromUrl());
+
+// Where the project page opens: one of its parts or its release settings.
+export type Focus = ProjectFocus | "settings";
+export const focus = signal<Focus | null>(null);
 export const session = signal<SessionView | null>(null);
 export const account = signal<AccountView | null>(null);
 export const accountError = signal<Problem | null>(null);
@@ -60,6 +90,9 @@ export const freshHub = (): Promise<HubView | null> => (hubCached.value ? new Pr
 export const dropView = () => {
   remember(VIEW_KEY, null);
   remember(STATUS_KEY, null);
+  remember(LOGOS_KEY, null);
+  logos.value = {};
+  logosAsked = null;
 };
 
 // The saved view leaves out what only this setup's memory holds: an App key or a Cloudflare token waiting to be used.
@@ -85,10 +118,11 @@ export function restoreHub(): void {
 
 function readRoute(): void {
   path.value = location.pathname;
-  addingProject.value = location.pathname === "/projects" && new URLSearchParams(location.search).has("add");
+  adding.value = addingFromUrl();
+  view.value = viewFromUrl();
   openStop.value = stepFromUrl();
   openExtra.value = extraFromUrl();
-  selectedPackage.value = packageFromUrl();
+  selectedPackage.value = query("package");
 }
 
 export function go(to: string, replace = false): void {
@@ -96,6 +130,27 @@ export function go(to: string, replace = false): void {
   else history.pushState(null, "", to);
   readRoute();
   window.scrollTo({ top: 0 });
+}
+
+// Moves between the views without moving the page, unless the reader is below the place where the new view starts.
+function turn(to: string): void {
+  history.pushState(null, "", to);
+  readRoute();
+  const top = document.getElementById("view")?.getBoundingClientRect().top ?? 0;
+  const header = document.querySelector("header")?.getBoundingClientRect().height ?? 0;
+  if (top < header) window.scrollBy({ top: top - header - 12 });
+}
+
+export function showView(next: View): void {
+  if (next === view.value) return;
+  remember(PANEL_KEY, next);
+  focus.value = null;
+  turn(`/projects?view=${next}`);
+}
+
+export function openProject(name: string, at: Focus | null = null): void {
+  focus.value = at;
+  if (view.value !== "project" || selectedPackage.value !== name || adding.value) turn(`/projects?package=${encodeURIComponent(name)}`);
 }
 
 export function pickStep(step: string, tool?: string): void {
@@ -210,7 +265,7 @@ export function loadStatuses(force = false, quiet = false): Promise<void> {
   const since = rowReads;
   request.done = (async () => {
     try {
-      const view = await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}`);
+      const view = await (quiet ? quietly : get)<StatusView>(`/api/projects/status?hub=${encodeURIComponent(name)}`);
       if (loading !== request) return;
       let list = view.projects;
       // A project read again after this list was asked for is newer than its row here.
@@ -235,11 +290,11 @@ export function loadStatuses(force = false, quiet = false): Promise<void> {
 }
 
 // Reads every package of the repository and answers the one named or else the first; each replaces its own row.
-export async function statusOf(repo: string, name?: string): Promise<ProjectStatus | null> {
+export async function statusOf(repo: string, name?: string, quiet = false): Promise<ProjectStatus | null> {
   const hub = hubName.value;
   if (!hub) return null;
   const at = ++rowReads;
-  const list = (await get<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
+  const list = (await (quiet ? quietly : get)<StatusView>(`/api/projects/status?hub=${encodeURIComponent(hub)}&repo=${encodeURIComponent(repo)}`)).projects;
   if (hubName.value !== hub) return null;
   const s = name ? list.find((x) => x.name === name && x.entry.state !== "missing") ?? null : list[0] ?? null;
   const now = statuses.value;
@@ -249,8 +304,88 @@ export async function statusOf(repo: string, name?: string): Promise<ProjectStat
     statuses.value = { hub, list: withRows(now.list, repo, listed) };
     if (!statusCached.value) saveStatuses(hub, statuses.value.list);
   }
-  if (name && !s) throw new ApiError({ reason: "This package is no longer listed", fix: "Close the project and refresh the list." }, 0);
+  if (name && !s) throw new ApiError({ reason: "This package is no longer listed", fix: "Refresh the list." }, 0);
   return s;
+}
+
+const savedLogos = (): Record<string, string | null> => {
+  try {
+    const kept = JSON.parse(saved(LOGOS_KEY) ?? "{}") as unknown;
+    return kept && typeof kept === "object" ? (kept as Record<string, string | null>) : {};
+  } catch {
+    return {};
+  }
+};
+
+// Small copies of the projects' logos by lowercase repository name; null for a project without one.
+export const logos = signal<Record<string, string | null>>(savedLogos());
+
+const EDGE = 112;
+
+// A logo as a small square image without its empty margin, so every project looks the same size in a list. A mark on a
+// transparent ground gets a tile it stands out from.
+async function smallLogo(uri: string): Promise<string | null> {
+  const img = new Image();
+  img.src = uri;
+  try {
+    await img.decode();
+  } catch {
+    return null;
+  }
+  const ratio = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+  const [w, h] = ratio > 1 ? [EDGE, EDGE / ratio] : [EDGE * ratio, EDGE];
+  const draw = (x: number, y: number, scale: number, ground?: string) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = EDGE;
+    const g = canvas.getContext("2d", { willReadFrequently: true })!;
+    g.imageSmoothingQuality = "high";
+    if (ground) {
+      g.fillStyle = ground;
+      g.fillRect(0, 0, EDGE, EDGE);
+    }
+    g.drawImage(img, ((EDGE - w) / 2 - x) * scale, ((EDGE - h) / 2 - y) * scale, w * scale, h * scale);
+    return { canvas, g };
+  };
+  const { g } = draw(0, 0, 1);
+  const pixels = g.getImageData(0, 0, EDGE, EDGE).data;
+  let [left, top, right, bottom] = [EDGE, EDGE, -1, -1];
+  let filled = 0;
+  let light = 0;
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i]! < 24) continue;
+    filled++;
+    light += (pixels[i - 3]! * 3 + pixels[i - 2]! * 6 + pixels[i - 1]!) / 10;
+    const at = (i - 3) / 4;
+    const [x, y] = [at % EDGE, Math.floor(at / EDGE)];
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  if (right < 0) return null;
+  const box = Math.max(right - left, bottom - top) + 1;
+  const mark = filled < box * box * 0.78;
+  const side = mark ? box * 1.3 : box;
+  const ground = mark ? (light / filled > 190 ? "#26356b" : "#ffffff") : undefined;
+  return draw((left + right + 1 - side) / 2, (top + bottom + 1 - side) / 2, EDGE / side, ground).canvas.toDataURL("image/webp", 0.9);
+}
+
+let logosAsked: string | null = null;
+
+// Once per visit and hub: the server keeps them for a day and asks GitHub only after that.
+export async function loadLogos(): Promise<void> {
+  const name = hubName.value;
+  if (!name || logosAsked === name) return;
+  logosAsked = name;
+  try {
+    const found = (await quietly<LogosView>(`/api/projects/logos?hub=${encodeURIComponent(name)}`)).logos;
+    const small = await Promise.all(Object.entries(found).map(async ([repo, uri]) => [repo, uri && await smallLogo(uri)] as const));
+    if (hubName.value !== name) return;
+    logos.value = Object.fromEntries(small);
+    remember(LOGOS_KEY, JSON.stringify(logos.value));
+  } catch {
+    logosAsked = null;
+  }
 }
 
 export const owned = signal<{ hub: string; view: RepositoriesView; at: number } | null>(null);

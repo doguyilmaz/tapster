@@ -3,15 +3,15 @@ import { render } from "preact";
 import type { Problem as ProblemView, SessionView } from "../contract";
 import { ApiError, claim, get, post, whenSignedOut } from "./api";
 import { AccountGate, Stopped, Waiting, NoSession } from "./gates";
-import { Health } from "./health";
 import { HubChooser } from "./hubs";
 import { Projects } from "./projects";
+import { clock } from "./release";
 import { Back, Setup } from "./setup";
 import { landing } from "../steps";
-import { account, accountError, appResult, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubName, loadAccount, loadHub, path, problemOf, recall, remember, restoreHub, say, session, statusCached, toast } from "./state";
+import { account, accountError, adding, appResult, applyTheme, back, chooseHub, doorbellResult, dropView, go, hub, hubCached, hubError, hubLoading, hubName, lastChecked, loadAccount, loadHub, loadStatuses, path, problemOf, restoreHub, say, session, statusCached, theme, toast } from "./state";
 import { Icon, Note, Problem, Spinner } from "./ui";
 import { Confirm } from "./confirm";
-import { Banners, watchTapster } from "./update";
+import { tapster, watchTapster } from "./update";
 
 type Boot = { kind: "claiming" } | { kind: "ready" } | { kind: "no-session" } | { kind: "failed"; problem: ProblemView } | { kind: "stopped" };
 const boot = signal<Boot>({ kind: "claiming" });
@@ -75,79 +75,84 @@ async function quit(): Promise<void> {
   boot.value = { kind: "stopped" };
 }
 
-const themes = ["system", "light", "dark"] as const;
-type Theme = typeof themes[number];
-const theme = signal<Theme>(themes.find((t) => t === recall("tapster.theme")) ?? "system");
-const applyTheme = (t: Theme) => {
-  theme.value = t;
-  document.documentElement.dataset.theme = t;
-};
 applyTheme(theme.value);
 
-function Link({ to, icon, children }: { to: string; icon: "package" | "sliders" | "pulse"; children: string }) {
-  const current = !choosing.value && (path.value === to || (to === "/setup" && path.value === "/"));
+function Link({ to, icon, current, children }: { to: string; icon: string; current: boolean; children: string }) {
   return (
-    <a href={to} aria-current={current ? "page" : undefined} onClick={(e) => {
+    <a href={to} aria-label={children} aria-current={current ? "page" : undefined} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
       choosing.value = false;
-      if (path.value !== to || location.search) go(to);
+      if (location.pathname + location.search !== to) go(to);
     }}>
       <Icon name={icon} />
-      {children}
+      <span>{children}</span>
     </a>
   );
 }
 
 function Header() {
-  const acc = account.value;
   const name = hubName.value;
-  const version = session.value?.version;
+  const at = choosing.value ? null : path.value === "/setup" || path.value === "/" ? "settings" : adding.value ? "add" : "projects";
   return (
     <header class="top">
       <a href="#main" class="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       <div class="bar">
-        <div class="brand">
-          <img src="/logo.webp" alt="" width="36" height="36" />
-          <span>
-            tapster
-            {version && <small>v{version}</small>}
-          </span>
-        </div>
+        <a class="brand" href="/projects" aria-label="tapster, all projects" onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          if (!name) return;
+          choosing.value = false;
+          go("/projects");
+        }}>
+          <img src="/logo.webp" alt="" width="32" height="32" />
+          <b>tapster</b>
+        </a>
         {name && <>
           <button type="button" class="picker" onClick={() => (choosing.value = !choosing.value)} aria-label={`Hub: ${name}. Choose another hub`} aria-expanded={choosing.value} title={name}>
-            <span><small>{name.split("/")[0]} / </small>{name.split("/")[1]}</span>
+            <span>{name.split("/")[1]}</span>
             <Icon name="down" />
           </button>
           <nav class="nav" aria-label="Sections">
-            <Link to="/projects" icon="package">Projects</Link>
-            <Link to="/health" icon="pulse">Health</Link>
-            <Link to="/setup" icon="sliders">Setup</Link>
+            {at !== "projects" && <Link to="/projects" icon="board" current={false}>Projects</Link>}
+            <Link to="/projects?add" icon="plus" current={at === "add"}>Add project</Link>
+            <Link to="/setup" icon="sliders" current={at === "settings"}>Settings</Link>
           </nav>
         </>}
         <span class="checking" role="status" aria-live="polite">
           {(hubCached.value || statusCached.value) && <><Spinner label="" />Checking GitHub…</>}
         </span>
-        <div class="end">
-          {acc?.state === "ok" && <span class="who" title={acc.login}>@{acc.login}</span>}
-          <label class="appearance" title={`Appearance (${theme.value})`}>
-            <Icon name={theme.value === "system" ? "screen" : theme.value === "light" ? "sun" : "moon"} />
-            <select aria-label="Appearance" value={theme.value} onChange={(e) => {
-              const value = e.currentTarget.value as Theme;
-              remember("tapster.theme", value);
-              applyTheme(value);
-            }}>
-              {themes.map((t) => <option key={t} value={t}>{t[0]!.toUpperCase() + t.slice(1)}</option>)}
-            </select>
-          </label>
-          {session.value?.service === false && (
-            <button type="button" class="quit" onClick={quit} title="Stop tapster setup" aria-label="Stop tapster setup">
-              <Icon name="power" />
-            </button>
-          )}
-        </div>
+        {session.value?.service === false && (
+          <button type="button" class="quit" onClick={quit} title="Stop tapster setup" aria-label="Stop tapster setup">
+            <Icon name="power" />
+          </button>
+        )}
       </div>
     </header>
+  );
+}
+
+const refreshing = signal(false);
+async function refresh(): Promise<void> {
+  refreshing.value = true;
+  await Promise.all([loadHub(), loadStatuses(true)]);
+  refreshing.value = false;
+}
+
+function Footer() {
+  const h = hub.value;
+  const t = tapster.value;
+  const busy = refreshing.value || hubLoading.value || statusCached.value;
+  if (!h) return null;
+  return (
+    <footer class="foot">
+      <a href="/setup?step=health" onClick={(e) => { e.preventDefault(); go("/setup?step=health"); }}>
+        <Icon name={h.issue ? "alert" : "check"} />{h.issue ? "The hub needs attention" : "Hub works"}
+      </a>
+      <span role="status">{busy ? "Checking GitHub" : lastChecked.value ? `Checked at ${clock(new Date(lastChecked.value))}` : ""}</span>
+      <button type="button" onClick={() => void refresh()} disabled={busy}><Icon name="refresh" spin={busy} />Refresh</button>
+      <span class="version">tapster {session.value?.version}{t?.latest && t.auto && !t.failed ? `, ${t.latest} installs by itself` : ""}</span>
+    </footer>
   );
 }
 
@@ -166,23 +171,19 @@ function Toast() {
 function Page() {
   if (!hubName.value || choosing.value) {
     return (
-      <HubChooser
+      <div class="body"><HubChooser
         onChosen={(name) => {
           choosing.value = false;
           chooseHub(name);
           go("/setup", true);
         }}
         onCancel={hubName.value ? () => (choosing.value = false) : null}
-      />
+      /></div>
     );
   }
-  if (path.value === "/projects" || path.value === "/health") {
-    if (hubError.value) return <div class="stack"><Problem problem={hubError.value} /><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div>;
-    if (path.value === "/health" && !hub.value) return <p class="row" role="status"><Spinner /> Reading the hub from GitHub</p>;
-  }
-  if (path.value === "/projects") return <Projects key={hubName.value} />;
-  if (path.value === "/health") return <Health key={hubName.value} />;
-  return <Setup />;
+  if (path.value !== "/projects") return <div class="body"><Setup /></div>;
+  if (hubError.value) return <div class="body stack"><Problem problem={hubError.value} /><div class="row"><button class="btn secondary" onClick={() => void loadHub()}>Try again</button></div></div>;
+  return <Projects key={hubName.value} />;
 }
 
 function App() {
@@ -197,7 +198,7 @@ function App() {
       <>
         <Header />
         <main id="main" tabIndex={-1}>
-          <Back title={back.value.title} />
+          <div class="body"><Back title={back.value.title} /></div>
         </main>
       </>
     );
@@ -208,9 +209,9 @@ function App() {
     <>
       <Header />
       <main id="main" tabIndex={-1}>
-        <Banners />
         <Page />
       </main>
+      {hubName.value && !choosing.value && path.value === "/projects" && <Footer />}
       <Toast />
       <Confirm />
     </>

@@ -108,9 +108,10 @@ export async function claim(code: string): Promise<void> {
   keep(held, body.service === true);
 }
 
-async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, quiet = false): Promise<T> {
   await trust();
   const headers: Record<string, string> = { authorization: `Bearer ${held?.token ?? ""}` };
+  if (quiet) headers["x-tapster-quiet"] = "1";
   let payload: BodyInit | undefined;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) {
@@ -132,4 +133,6 @@ async function send<T>(method: string, path: string, body?: unknown, signal?: Ab
 }
 
 export const get = <T>(path: string, signal?: AbortSignal) => send<T>("GET", path, undefined, signal);
+// A read the page makes by itself. It does not count as use, so the service still locks and updates when left alone.
+export const quietly = <T>(path: string) => send<T>("GET", path, undefined, undefined, true);
 export const post = <T>(path: string, body?: unknown) => send<T>("POST", path, body ?? {});

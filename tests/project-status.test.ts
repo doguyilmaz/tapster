@@ -26,7 +26,7 @@ const aims = (over: Partial<ProjectStatus> = {}): ProjectStatus => ({
   protection: { ok: true, off: false, problems: [] },
   entry: { state: "merged", pr: null, proposal: null, blocked: null },
   app: reach(true),
-  release: { latest: null, draft: null, highest: null, next: "v0.1.0", autoTag: false, atHead: null, suggest: null, head: { sha: "a".repeat(40), subject: "Start", date: "2026-10-01T00:00:00Z", url: "https://github.com/octo/aims/commit/a" } },
+  release: { latest: null, draft: null, history: [], highest: null, next: "v0.1.0", autoTag: false, atHead: null, suggest: null, head: { sha: "a".repeat(40), subject: "Start", date: "2026-10-01T00:00:00Z", url: "https://github.com/octo/aims/commit/a" } },
   secrets: { names: [], published: false },
   unreadable: null,
   ...over,

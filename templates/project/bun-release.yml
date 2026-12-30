@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@__CHECKOUT_SHA__ # __CHECKOUT_TAG__
         with: { persist-credentials: false }
       - uses: oven-sh/setup-bun@__SETUP_BUN_SHA__ # __SETUP_BUN_TAG__
-        with: { bun-version: 1.4.3 }
+        with: { bun-version: 1.5.0 }
       - run: bun install --frozen-lockfile
       - name: Build every target
         env: { TAG: "${{ github.ref_name }}" }

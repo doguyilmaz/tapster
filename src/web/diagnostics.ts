@@ -43,7 +43,7 @@ export function checkDestination({ name, fix }: Check, packages: { name: string;
     if (fix.includes("TAPSTER_APP_")) return { path: "/setup?step=app", label: "Check GitHub App" };
     if (fix.includes("MACOS_SIGN") || fix.includes("TAPSTER_TEAM_ID")) return { path: "/setup?step=certificate", label: "Check certificate" };
     if (fix.includes("MACOS_NOTARY")) return { path: "/setup?step=notary", label: "Check notarization key" };
-    return { path: "/setup", label: "Open Setup" };
+    return { path: "/setup", label: "Open Settings" };
   }
   if (name === "every project rings the hub's doorbell" || name === "the doorbell keeps the workflow's schedule") return { path: "/setup?step=extras&tool=doorbell", label: "Open Doorbell" };
   if (name.includes("Sparkle key")) return { path: "/setup?step=extras&tool=sparkle", label: "Open Sparkle keys" };

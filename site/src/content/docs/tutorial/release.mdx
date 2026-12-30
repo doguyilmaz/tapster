@@ -14,15 +14,16 @@ import status from "../../../assets/setup/status.webp";
 
 ## 1. Release
 
-In tapster setup, open **Projects**, select the project and click **Review release**. The button appears once the
-release workflow on its default branch is tapster's. **All project details** shows the same step below the others. Above
-the **Release** button it says what the hub's last check found about its App:
+In tapster setup, click the project. The **Release** button appears once the release workflow on its default branch is
+tapster's:
 
-<Image src={status} alt="The project's sheet. The hub's App step is done. The Releases step shows the commit to tag, the Patch, Minor and Major versions and the Release v0.2.2 button." />
+<Image src={status} alt="The project's page. It shows the next version, the patch, minor and major versions to choose from and the Release 0.2.2 button. Four stops lead from commits to users." />
 
-- **Commit**: the latest commit of the default branch on GitHub, with its date. This is what gets the tag.
-- **Version**: the next patch after the highest version tag on GitHub, such as `v0.2.2` after `v0.2.1`. A project
-  without one starts at `v0.1.0`. You can type another version as long as it is higher.
+- **Version**: the one the commits since the last release ask for, such as `0.2.2` after `0.2.1`. Choose the minor or
+  major one beside it or type another under **Another version or a terminal**, as long as it is higher. A project
+  without a version starts at `0.1.0`.
+- **Latest commit**: the latest commit of the default branch on GitHub. This is what gets the tag.
+- **Release notes**: what the commits since the last release change for your users.
 
 Click **Release**. tapster creates the tag on GitHub with your own sign-in, at exactly the commit it showed. If the
 branch moved in between or the tag exists already, it refuses and says why. It never tags the clone on your computer,
@@ -31,7 +32,7 @@ which can be behind or on another branch.
 It also refuses a commit whose message carries `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or
 `[actions skip]`. The same goes for a message that ends with the trailer `skip-checks: true`. GitHub starts no push
 workflow for such a commit, so a tag on it may never start the release workflow. Push a commit without the marker.
-Or tag the commit before it when that one has none; the sheet shows the command for it. When you merge several pull
+Or tag the commit before it when that one has none; the page shows the command for it. When you merge several pull
 requests in a row, put `[skip ci]` in the merge commit message of all but the last.
 
 The same release from a terminal is one command, in the project's clone or with `--repo you/my-tool`:
@@ -41,7 +42,7 @@ bunx @doguyilmaz/tapster release
 ```
 
 It shows the commit and the version, then asks. Without tapster, this one reads the latest commit of `main` first and
-stops on a skip marker. The sheet shows it with the commit filled in, under **Or tag it from a terminal**:
+stops on a skip marker. The page shows it with the commit filled in, under **Another version or a terminal**:
 
 ```sh
 gh api --method POST repos/you/my-tool/git/refs -f ref=refs/tags/v0.1.0 -f sha="$(gh api repos/you/my-tool/commits/main --jq 'if (.commit.message | test("(?i)\\[(skip ci|ci skip|no ci|skip actions|actions skip)\\]")) or ([.commit.message | splits("\\r?\\n[ \\t]*\\r?\\n") | select(test("\\S"))] | length > 1 and (last | test("(?im)^skip-checks:\\s*true\\s*$"))) then error("the latest commit of main carries a skip marker, so a tag on it may not start the release workflow") else .sha end')"
@@ -69,11 +70,11 @@ on:
 ## 2. The project opens a draft
 
 The project's release workflow builds the archives, writes `checksums.txt`, attests the files and opens a **draft**
-release. The sheet follows it: the workflow's run, then the draft, then the hub's publish, each with a link. You can
+release. The page follows it: the workflow's run, then the draft, then the hub's publish, each with a link. You can
 also watch it on the project's **Actions** tab.
 
 Once the draft is open, the project rings the hub through the [doorbell](/guides/doorbell/). Without a doorbell the hub
-publishes the draft on its schedule. **Recheck existing draft** in the sheet starts the hub at once.
+publishes the draft on its schedule. **Recheck existing draft** on the page starts the hub at once.
 
 :::tip[You should see]{icon="approve-check-circle"}
 A draft release named `v0.1.0` with the archives and `checksums.txt`. It is not public yet.
@@ -91,7 +92,8 @@ the hub's **Actions** tab, workflow **tapster**:
    the project's workflow or from you.
 2. **sign** downloads the files and compares each one with `checksums.txt` and its build attestation. It signs the macOS
    binaries, sends them to Apple for notarization and waits for Apple's answer. Then it replaces the archives in the
-   draft and publishes the release.
+   draft and publishes the release. GitHub's generated notes list pull requests only, so tapster adds the commits you
+   pushed without one under **Other changes**. Notes you wrote stay as they are.
 3. **attest** attests the signed files.
 4. **render** writes `Casks/my-tool.rb` (and `bucket/my-tool.json` for Windows builds) to the hub.
 
@@ -139,8 +141,8 @@ codesign -dv --verbose=2 "$(command -v my-tool)" 2>&1 | grep Authority
 
 ## If the hub does not publish
 
-The hub writes the reason at the top of the draft's release notes. The project's sheet in tapster setup shows it under
-**Releases** too. See [Troubleshooting](/reference/troubleshooting/#on-a-draft)
+The hub writes the reason at the top of the draft's release notes. The project's page in tapster setup shows it
+too. See [Troubleshooting](/reference/troubleshooting/#on-a-draft)
 for each reason.
 
 Then check the whole setup:

@@ -5,7 +5,7 @@ sidebar:
   order: 9
 ---
 
-Open **Setup** in `tapster setup` to replace keys in your browser. The terminal commands below do the same from a
+Open **Settings** in `tapster setup` to replace keys in your browser. The terminal commands below do the same from a
 clone of your hub. The old key keeps working until the new one is stored, so releases do not stop in between.
 
 :::note[Where your keys go]{icon="padlock"}
@@ -47,7 +47,7 @@ Once tapster says `Notarization key stored`, revoke the old key in App Store Con
 
 ## The tapster App key
 
-In **Setup → Create the GitHub App**, choose **Replace the App key**. Open the App's settings, generate a private key
+In **Settings → Create the GitHub App**, choose **Replace the App key**. Open the App's settings, generate a private key
 and choose the downloaded `.pem` file. **Store the App key** verifies the App identity and its installation before
 replacing the secret. If the hub is missing its key, the same upload form appears automatically.
 

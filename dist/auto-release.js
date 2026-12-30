@@ -46,11 +46,14 @@ function compareSemver(a, b) {
 var MAX_RELEASE_COMMITS = 5000;
 var rank = { patch: 0, minor: 1, major: 2 };
 var count = (n) => `${n} ${n === 1 ? "commit" : "commits"}`;
+function subjectOf(message) {
+  const paragraphs = message.trim().split(/\r?\n[ \t]*\r?\n/);
+  const subject = paragraphs[0].split(/\r?\n/)[0].trim();
+  return /^Merge pull request #\d+\b/.test(subject) ? paragraphs[1]?.split(/\r?\n/)[0]?.trim() || subject : subject;
+}
 function releaseSignal(message) {
   const paragraphs = message.trim().split(/\r?\n[ \t]*\r?\n/);
-  let subject = paragraphs[0].split(/\r?\n/)[0].trim();
-  if (/^Merge pull request #\d+\b/.test(subject))
-    subject = paragraphs[1]?.split(/\r?\n/)[0]?.trim() ?? subject;
+  const subject = subjectOf(message);
   const conventional = /^([a-z]+)(?:\([^\r\n()]+\))?(!)?:[ \t]+\S/i.exec(subject);
   const last = paragraphs.length > 1 ? paragraphs.at(-1) : "";
   const trailers = last.split(/\r?\n/).every((line) => /^(?:[a-z][a-z0-9-]*|BREAKING CHANGE):/i.test(line) || /^[ \t]+\S/.test(line)) ? last : "";
@@ -78,6 +81,17 @@ var releaseFile = (file) => !/^(?:docs?\/|\.github\/|\.agents\/|\.claude\/|(?:RE
 function matchesPath(file, paths) {
   return paths?.some((path) => path.endsWith("/") ? file.startsWith(path) : file === path) ?? false;
 }
+function releaseChanges(changes, netFiles, rules) {
+  const included = (file) => releaseFile(file) && !matchesPath(file, rules.ignorePaths);
+  const remaining = new Set(netFiles.filter(included));
+  const relevant = changes.filter((c) => {
+    if (c.files.some((file) => remaining.has(file)))
+      return true;
+    const signal = releaseSignal(c.message);
+    return signal.explicit || signal.invalid || signal.breaking && c.files.some(included);
+  });
+  return { remaining, relevant };
+}
 function autoDecision(changes, highest, netFiles, options = {}) {
   const stop = (reason, blocked = false) => ({ tag: null, kind: null, reason, blocked });
   if (!changes.length)
@@ -86,14 +100,7 @@ function autoDecision(changes, highest, netFiles, options = {}) {
   if (highest && (!version || version.pre !== null || ![version.major, version.minor, version.patch].every(Number.isSafeInteger))) {
     return stop("The highest tag is a prerelease or an unsupported version. Make a stable release manually first.", true);
   }
-  const included = (file) => releaseFile(file) && !matchesPath(file, options.ignorePaths);
-  const remaining = new Set(netFiles.filter(included));
-  const relevant = changes.filter((c) => {
-    if (c.files.some((file) => remaining.has(file)))
-      return true;
-    const signal = releaseSignal(c.message);
-    return signal.explicit || signal.invalid || signal.breaking && c.files.some(included);
-  });
+  const { remaining, relevant } = releaseChanges(changes, netFiles, options);
   const signals = relevant.map((c) => releaseSignal(c.message));
   if (signals.some((s) => s.invalid))
     return stop("Invalid Release trailer. Use Release: patch, Release: minor or Release: major.", true);
@@ -167,7 +174,8 @@ async function analyzeRelease(git, sha, highest, base, bump) {
   const netFiles = paths.split("\x00").filter(Boolean);
   const rules = await pathRules(git, sha);
   const decision = autoDecision(changes, highest, netFiles, { ...rules, bump });
-  return { decision, commits: changes.length, paths: netFiles.length };
+  const messages = releaseChanges(changes, netFiles, rules).relevant.map((c) => c.message);
+  return { decision, commits: changes.length, paths: netFiles.length, messages };
 }
 // src/web/status.ts
 var SKIP = /\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]/i;

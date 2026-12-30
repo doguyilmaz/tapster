@@ -7,6 +7,7 @@ import { readTarGz, writeTarGz } from "../archive";
 import { type ChecksumLine, parseChecksums, sha256, writeChecksums } from "../checksums";
 import { readTree } from "../extract";
 import { type AppPackage, type PackageConfig, invalidSibling, invalidSiblingDetail, isApp, parseHub, siblings, versionOf } from "../config";
+import { completeNotes } from "../directcommits";
 import { TapsterError } from "../errors";
 import { GitHub } from "../github";
 import { commitToHub, readHubFile, releaseMessage } from "../hubcommit";
@@ -155,7 +156,11 @@ export async function publishRelease(gh: GitHub, hubGh: GitHub, hub: string, gro
   }
   if (release.draft) {
     await assertFinal(gh, repo, releaseId, expected!);
-    await gh.updateRelease(repo, releaseId, tag, { draft: false, make_latest: makeLatest(tag, await gh.listReleases(repo)) });
+    const body = await completeNotes(gh, repo, tag, release.body).catch(() => {
+      warn(`${repo} ${tag}: could not add commits without a pull request to the release notes`);
+      return null;
+    });
+    await gh.updateRelease(repo, releaseId, tag, { draft: false, make_latest: makeLatest(tag, await gh.listReleases(repo)), ...(body ? { body } : {}) });
   }
   const project = await gh.getRepo(repo);
   if (project.private) warn(`${group.map((w) => w.pkg.name).join(", ")}: ${repo} is private, so its files cannot be downloaded by Homebrew users`);
