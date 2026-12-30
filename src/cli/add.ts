@@ -850,18 +850,16 @@ function askApp(gh: GitHub, hub: string): Fill {
 export async function releaseHint(gh: GitHub, repo: string): Promise<string> {
   const keys = await gh.json<{ title: string }[]>("GET", `/repos/${repo}/keys`).catch(() => []);
   const auto = autoMode(await readHubFile(gh, repo, AUTO_FILE, "HEAD").catch(() => null));
-  if (auto === "daily" || auto === "push") return `Automatic releases ${auto === "daily" ? "check daily at 03:23 UTC" : "check pushes to the default branch subject to path filters"}. Run tapster auto on GitHub to check sooner.`;
+  if (auto === "daily" || auto === "push") return `Automatic releases ${auto === "daily" ? "check daily at 03:23 UTC" : "check pushes to the default branch subject to path filters"}. Run bunx @doguyilmaz/tapster release here to check sooner.`;
   if (auto !== "off" && keys.some((k) => k.title === "tapster tags")) return "A tag key is configured. Check for a custom tagging workflow before enabling tapster auto.";
   const branch = (await gh.getRepo(repo)).default_branch;
-  const tag = nextTag(highestTag(await repoTags(gh, repo)));
-  const cmd = tagCommand(repo, tag, { branch });
-  if (!cmd) return `Once they are on ${branch} and the hub entry is merged, release ${tag} from tapster setup, under Projects.`;
+  const cmd = "bunx @doguyilmaz/tapster release";
   const tip = await headOf(gh, repo, branch);
   if (tip?.skip) {
     const known = await withParentTag(gh, repo, tip, await tagRefs(gh, repo).catch(() => null));
     const parent = known && releasableParent(known);
-    const before = parent ? `\nOr tag the commit before it, which has no skip marker:\n  ${tagCommand(repo, tag, { sha: parent.sha })}` : "";
-    return `The latest commit of ${branch} says ${tip.skip}, so GitHub may not start the release workflow for a tag on it. Push a commit without it, then release ${tag} by tagging that one:\n  ${cmd}${before}`;
+    const before = parent ? `\nOr tag the commit before it, which has no skip marker:\n  ${tagCommand(repo, nextTag(highestTag(await repoTags(gh, repo))), { sha: parent.sha })}` : "";
+    return `The latest commit of ${branch} says ${tip.skip}, so GitHub may not start the release workflow for a tag on it. Push a commit without it, then release it from this folder:\n  ${cmd}${before}`;
   }
-  return `Once they are on ${branch} and the hub entry is merged, release ${tag} by tagging the latest commit of ${branch} on GitHub:\n  ${cmd}`;
+  return `Once they are on ${branch} and the hub entry is merged, release it from this folder:\n  ${cmd}`;
 }

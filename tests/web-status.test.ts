@@ -396,7 +396,7 @@ test("a tip that already carries a version tag is not released again, lightweigh
   const s = await aims();
   expect(s.release).toMatchObject({ atHead: "v0.2.2", next: "v0.2.3" });
   const again = await call("POST", "/api/projects/release", { hub: HUB, repo: "octo/aims", tag: "v0.2.3", sha: head });
-  expect(again.data.error).toEqual({ reason: "main has nothing new since v0.2.2", fix: "Push the changes you want to release to main, then click Release again." });
+  expect(again.data.error).toEqual({ reason: "main has nothing new since v0.2.2", fix: "Push the changes you want to release to main, then release again." });
   repo.head = "c".repeat(40);
   repo.annotated.set("d".repeat(40), repo.head);
   repo.tags.set("v0.3.0", "d".repeat(40));

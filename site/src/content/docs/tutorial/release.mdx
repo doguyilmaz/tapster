@@ -34,9 +34,14 @@ workflow for such a commit, so a tag on it may never start the release workflow.
 Or tag the commit before it when that one has none; the sheet shows the command for it. When you merge several pull
 requests in a row, put `[skip ci]` in the merge commit message of all but the last.
 
-The same release from a terminal is one command. The sheet shows it with the commit filled in, under
-**Or tag it from a terminal**. Without the sheet, this one reads the latest commit of `main` first and stops on a skip
-marker:
+The same release from a terminal is one command, in the project's clone or with `--repo you/my-tool`:
+
+```sh
+bunx @doguyilmaz/tapster release
+```
+
+It shows the commit and the version, then asks. Without tapster, this one reads the latest commit of `main` first and
+stops on a skip marker. The sheet shows it with the commit filled in, under **Or tag it from a terminal**:
 
 ```sh
 gh api --method POST repos/you/my-tool/git/refs -f ref=refs/tags/v0.1.0 -f sha="$(gh api repos/you/my-tool/commits/main --jq 'if (.commit.message | test("(?i)\\[(skip ci|ci skip|no ci|skip actions|actions skip)\\]")) or ([.commit.message | splits("\\r?\\n[ \\t]*\\r?\\n") | select(test("\\S"))] | length > 1 and (last | test("(?im)^skip-checks:\\s*true\\s*$"))) then error("the latest commit of main carries a skip marker, so a tag on it may not start the release workflow") else .sha end')"
@@ -67,9 +72,8 @@ The project's release workflow builds the archives, writes `checksums.txt`, atte
 release. The sheet follows it: the workflow's run, then the draft, then the hub's publish, each with a link. You can
 also watch it on the project's **Actions** tab.
 
-Once the draft is open, the page starts the hub right away. It skips that when a hub run is already queued or running.
-It skips it too when the project rings the hub through the [doorbell](/guides/doorbell/). If you close the page, the
-hub still publishes the draft on its schedule.
+Once the draft is open, the project rings the hub through the [doorbell](/guides/doorbell/). Without a doorbell the hub
+publishes the draft on its schedule. **Recheck existing draft** in the sheet starts the hub at once.
 
 :::tip[You should see]{icon="approve-check-circle"}
 A draft release named `v0.1.0` with the archives and `checksums.txt`. It is not public yet.
@@ -78,7 +82,7 @@ A draft release named `v0.1.0` with the archives and `checksums.txt`. It is not 
 ## 3. The hub signs and publishes it
 
 The hub looks for drafts on a schedule, every 10 minutes by default. GitHub often starts scheduled runs late, on a quiet hub
-sometimes hours late. The Release button in tapster setup and the [doorbell](/guides/doorbell/) start the hub right away. Follow it on
+sometimes hours late. The [doorbell](/guides/doorbell/) starts the hub right away. Follow it on
 the hub's **Actions** tab, workflow **tapster**:
 
 <Steps>
@@ -142,7 +146,6 @@ for each reason.
 Then check the whole setup:
 
 ```sh
-cd homebrew-tap
 bunx @doguyilmaz/tapster doctor
 ```
 

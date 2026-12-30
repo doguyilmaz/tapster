@@ -91,7 +91,7 @@ export function skipNote(branch: string, head: CommitView): string | null {
 }
 
 export const skipFix = (branch: string, head: CommitView) =>
-  `GitHub may not start the release workflow for a tag on that commit. Push a commit without it to ${branch}, then click Release again.${cleanParent(head)}`;
+  `GitHub may not start the release workflow for a tag on that commit. Push a commit without it to ${branch}, then release again.${cleanParent(head)}`;
 
 export type ProjectStepId = "setup" | "protect" | "entry" | "app" | "release" | "secrets";
 export type ProjectStep = { id: ProjectStepId; state: "done" | "open" | "wait" | "attention"; label: string };

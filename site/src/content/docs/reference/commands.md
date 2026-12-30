@@ -45,6 +45,7 @@ tapster installed with Homebrew, Bun or npm. See [Keep setup running](/guides/se
 | --- | --- |
 | `service install` | Starts the service now and at every login: a LaunchAgent on macOS, a systemd user unit on Linux. It takes port 8277 or the next free one up to 8299. |
 | `service uninstall` | Stops the service and removes the LaunchAgent or the unit and `~/.config/tapster`. tapster itself stays installed. |
+| `service restart` | Loads the installed version after an upgrade. |
 | `service status` | Says whether the service is installed, which version runs and at which address. |
 | `service logs` | Shows the service's recent log. |
 
@@ -91,10 +92,34 @@ as a new package beside the existing ones and keeps their release workflow, see
 | `--allow-dependabot` | Leaves branches named `dependabot/...` open so Dependabot can open pull requests. See [Dependabot](/guides/dependabot/). |
 | `--force` | Replaces an existing release workflow. |
 
+## tapster status
+
+Lists every project of the hub with its published version, the version that comes next and what needs you. It runs from
+any folder.
+
+| Option | What it does |
+| --- | --- |
+| `--repo owner/name` | Shows only this project. |
+| `--hub owner/repo` | The hub to read, when you have more than one. |
+| `--json` | Prints the same as JSON for a script. |
+
+## tapster release
+
+Releases the latest commit of a project's default branch. It shows the commit and the version, asks once and refuses
+what the **Release** button refuses. It suggests a version from the commits. Add `patch`, `minor` or `major` to choose
+one yourself. An [automatic project](/guides/auto-tag/) starts its **tapster auto** workflow. A breaking change from
+`v1.0.0` on needs `tapster release major`. Any other project gets the tag on GitHub. Your clone stays as it is.
+
+| Option | What it does |
+| --- | --- |
+| `--repo owner/name` | The project, when you are not in its clone. |
+| `--hub owner/repo` | The hub that publishes it, when you have more than one. |
+| `--yes`, `-y` | Releases without asking. A script or CI needs it. |
+
 ## tapster doctor
 
-Run it in a clone of your hub. It reads the hub as it is on GitHub's `main` branch and checks every setting its security
-depends on. Each finding names the command that fixes it. It takes no options.
+It reads the hub as it is on GitHub's `main` branch and checks every setting its security depends on. Each finding names
+the command that fixes it. It runs from any folder. Pass `--hub owner/repo` when you have more than one hub.
 
 ## tapster mcp
 

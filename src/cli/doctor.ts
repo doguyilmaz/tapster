@@ -7,7 +7,6 @@ import { protectionProblems } from "../rulesets";
 import { sparkleSecret } from "../sparkle-key";
 import { TAPSTER } from "../version";
 import { type GitHub, early, limited } from "../github";
-import { currentRepo, userGitHub } from "./gh";
 import hubWorkflow from "../../templates/hub/tapster.yml" with { type: "text" };
 import pinsJson from "../../templates/pins.json";
 import { PIN, fillWorkflow, flowCertificateLabels, sparkleLabels } from "./hubfiles";
@@ -358,9 +357,7 @@ export async function doctorChecks(github: GitHub, hub: string): Promise<{ check
   return { checks, note: await appNote(appVars, hub, config?.packages.map((p) => p.repo) ?? []) };
 }
 
-export async function doctor(_args: string[]): Promise<number> {
-  const hub = await currentRepo(process.cwd());
-  const gh = await userGitHub();
+export async function doctor(gh: GitHub, hub: string): Promise<number> {
   console.log(`Checking ${hub} as it is on GitHub's main branch.`);
   const { checks, note } = await doctorChecks(gh, hub);
   for (const c of checks) {

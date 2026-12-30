@@ -8,14 +8,13 @@ import { parseState } from "../state";
 import { noteIn } from "../draftnote";
 import { TAPSTER } from "../version";
 import { doctorChecks } from "../cli/doctor";
-import { currentRepo } from "../cli/gh";
-import { readGit } from "../clone";
+import { findHub } from "../cli/findhub";
 import { addTarget } from "../cli/add";
 import { entriesIn, hubFacts, tagRefs } from "../cli/hubpr";
 import { readConfig } from "../web/api/config";
 import { lastFailure } from "./hubrun";
 import { releasePreview } from "./release";
-import { checkHub, filePlan, hubChoices, hubView } from "../web/api/hub";
+import { filePlan, hubView } from "../web/api/hub";
 import { headOf, withParentTag } from "../web/api/status";
 import { releasableParent, skipNote } from "../web/status";
 import { changeText } from "../web/steps";
@@ -46,22 +45,7 @@ type Tool = { name: string; title: string; description: string; input: z.ZodObje
 
 const hubArg = { hub: z.string().optional().describe("The hub as owner/homebrew-name. Leave it out to use the hub of the current folder or the user's only hub.") };
 
-async function resolveHub(ctx: Ctx, given: unknown): Promise<{ gh: GitHub; hub: string; login: string }> {
-  const gh = await ctx.gh();
-  const login = (await gh.json<{ login: string }>("GET", "/user")).login;
-  if (typeof given === "string" && given) return { gh, hub: checkHub(given, login), login };
-  const mine = (name: string | null) => (name && name.split("/")[0]!.toLowerCase() === login.toLowerCase() && /\/homebrew-/.test(name) ? name : null);
-  const saved = mine((await readGit(ctx.deps.cwd, ["config", "--get", "tapster.hub"])).stdout.trim());
-  if (saved) return { gh, hub: checkHub(saved, login), login };
-  const here = mine(await currentRepo(ctx.deps.cwd).catch(() => null));
-  if (here) return { gh, hub: checkHub(here, login), login };
-  const hubs = await hubChoices(gh, login);
-  const ours = hubs.filter((h) => h.tapster);
-  const only = ours.length === 1 ? ours[0] : hubs.length === 1 ? hubs[0] : null;
-  if (only) return { gh, hub: only.name, login };
-  throw new TapsterError("there is no single hub to read", hubs.length ? `Pass hub as one of: ${hubs.map((h) => h.name).join(", ")}.` : "The user has no repository named homebrew-...; they can create one with bunx @doguyilmaz/tapster setup.");
-}
-
+const resolveHub = async (ctx: Ctx, given: unknown) => findHub(await ctx.gh(), ctx.deps.cwd, typeof given === "string" ? given : null, "Pass hub as one of");
 
 const project = { ...hubArg, repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/).describe("The project as owner/name.") };
 

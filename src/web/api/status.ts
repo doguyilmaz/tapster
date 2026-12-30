@@ -21,7 +21,7 @@ import { type Pull, proposal } from "./entry";
 import { checkHub, hubRunList, me, startHubRun } from "./hub";
 import { type HubChecks, hubChecks, reachOf, reachRoutes, stateOf } from "./reach";
 import { AUTO_FILE, autoMode, autoOutdated, takesBump } from "../../cli/auto";
-import { MAX_RELEASE_COMMITS } from "../../release";
+import { type BumpKind, MAX_RELEASE_COMMITS } from "../../release";
 
 const HOMEBREW_KEYS = ["notarize", "homebrew_casks", "brews", "scoops"];
 
@@ -379,10 +379,11 @@ async function statuses(sh: Shared, list: Listed[], started = begun(sh.gh, list)
 }
 
 async function status(c: Ctx): Promise<StatusView> {
-  const { gh: direct, login } = await me(c.s);
-  const hub = checkHub(c.url.searchParams.get("hub"), login);
-  const only = c.url.searchParams.get("repo");
-  const name = c.url.searchParams.get("name");
+  const { gh, login } = await me(c.s);
+  return readStatus(c.s, gh, checkHub(c.url.searchParams.get("hub"), login), login, c.url.searchParams.get("repo"), c.url.searchParams.get("name"));
+}
+
+export async function readStatus(s: Session, direct: GitHub, hub: string, login: string, only: string | null = null, name: string | null = null): Promise<StatusView> {
   if (only !== null && (!REPO.test(only) || only.split("/")[0]!.toLowerCase() !== login.toLowerCase())) throw new TapsterError(`${only} is not one of your repositories`, "Reload the page and try again.");
   const gh = limited(direct, 32);
   // Packages share reads only within this status response. A refresh always checks GitHub again.
@@ -394,7 +395,7 @@ async function status(c: Ctx): Promise<StatusView> {
     reads.set(url, result);
     return result as Promise<T>;
   };
-  const sh = shared(c.s, gh, hub, login);
+  const sh = shared(s, gh, hub, login);
   const entries = await hubEntries(gh, hub, { text: sh.hubText, pulls: sh.pulls });
   if (only === null) return statuses(sh, entries, begun(gh, entries), entries);
   // Every package of the repository, each with its own state; name narrows the answer to one of them.
@@ -417,20 +418,24 @@ export async function hubProject(gh: GitHub, hub: string, repo: string, name?: s
 }
 
 // The project's latest commit, only while it is still the one the page showed.
-async function shownTip(c: Ctx, body: { hub: string; repo: string; sha: string }) {
-  const { gh, login } = await me(c.s);
-  const entry = await hubProject(gh, checkHub(body.hub, login), body.repo);
+async function shownTip(gh: GitHub, hub: string, body: { repo: string; sha: string }) {
+  const entry = await hubProject(gh, hub, body.repo);
   if (entry.paused) throw new TapsterError("Publishing is paused", "Resume the project before tagging.");
   const branch = (await gh.getRepo(entry.repo)).default_branch;
   const head = await headOf(gh, entry.repo, branch);
   if (!head) throw new TapsterError(`GitHub did not show the latest commit on ${branch}`, "Try again in a moment.");
-  if (head.sha !== body.sha) throw new TapsterError(`${branch} moved since this page read it`, `It now ends at ${head.sha.slice(0, 7)}, ${head.subject}. Check that commit, then click Release again.`);
-  return { gh, entry, branch, head };
+  if (head.sha !== body.sha) throw new TapsterError(`${branch} moved since this page read it`, `It now ends at ${head.sha.slice(0, 7)}, ${head.subject}. Check that commit, then release again.`);
+  return { entry, branch, head };
 }
 
 async function release(c: Ctx) {
   const body = await readJson(c.req, releaseBody);
-  const { gh, entry, branch, head } = await shownTip(c, body);
+  const { gh, login } = await me(c.s);
+  return tagRelease(gh, checkHub(body.hub, login), body);
+}
+
+export async function tagRelease(gh: GitHub, hub: string, body: { repo: string; tag: string; sha: string }) {
+  const { entry, branch, head } = await shownTip(gh, hub, body);
   const [refs, releases] = await Promise.all([tagRefs(gh, entry.repo), gh.listReleases(entry.repo)]).catch(() => {
     throw new TapsterError(`GitHub did not list the tags of ${entry.repo}`, "Try again in a moment. tapster releases only once it has checked the versions.");
   });
@@ -440,7 +445,7 @@ async function release(c: Ctx) {
   if (at === body.tag) return done;
   const pending = releases.find((r) => r.draft && TAG.test(r.tag_name));
   if (pending || releases.length >= 1000) throw new TapsterError(pending ? `Draft ${pending.tag_name} is still open` : "Could not verify every draft", "Review existing drafts before creating another tag.");
-  if (at) throw new TapsterError(`${branch} has nothing new since ${at}`, `Push the changes you want to release to ${branch}, then click Release again.`);
+  if (at) throw new TapsterError(`${branch} has nothing new since ${at}`, `Push the changes you want to release to ${branch}, then release again.`);
   const problem = tagProblem(body.tag, highestTag([...refs.map((r) => r.name), ...releases.map((r) => r.tag_name)]));
   if (problem) throw new TapsterError(`${body.tag} cannot be released`, `${problem}.`);
   try {
@@ -449,7 +454,7 @@ async function release(c: Ctx) {
     if (!(e instanceof GitHubError && e.status === 422)) throw e;
     const now = await gh.json<{ object: { sha: string; type?: string } }>("GET", `/repos/${entry.repo}/git/ref/tags/${encodeURIComponent(body.tag)}`).catch(() => null);
     if (now && (await tagCommit(gh, entry.repo, { sha: now.object.sha, type: now.object.type ?? "commit" })) === body.sha) return done;
-    throw new TapsterError(`${body.tag} already exists on ${entry.repo}`, "Pick the next version and click Release again.");
+    throw new TapsterError(`${body.tag} already exists on ${entry.repo}`, "Pick the next version and release again.");
   }
   return done;
 }
@@ -457,11 +462,16 @@ async function release(c: Ctx) {
 type AutoRun = { id: number; html_url: string; status: string; conclusion: string | null };
 const autoRunView = (r: AutoRun): AutoRunView => ({ id: r.id, url: r.html_url, status: r.status, conclusion: r.conclusion });
 
-// Starts the project's own automatic release workflow, which picks the version and tags it. A run that has not finished
-// reads the branch tip too, so it is followed instead of starting another.
 async function autoRelease(c: Ctx): Promise<AutoRunView> {
   const body = await readJson(c.req, releaseBody.omit({ tag: true }).extend({ bump: z.enum(BUMPS).optional() }));
-  const { gh, entry, branch, head } = await shownTip(c, body);
+  const { gh, login } = await me(c.s);
+  return startAuto(gh, checkHub(body.hub, login), body);
+}
+
+// Starts the project's own automatic release workflow, which picks the version and tags it. A run that has not finished
+// reads the branch tip too, so it is followed instead of starting another.
+export async function startAuto(gh: GitHub, hub: string, body: { repo: string; sha: string; bump?: BumpKind }): Promise<AutoRunView> {
+  const { entry, branch, head } = await shownTip(gh, hub, body);
   if (head.skip) throw new TapsterError(`the latest commit on ${branch} says ${head.skip}`, skipFix(branch, head));
   const text = await readHubFile(gh, entry.repo, AUTO_FILE, head.sha);
   const mode = autoMode(text);

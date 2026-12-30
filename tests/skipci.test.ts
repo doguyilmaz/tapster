@@ -62,7 +62,7 @@ test("the printed tag command reads the tip's message first and stops on a skip 
   expect(cmd).toEndWith(` then error("the latest commit of main carries a skip marker, so a tag on it may not start the release workflow") else .sha end')"`);
 });
 
-test("the Release button and tapster add's printed command read the tip first and refuse a commit with a skip marker", async () => {
+test("the Release button and tapster add's last step read the tip first and refuse a commit with a skip marker", async () => {
   const fake = new FakeHub("octo");
   const env = { policies: ["main"], custom: true, vars: new Map([["TAPSTER_APP_SLUG", "tapster-octo-tap"]]), secrets: new Set<string>() };
   fake.repo("homebrew-tap", { env, files: new Map([["tapster.yml", "version: 1\ntap: octo/tap\npackages: []\n"], [".tapster/state.json", '{"version":1,"packages":{}}\n']]) });
@@ -75,18 +75,18 @@ test("the Release button and tapster add's printed command read the tip first an
   const refused = await call("POST", "/api/projects/release", { hub: "octo/homebrew-tap", repo: "octo/aims", tag: "v0.2.2", sha: aims.head });
   expect(refused.data.error).toEqual({
     reason: "the latest commit on main says [skip ci]",
-    fix: "GitHub may not start the release workflow for a tag on that commit. Push a commit without it to main, then click Release again. Or tag the commit before it, ccccccc, which has no skip marker.",
+    fix: "GitHub may not start the release workflow for a tag on that commit. Push a commit without it to main, then release again. Or tag the commit before it, ccccccc, which has no skip marker.",
   });
   expect(aims.tags.has("v0.2.2")).toBe(false);
   const gh = new GitHub("t", fake.fetch, async () => {}, "user");
   const hint = await releaseHint(gh, "octo/aims");
-  expect(hint).toStartWith("The latest commit of main says [skip ci], so GitHub may not start the release workflow for a tag on it. Push a commit without it, then release v0.2.2 by tagging that one:\n  gh api --method POST repos/octo/aims/git/refs");
+  expect(hint).toStartWith("The latest commit of main says [skip ci], so GitHub may not start the release workflow for a tag on it. Push a commit without it, then release it from this folder:\n  bunx @doguyilmaz/tapster release\n");
   expect(hint).toEndWith(`Or tag the commit before it, which has no skip marker:\n  gh api --method POST repos/octo/aims/git/refs -f ref=refs/tags/v0.2.2 -f sha=${"c".repeat(40)}`);
   aims.tags.set("v0.2.1", "c".repeat(40));
   const tagged = ((await call("GET", "/api/projects/status?hub=octo/homebrew-tap&repo=octo/aims")).data as unknown as StatusView).projects[0]!;
   expect(tagged.release.head?.parent).toMatchObject({ sha: "c".repeat(40), tag: "v0.2.1" });
   expect(skipNote("main", tagged.release.head!)).toBe("The latest commit on main says [skip ci], so GitHub may not start the release workflow for a tag on it. Push a commit without it to main and click Refresh.");
-  expect((await call("POST", "/api/projects/release", { hub: "octo/homebrew-tap", repo: "octo/aims", tag: "v0.2.2", sha: aims.head })).data.error).toMatchObject({ fix: "GitHub may not start the release workflow for a tag on that commit. Push a commit without it to main, then click Release again." });
+  expect((await call("POST", "/api/projects/release", { hub: "octo/homebrew-tap", repo: "octo/aims", tag: "v0.2.2", sha: aims.head })).data.error).toMatchObject({ fix: "GitHub may not start the release workflow for a tag on that commit. Push a commit without it to main, then release again." });
   expect(await releaseHint(gh, "octo/aims")).not.toContain("Or tag the commit before it");
   aims.commit = { message: "Fix the parser", date: "2026-10-19T16:20:00Z" };
   expect((await call("POST", "/api/projects/release", { hub: "octo/homebrew-tap", repo: "octo/aims", tag: "v0.2.2", sha: aims.head })).data).toEqual({ tag: "v0.2.2", sha: aims.head });

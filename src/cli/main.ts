@@ -3,11 +3,15 @@ import { TapsterError } from "../errors";
 import { manage, manageHelp, managementCommands } from "./manage";
 import { add } from "./add";
 import { doctor } from "./doctor";
+import { findHub } from "./findhub";
+import { userGitHub } from "./gh";
 import { init } from "./init";
 import { migrateSparkle } from "./migrate-sparkle";
 import { sparkle, sparkleHelp } from "./sparkle";
 import { TAPSTER } from "../version";
-import { PORT, setup } from "../web/start";
+import { PORT, realDeps, setup } from "../web/start";
+import { askYes } from "./prompt";
+import { type ReleaseDeps, parsed, release, releaseHelp, statusCommand, statusHelp } from "./release";
 import { mcp } from "../mcp/server";
 import { service } from "./service";
 import { upgrade } from "./upgrade";
@@ -20,6 +24,8 @@ const usage = `tapster: publish your projects' releases from one Homebrew tap
   tapster init        set up this hub clone; run it again to finish or repair the setup
   tapster pause, resume, remove, disconnect, policy  review a hub change for a package
   tapster add         prepare this project clone and propose it to the hub
+  tapster status      show every project and its next version
+  tapster release     release this project's latest commit
   tapster migrate-sparkle  move an existing app's signing key from GitHub Actions to the hub
   tapster sparkle     back up, verify, restore and rotate Sparkle signing keys
   tapster doctor      check the hub's setup and name the fix for each finding
@@ -37,6 +43,8 @@ Run tapster <command> --help for the options: Sparkle and Linux keys, the doorbe
 
 const help: Record<string, string> = {
   sparkle: sparkleHelp,
+  status: statusHelp,
+  release: releaseHelp,
   "migrate-sparkle": `tapster migrate-sparkle <owner/homebrew-tap> <package> [--prepare]
 
   Run in the app clone. Use --prepare to write the owner-only migration workflow.
@@ -99,7 +107,8 @@ const help: Record<string, string> = {
     --force             replace an existing release workflow`,
   doctor: `tapster doctor: check the hub's setup on GitHub and name the command that fixes each finding
 
-  tapster doctor`,
+  tapster doctor [--hub owner/repo]
+    --hub    the hub to check, if you have more than one; tapster finds it from any folder otherwise`,
   mcp: `tapster mcp: serve tapster's tools to an AI assistant over MCP, on stdin and stdout
 
   claude mcp add tapster -- bunx @doguyilmaz/tapster mcp
@@ -111,6 +120,12 @@ const help: Record<string, string> = {
   It tells how this tapster was installed and upgrades it: Homebrew, a global Bun or npm install.
   For bunx or a checkout it prints the command instead.`,
 };
+
+const releaseDeps = (): ReleaseDeps => ({
+  ...realDeps(null),
+  say: (line) => console.log(line),
+  confirm: process.stdin.isTTY && process.stdout.isTTY ? askYes : null,
+});
 
 const argv = process.argv.slice(2);
 const [cmd, ...args] = argv;
@@ -130,9 +145,12 @@ try {
     else await manage(cmd, args);
   }
   else if (cmd === "add") await add(args);
+  else if (cmd === "status") await statusCommand(args, releaseDeps());
+  else if (cmd === "release") await release(args, releaseDeps());
   else if (cmd === "doctor") {
-    if (args.length) throw new TapsterError(`unknown option ${args.join(" ")}`, "tapster doctor takes no options.");
-    process.exitCode = await doctor(args);
+    const { values } = parsed("doctor", args, { hub: { type: "string" } });
+    const { gh, hub } = await findHub(await userGitHub(), process.cwd(), values.hub ?? null);
+    process.exitCode = await doctor(gh, hub);
   } else if (cmd === "upgrade") await upgrade(args);
   else {
     console.error(`tapster: unknown command "${cmd}"`);

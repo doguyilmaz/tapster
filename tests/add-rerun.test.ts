@@ -134,15 +134,12 @@ test("adding a project the hub already lists keeps its entry and trusts the desc
   expect(fake.get("octo/homebrew-tap")!.pulls).toEqual([]);
 });
 
-test("tapster add ends with one gh command that tags GitHub's default branch with the next patch, not the clone", async () => {
+test("tapster add ends with the one command that releases the project", async () => {
   const fake = new FakeHub("octo");
   const aims = fake.repo("aims", { tags: new Map([["v0.2.0", "a".repeat(40)], ["v0.2.1", "b".repeat(40)]]) });
   const gh = new GitHub("t", fake.fetch, async () => {}, "user");
   const hint = await releaseHint(gh, "octo/aims");
-  expect(hint).toContain("release v0.2.2 by tagging the latest commit of main on GitHub");
-  expect(hint).toContain('gh api --method POST repos/octo/aims/git/refs -f ref=refs/tags/v0.2.2 -f sha="$(gh api repos/octo/aims/commits/main --jq \'if ');
-  expect(hint).toContain("carries a skip marker");
-  expect(hint).not.toContain("git tag");
+  expect(hint).toBe("Once they are on main and the hub entry is merged, release it from this folder:\n  bunx @doguyilmaz/tapster release");
   aims.keys.push({ title: "tapster tags", read_only: false });
   expect(await releaseHint(gh, "octo/aims")).toBe("A tag key is configured. Check for a custom tagging workflow before enabling tapster auto.");
 });

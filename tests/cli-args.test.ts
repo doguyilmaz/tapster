@@ -7,7 +7,7 @@ import { GitHub } from "../src/github";
 
 const cli = (args: string[], cwd = "/") => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd });
 
-test.each([["setup"], ["init"], ["add"], ["doctor"]])("tapster %s --help explains the command and changes nothing", (cmd) => {
+test.each([["setup"], ["init"], ["add"], ["doctor"], ["status"], ["release"]])("tapster %s --help explains the command and changes nothing", (cmd) => {
   const res = cli([cmd, "--help"]);
   expect(res.exitCode).toBe(0);
   expect(res.stdout.toString()).toContain(`tapster ${cmd}`);
@@ -82,7 +82,7 @@ test("without the GitHub CLI, tapster says how to get it", async () => {
 });
 
 test("outside a clone, tapster says where to run it", () => {
-  expect(cli(["doctor"], "/").stderr.toString()).toContain("not a clone");
+  expect(cli(["release"], "/").stderr.toString()).toContain("not a clone");
 });
 
 test("temporary folders are removed on Ctrl-C as well", () => {

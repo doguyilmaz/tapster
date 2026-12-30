@@ -71,7 +71,8 @@ run `tapster service install`; see [Keep setup running](https://tapster.doguyilm
 After switching installations, check `tapster service status`. If it reports a different copy, run
 `tapster service install` from the installation you want to keep.
 
-Prefer a terminal? Run `tapster init` in a clone of your tap and `tapster add` in each project.
+Prefer a terminal? Run `tapster init` in a clone of your tap and `tapster add` in each project. `tapster status` shows
+what waits and `tapster release` ships it.
 Use `tapster --help` for commands and options. `tapster setup` is also available as an alias for `tapster`.
 
 ## Supported projects
