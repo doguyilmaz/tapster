@@ -336,3 +336,20 @@ test("the summary separates reviews from running jobs and gives skip markers pri
   const release = { ...s.release, autoTag: true, auto: "push" as const, head: { ...s.release.head!, skip: "[skip ci]" } };
   expect(projectSummary(aims({ release })).detail).toContain("[skip ci]");
 });
+
+test("an automatic project whose new commits need no release is done, not next", () => {
+  const s = aims();
+  s.release = { ...s.release, latest: { tag: "v1.2.3", url: "u", byHub: true }, highest: "v1.2.3", next: "v1.2.4", changes: { since: "v1.2.3", commits: 1 }, auto: "push", autoTag: true, nothing: true };
+  expect(projectSteps(s).find((x) => x.id === "release")).toMatchObject({ state: "done", label: "Published v1.2.3" });
+  expect(projectUpdates(s)).toEqual([]);
+  expect(projectSummary(s)).toMatchObject({ group: "current", title: "Published v1.2.3" });
+  expect(canRelease(s)).toMatchObject({ ok: false, why: expect.stringContaining("Nothing to release") });
+  s.release.autoOutdated = true;
+  expect(projectSummary(s).group).toBe("current");
+  expect(projectUpdates(s).map((u) => u.id)).toEqual(["workflow"]);
+  s.release.highest = "v1.2.4";
+  expect(projectSteps(s).find((x) => x.id === "release")!.state).not.toBe("done");
+  s.release.highest = "v1.2.3";
+  s.release.auto = "off";
+  expect(projectUpdates(s).map((u) => u.id)).toContain("commits");
+});

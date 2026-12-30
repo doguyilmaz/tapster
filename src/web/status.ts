@@ -106,12 +106,18 @@ export function releaseMode(s: ProjectStatus): { label: string; detail: string }
   return { label: "Manual", detail: "You choose when to create the next release tag." };
 }
 
+// Nothing left to do for an automatic project whose commits since the published version need no release.
+export function idle(s: ProjectStatus): boolean {
+  const r = s.release;
+  return (r.auto === "daily" || r.auto === "push") && Boolean(r.nothing) && !r.draft && r.latest !== null && r.latest.tag === r.highest;
+}
+
 export function projectUpdates(s: ProjectStatus): { id: string; label: string; detail: string; tone: "next" | "warn" }[] {
   if (s.unreadable) return [];
   const updates: ReturnType<typeof projectUpdates> = [];
-  if (s.release.autoOutdated) updates.push({ id: "workflow", label: "Workflow update", detail: "This tapster writes a newer tapster-auto.yml. Review it in Release settings.", tone: "next" });
+  if (s.release.autoOutdated) updates.push({ id: "workflow", label: "Workflow update", detail: "tapster has a newer tapster-auto.yml for this project.", tone: "next" });
   const changes = s.release.changes;
-  if (changes && changes.commits > 0) updates.push({ id: "commits", label: "New commits", detail: `${plural(changes.commits, "commit")} on ${s.defaultBranch} since ${changes.since}. Documentation-only changes may not trigger an automatic release.`, tone: "next" });
+  if (changes && changes.commits > 0 && !idle(s)) updates.push({ id: "commits", label: "New commits", detail: `${plural(changes.commits, "commit")} on ${s.defaultBranch} since ${changes.since}. Documentation-only changes may not trigger an automatic release.`, tone: "next" });
   const config = s.config;
   if (config?.pending?.blocked || config?.manual.length) updates.push({ id: "config", label: "Review config", detail: config.pending?.blocked ?? config.manual.join(" "), tone: "warn" });
   else if (config?.pending) updates.push({ id: "config", label: "Config PR", detail: "Hub entry changes are waiting in a pull request. Open the project to review and merge them.", tone: "next" });
@@ -162,6 +168,7 @@ export function projectSteps(s: ProjectStatus): ProjectStep[] {
     if (r.draft?.waiting?.length) return step("wait", `${r.draft.tag} waits for ${r.draft.waiting.join(" and ")}`);
     if (r.draft) return step("wait", `The hub publishes ${r.draft.tag} next`);
     if (r.failedBuild && r.atHead) return step("attention", `The build of ${r.failedBuild.tag} failed`);
+    if (idle(s)) return step("done", `Published ${r.latest!.tag}`);
     if (r.head?.skip && (!r.atHead || tagged)) return step("open", `Push a commit without ${r.head.skip}`);
     if (tagged) return step("wait", `Tagged ${r.highest}; awaiting draft`);
     if (r.changes && r.changes.commits > 0) return step("open", automatic ? (pending ? pending.approve ? `Approve ${pending.tag}` : `${pending.tag} is waiting` : `New commits on ${s.defaultBranch}`) : releaseLabel);
@@ -194,6 +201,7 @@ export function canRelease(s: ProjectStatus): { ok: boolean; why: string | null 
   if (s.release.unavailable) return { ok: false, why: "Refresh to verify releases first." };
   if (s.paused) return { ok: false, why: "Publishing is paused." };
   if (s.release.draft) return { ok: false, why: `Finish draft ${s.release.draft.tag} first.` };
+  if (idle(s)) return { ok: false, why: `Nothing to release. Since ${s.release.highest} only documentation, automation or ignored paths changed.` };
   if (s.release.autoTag) return { ok: false, why: s.release.auto === "daily" ? "Automatic releases check the default branch daily at 03:23 UTC. Run tapster auto on GitHub to check sooner." : s.release.auto === "push" ? "Automatic releases follow the default branch's push filters. Run tapster auto on GitHub to check again." : "A tag key is configured. Check your tagging workflow or choose a mode in Release settings." };
   if (!s.setup.ok) return { ok: false, why: `First the release workflow on ${s.defaultBranch} must be tapster's.` };
   if (!s.release.head) return { ok: false, why: `GitHub did not show the latest commit on ${s.defaultBranch}. Check again in a moment.` };

@@ -1,5 +1,5 @@
 import type { ProjectStatus } from "./contract";
-import { canRelease, pendingAuto, projectNext, projectUpdates, releaseMode, skipNote, type ProjectStepId } from "./status";
+import { canRelease, idle, pendingAuto, projectNext, projectUpdates, releaseMode, skipNote, type ProjectStepId } from "./status";
 
 export const groups = {
   attention: "Needs attention",
@@ -70,5 +70,5 @@ export function projectSummary(s: ProjectStatus): ProjectSummary {
     return ready(r.latest ? "Review the next release" : "Prepare the first release", failed + (r.decision || r.suggest?.reason || `Choose a version for the latest commit on ${s.defaultBranch}. Review the tag before creating it on GitHub.`), "Review release", "release");
   }
   if (!r.latest || (r.atHead && r.atHead !== r.latest.tag)) return ready(`Tagged ${r.atHead}`, "This commit has a tag. Check the workflow before creating another release.", "Review tag", "release");
-  return { group: "current", title: `Published ${r.latest.tag}`, detail: r.latest.byHub ? "The hub published this release on GitHub." : `The latest commit on ${s.defaultBranch} already has this release on GitHub.`, action: "View release", focus: "release" };
+  return { group: "current", title: `Published ${r.latest.tag}`, detail: idle(s) && r.changes ? "Commits since then change only documentation, automation or ignored paths." : r.latest.byHub ? "The hub published this release on GitHub." : `The latest commit on ${s.defaultBranch} already has this release on GitHub.`, action: "View release", focus: "release" };
 }
